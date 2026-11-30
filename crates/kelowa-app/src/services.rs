@@ -168,8 +168,14 @@ pub enum AppEvent {
         generation: u64,
         entries: Vec<AppEntry>,
     },
-    FeaturedPalette { key: String, palette: Option<crate::featured::Palette> },
-    FeaturedScreenshot { key: String, path: Option<PathBuf> },
+    FeaturedPalette {
+        key: String,
+        palette: Option<crate::featured::Palette>,
+    },
+    FeaturedScreenshot {
+        key: String,
+        path: Option<PathBuf>,
+    },
     AppImageCatalog(std::result::Result<Vec<AppEntry>, String>),
     GithubScreenshots {
         repo: String,
@@ -432,12 +438,19 @@ impl Services {
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let entries = tokio::task::spawn_blocking(move || {
-                let catalog = db.backend_catalog(Backend::Flatpak, 20_000).unwrap_or_default();
+                let catalog = db
+                    .backend_catalog(Backend::Flatpak, 20_000)
+                    .unwrap_or_default();
                 crate::featured::select(&db, &trending, &popular, catalog)
             })
             .await
             .unwrap_or_default();
-            let _ = tx.send(AppEvent::FeaturedSelection { generation, entries }).await;
+            let _ = tx
+                .send(AppEvent::FeaturedSelection {
+                    generation,
+                    entries,
+                })
+                .await;
         });
     }
 
@@ -448,9 +461,17 @@ impl Services {
         self.runtime.spawn(async move {
             let palette = tokio::task::spawn_blocking(move || {
                 let metadata = path.metadata().ok()?;
-                let modified = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+                let modified = metadata
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs();
                 let asset = path.file_name()?.to_string_lossy();
-                let cache_key = format!("discover.featured.palette.v2.{cache_app_key}.{asset}.{modified}.{}", metadata.len());
+                let cache_key = format!(
+                    "discover.featured.palette.v2.{cache_app_key}.{asset}.{modified}.{}",
+                    metadata.len()
+                );
                 if let Some(cached) = db.get_meta(&cache_key).ok().flatten()
                     && let Ok(palette) = serde_json::from_str::<crate::featured::Palette>(&cached)
                 {
@@ -462,9 +483,9 @@ impl Services {
                 }
                 Some(palette)
             })
-                .await
-                .ok()
-                .flatten();
+            .await
+            .ok()
+            .flatten();
             let _ = tx.send(AppEvent::FeaturedPalette { key, palette }).await;
         });
     }
@@ -475,7 +496,9 @@ impl Services {
             let path = tokio::task::spawn_blocking(move || {
                 paths
                     .into_iter()
-                    .filter_map(|path| crate::featured::screenshot_quality(&path).map(|score| (score, path)))
+                    .filter_map(|path| {
+                        crate::featured::screenshot_quality(&path).map(|score| (score, path))
+                    })
                     .max_by(|left, right| left.0.total_cmp(&right.0))
                     .map(|(_, path)| path)
             })

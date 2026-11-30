@@ -91,9 +91,10 @@ impl Settings {
     /// Defaults for a first launch, using the desktop locale when it maps to a
     /// language Kelowa currently supports. Saved user preferences stay intact.
     fn first_launch_defaults() -> Self {
-        let mut settings = Self::default();
-        settings.language = system_language();
-        settings
+        Self {
+            language: system_language(),
+            ..Self::default()
+        }
     }
 
     pub fn source_enabled(&self, backend: crate::model::Backend) -> bool {
@@ -192,7 +193,13 @@ fn system_language() -> String {
         .find(|value| !value.trim().is_empty())
         .unwrap_or_default();
     let locale = locale.split(':').next().unwrap_or("").trim();
-    match locale.split(['_', '-', '.', '@']).next().unwrap_or("").to_ascii_lowercase().as_str() {
+    match locale
+        .split(['_', '-', '.', '@'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "es" => "es".into(),
         _ => "en".into(),
     }

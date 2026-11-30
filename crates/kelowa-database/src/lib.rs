@@ -320,7 +320,9 @@ impl Database {
             .prepare("SELECT data FROM catalog WHERE backend = ?1 ORDER BY updated_at DESC, name_lower LIMIT ?2")
             .map_err(db_err)?;
         let rows = stmt
-            .query_map(params![backend.id(), limit as i64], |row| row.get::<_, String>(0))
+            .query_map(params![backend.id(), limit as i64], |row| {
+                row.get::<_, String>(0)
+            })
             .map_err(db_err)?;
         let mut entries = Vec::new();
         for row in rows {

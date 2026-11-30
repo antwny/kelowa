@@ -301,11 +301,21 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     if !app.featured_apps.is_empty() {
         page = page.child(featured_showcase(app, cx));
     } else if app.flathub_trending_loading && app.settings.source_enabled(Backend::Flatpak) {
-        page = page.child(ui::section(
-            if app.settings.language == "es" { "Destacadas en Flathub" } else { "Featured on Flathub" },
-            Some(ui::tr("A rotating editorial selection from Flathub")),
-            None,
-        )).child(ui::loading(if app.settings.language == "es" { "Preparando destacadas" } else { "Preparing featured apps" }));
+        page = page
+            .child(ui::section(
+                if app.settings.language == "es" {
+                    "Destacadas en Flathub"
+                } else {
+                    "Featured on Flathub"
+                },
+                Some(ui::tr("A rotating editorial selection from Flathub")),
+                None,
+            ))
+            .child(ui::loading(if app.settings.language == "es" {
+                "Preparando destacadas"
+            } else {
+                "Preparing featured apps"
+            }));
     }
 
     if app.settings.source_enabled(Backend::Flatpak) && !app.flathub_popular.is_empty() {
@@ -364,7 +374,11 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 "Loading Flathub trends"
             }));
         } else if !app.flathub_trending.is_empty() {
-            let featured_ids: std::collections::HashSet<_> = app.featured_apps.iter().map(|entry| entry.app_id.as_str()).collect();
+            let featured_ids: std::collections::HashSet<_> = app
+                .featured_apps
+                .iter()
+                .map(|entry| entry.app_id.as_str())
+                .collect();
             let entries: Vec<_> = app
                 .flathub_trending
                 .iter()
@@ -600,9 +614,12 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         if let Some(paths) = screenshots
             && !paths.is_empty()
             && !app.featured_screenshot_validation_done.contains(&entry.key)
-            && app.featured_screenshot_validation_pending.insert(entry.key.clone())
+            && app
+                .featured_screenshot_validation_pending
+                .insert(entry.key.clone())
         {
-            app.services.resolve_featured_screenshot(entry.key.clone(), paths.clone());
+            app.services
+                .resolve_featured_screenshot(entry.key.clone(), paths.clone());
         }
         let screenshot_path = app
             .featured_screenshot_paths
@@ -610,7 +627,9 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
             .and_then(|path| path.clone());
         let icon_path = app.icon_for(&entry.key, &entry.icon);
         let palette_path = icon_path.or_else(|| {
-            matches!(&entry.icon, kelowa_core::model::IconRef::None).then_some(screenshot_path).flatten()
+            matches!(&entry.icon, kelowa_core::model::IconRef::None)
+                .then_some(screenshot_path)
+                .flatten()
         });
         if !app.featured_palette_done.contains(&entry.key)
             && app.featured_palette_pending.insert(entry.key.clone())
@@ -642,16 +661,24 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
     });
     let layout = (color_seed % 3) as u8;
     let accent = kelowa_ui::theme::accent(&app.settings.accent);
-    let palette = app
-        .featured_palettes
-        .get(&entry.key)
-        .copied()
-        .unwrap_or(crate::featured::Palette { primary: accent, secondary: None });
+    let palette =
+        app.featured_palettes
+            .get(&entry.key)
+            .copied()
+            .unwrap_or(crate::featured::Palette {
+                primary: accent,
+                secondary: None,
+            });
     let surface_tint = crate::featured::palette_surface(palette, kelowa_ui::theme::is_dark(cx));
-    let visual_ratio = match layout { 0 => 0.58, 1 => 0.52, _ => 0.64 };
-    let installed = app.installed.iter().any(|item| {
-        item.backend == Backend::Flatpak && item.app_id == entry.app_id
-    });
+    let visual_ratio = match layout {
+        0 => 0.58,
+        1 => 0.52,
+        _ => 0.64,
+    };
+    let installed = app
+        .installed
+        .iter()
+        .any(|item| item.backend == Backend::Flatpak && item.app_id == entry.app_id);
     let spanish = app.settings.language == "es";
     let name = entry.name.clone();
     let summary = if entry.summary.trim().is_empty() {
@@ -690,12 +717,16 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         let loading = {
             let icon = icon.clone();
             let name = name.clone();
-            move || featured_generated_art(icon.clone(), &name, palette, surface_tint, accent, layout)
+            move || {
+                featured_generated_art(icon.clone(), &name, palette, surface_tint, accent, layout)
+            }
         };
         let failed = {
             let icon = icon.clone();
             let name = name.clone();
-            move || featured_generated_art(icon.clone(), &name, palette, surface_tint, accent, layout)
+            move || {
+                featured_generated_art(icon.clone(), &name, palette, surface_tint, accent, layout)
+            }
         };
         artwork = artwork.child(
             img(path)
@@ -747,7 +778,10 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
                         .text_color(color(kelowa_ui::TEXT))
                         .child(name.clone());
                     if has_screenshot {
-                        div().h_flex().items_center().gap_2()
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
                             .child(kelowa_ui::app_icon(icon.clone(), &name, 30.))
                             .child(title)
                     } else {
@@ -763,33 +797,47 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
                         .child(summary),
                 ),
         )
-        .child(div().h_flex().items_start().child(
-            div()
-                .id("featured-open-app")
-                .tab_index(0)
-                .aria_label(if spanish { "Ver aplicación" } else { "View app" })
-                .h(px(34.))
-                .px(px(14.))
-                .h_flex()
-                .items_center()
-                .gap_2()
-                .rounded(px(8.))
-                .bg(color(accent))
-                .text_color(color(crate::featured::contrast_text(accent)))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .hover(|style| style.bg(kelowa_ui::theme::mix(accent, 0xFFFFFF, 0.10)))
-                .focus(|style| style.border_1().border_color(color(kelowa_ui::TEXT)))
-                .on_click(cx.listener(move |app, _, _, cx| app.select(selected.clone(), cx)))
-                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        app.select(selected_for_keyboard.clone(), cx);
-                    }
-                }))
-                .child(if spanish { "Ver aplicación" } else { "View app" })
-                .child(ui::icon(IconName::ArrowRight, 14., color(crate::featured::contrast_text(accent)))),
-        ));
+        .child(
+            div().h_flex().items_start().child(
+                div()
+                    .id("featured-open-app")
+                    .tab_index(0)
+                    .aria_label(if spanish {
+                        "Ver aplicación"
+                    } else {
+                        "View app"
+                    })
+                    .h(px(34.))
+                    .px(px(14.))
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(8.))
+                    .bg(color(accent))
+                    .text_color(color(crate::featured::contrast_text(accent)))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(kelowa_ui::theme::mix(accent, 0xFFFFFF, 0.10)))
+                    .focus(|style| style.border_1().border_color(color(kelowa_ui::TEXT)))
+                    .on_click(cx.listener(move |app, _, _, cx| app.select(selected.clone(), cx)))
+                    .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            app.select(selected_for_keyboard.clone(), cx);
+                        }
+                    }))
+                    .child(if spanish {
+                        "Ver aplicación"
+                    } else {
+                        "View app"
+                    })
+                    .child(ui::icon(
+                        IconName::ArrowRight,
+                        14.,
+                        color(crate::featured::contrast_text(accent)),
+                    )),
+            ),
+        );
 
     let hero = div()
         .id("discover-flathub-featured-hero")
@@ -807,75 +855,88 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         hero.child(copy).child(artwork)
     };
 
-    let secondary = entries
-        .iter()
-        .take(5)
-        .fold(div().h_flex().flex_wrap().gap_2().w_full(), |row, item| {
-            let key = item.key.clone();
-            let icon = app.icon_for(&item.key, &item.icon);
-            let category = localize_featured_category(item.primary_category(), spanish);
-            let installed = app.installed.iter().any(|installed| {
-                installed.backend == Backend::Flatpak && installed.app_id == item.app_id
-            });
-            let status = if installed {
-                format!("{} · {}", category, if spanish { "Instalada" } else { "Installed" })
-            } else {
-                category
-            };
-            let choice_label = format!("{} · {}", item.name, status);
-            let keyboard_key = key.clone();
-            row.child(
-                div()
-                    .id(format!("featured-choice-{}", item.key))
-                    .tab_index(0)
-                    .aria_label(choice_label)
-                    .h_flex()
-                    .gap_2()
-                    .items_center()
-                    .flex_1()
-                    .min_w(px(150.))
-                    .max_w(px(300.))
-                    .p(px(10.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(if item.key == active_key { color(accent) } else { kelowa_ui::theme::outline() })
-                    .focus(|style| style.border_color(color(accent)))
-                    .bg(kelowa_ui::theme::card_surface())
-                    .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.featured_active_key = Some(key.clone());
-                        cx.notify();
-                    }))
-                    .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            app.featured_active_key = Some(keyboard_key.clone());
+    let secondary =
+        entries
+            .iter()
+            .take(5)
+            .fold(div().h_flex().flex_wrap().gap_2().w_full(), |row, item| {
+                let key = item.key.clone();
+                let icon = app.icon_for(&item.key, &item.icon);
+                let category = localize_featured_category(item.primary_category(), spanish);
+                let installed = app.installed.iter().any(|installed| {
+                    installed.backend == Backend::Flatpak && installed.app_id == item.app_id
+                });
+                let status = if installed {
+                    format!(
+                        "{} · {}",
+                        category,
+                        if spanish { "Instalada" } else { "Installed" }
+                    )
+                } else {
+                    category
+                };
+                let choice_label = format!("{} · {}", item.name, status);
+                let keyboard_key = key.clone();
+                row.child(
+                    div()
+                        .id(format!("featured-choice-{}", item.key))
+                        .tab_index(0)
+                        .aria_label(choice_label)
+                        .h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_1()
+                        .min_w(px(150.))
+                        .max_w(px(300.))
+                        .p(px(10.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(if item.key == active_key {
+                            color(accent)
+                        } else {
+                            kelowa_ui::theme::outline()
+                        })
+                        .focus(|style| style.border_color(color(accent)))
+                        .bg(kelowa_ui::theme::card_surface())
+                        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.featured_active_key = Some(key.clone());
                             cx.notify();
-                        }
-                    }))
-                    .child(kelowa_ui::app_icon(icon, &item.name, 42.))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(color(kelowa_ui::TEXT))
-                                    .child(item.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(color(if installed { kelowa_ui::SUCCESS } else { kelowa_ui::TEXT_MUTED }))
-                                    .child(status),
-                            ),
-                    ),
-            )
-        });
+                        }))
+                        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                app.featured_active_key = Some(keyboard_key.clone());
+                                cx.notify();
+                            }
+                        }))
+                        .child(kelowa_ui::app_icon(icon, &item.name, 42.))
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(color(kelowa_ui::TEXT))
+                                        .child(item.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(color(if installed {
+                                            kelowa_ui::SUCCESS
+                                        } else {
+                                            kelowa_ui::TEXT_MUTED
+                                        }))
+                                        .child(status),
+                                ),
+                        ),
+                )
+            });
 
     div()
         .v_flex()
@@ -891,13 +952,21 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
                         .text_size(px(19.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(kelowa_ui::TEXT))
-                        .child(if spanish { "Destacadas en Flathub" } else { "Featured on Flathub" }),
+                        .child(if spanish {
+                            "Destacadas en Flathub"
+                        } else {
+                            "Featured on Flathub"
+                        }),
                 )
                 .child(
                     div()
                         .text_size(px(12.))
                         .text_color(color(kelowa_ui::TEXT_MUTED))
-                        .child(if spanish { "Apps elegidas por su popularidad, novedad y calidad visual." } else { "A changing edit shaped by popularity, freshness and visual detail." }),
+                        .child(if spanish {
+                            "Apps elegidas por su popularidad, novedad y calidad visual."
+                        } else {
+                            "A changing edit shaped by popularity, freshness and visual detail."
+                        }),
                 ),
         )
         .child(hero)
@@ -1002,20 +1071,6 @@ fn localize_featured_category(category: &str, spanish: bool) -> String {
         _ => category,
     }
     .to_string()
-}
-
-#[cfg(test)]
-mod featured_category_tests {
-    use super::localize_featured_category;
-
-    #[test]
-    fn appstream_categories_have_spanish_labels() {
-        assert_eq!(localize_featured_category("Office", true), "Oficina");
-        assert_eq!(localize_featured_category("Network", true), "Internet");
-        assert_eq!(localize_featured_category("AudioVideo", true), "Audio y vídeo");
-        assert_eq!(localize_featured_category("InstantMessaging", true), "Mensajería");
-        assert_eq!(localize_featured_category("Office", false), "Office");
-    }
 }
 
 fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
@@ -3769,7 +3824,9 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 div()
                     .text_size(px(13.))
                     .text_color(color(kelowa_ui::TEXT_MUTED))
-                    .child(ui::tr("Discover, install and manage Linux apps in one place.")),
+                    .child(ui::tr(
+                        "Discover, install and manage Linux apps in one place.",
+                    )),
             )
             .child(
                 div()
@@ -3950,4 +4007,24 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         .justify_center()
         .child(page)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod featured_category_tests {
+    use super::localize_featured_category;
+
+    #[test]
+    fn appstream_categories_have_spanish_labels() {
+        assert_eq!(localize_featured_category("Office", true), "Oficina");
+        assert_eq!(localize_featured_category("Network", true), "Internet");
+        assert_eq!(
+            localize_featured_category("AudioVideo", true),
+            "Audio y vídeo"
+        );
+        assert_eq!(
+            localize_featured_category("InstantMessaging", true),
+            "Mensajería"
+        );
+        assert_eq!(localize_featured_category("Office", false), "Office");
+    }
 }

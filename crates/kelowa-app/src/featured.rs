@@ -36,7 +36,12 @@ struct Candidate {
 
 /// Rank current AppStream entries with Flathub's live collection signals,
 /// then choose a category-diverse set while penalizing recent exposure.
-pub fn select(database: &Database, trending: &[TrendingApp], popular: &[TrendingApp], catalog: Vec<AppEntry>) -> Vec<AppEntry> {
+pub fn select(
+    database: &Database,
+    trending: &[TrendingApp],
+    popular: &[TrendingApp],
+    catalog: Vec<AppEntry>,
+) -> Vec<AppEntry> {
     let now = unix_now();
     let history = database
         .get_meta(HISTORY_KEY)
@@ -45,7 +50,10 @@ pub fn select(database: &Database, trending: &[TrendingApp], popular: &[Trending
         .and_then(|json| serde_json::from_str::<Vec<Exposure>>(&json).ok())
         .unwrap_or_default();
     let mut candidates: HashMap<String, Candidate> = HashMap::new();
-    for entry in catalog.into_iter().filter(|entry| entry.backend == Backend::Flatpak) {
+    for entry in catalog
+        .into_iter()
+        .filter(|entry| entry.backend == Backend::Flatpak)
+    {
         let app_id = entry.app_id.clone();
         candidates.entry(app_id).or_default().entry = Some(entry);
     }
@@ -55,7 +63,10 @@ pub fn select(database: &Database, trending: &[TrendingApp], popular: &[Trending
     let mut history_map: HashMap<&str, Vec<u64>> = HashMap::new();
     for exposure in &history {
         if now.saturating_sub(exposure.at) <= HISTORY_TTL {
-            history_map.entry(&exposure.app_id).or_default().push(exposure.at);
+            history_map
+                .entry(&exposure.app_id)
+                .or_default()
+                .push(exposure.at);
         }
     }
     let seed = SystemTime::now()
@@ -77,31 +88,51 @@ pub fn select(database: &Database, trending: &[TrendingApp], popular: &[Trending
             let mut score = (candidate.installs as f64 + 1.0).ln() * 0.7
                 + if candidate.trending { 13.0 } else { 0.0 }
                 + if candidate.popular { 6.0 } else { 0.0 }
-                + if screenshots > 0 { 16.0 + screenshots.min(3) as f64 * 1.5 } else { 0.0 }
-                + if !entry.summary.trim().is_empty() { 4.0 } else { 0.0 }
-                + if !entry.description.trim().is_empty() { 2.0 } else { 0.0 }
-                + if !entry.categories.is_empty() { 3.0 } else { 0.0 }
-                + if !matches!(entry.icon, IconRef::None) { 3.0 } else { 0.0 };
+                + if screenshots > 0 {
+                    16.0 + screenshots.min(3) as f64 * 1.5
+                } else {
+                    0.0
+                }
+                + if !entry.summary.trim().is_empty() {
+                    4.0
+                } else {
+                    0.0
+                }
+                + if !entry.description.trim().is_empty() {
+                    2.0
+                } else {
+                    0.0
+                }
+                + if !entry.categories.is_empty() {
+                    3.0
+                } else {
+                    0.0
+                }
+                + if !matches!(entry.icon, IconRef::None) {
+                    3.0
+                } else {
+                    0.0
+                };
             if let Some(updated) = entry.updated_at {
                 let age = now.saturating_sub(updated);
                 if age < 30 * 24 * 60 * 60 {
                     score += 9.0 * (1.0 - age as f64 / (30.0 * 24.0 * 60.0 * 60.0));
                 }
             }
-            if let Some(exposures) = history_map.get(entry.app_id.as_str()) {
-                if let Some(last) = exposures.iter().max() {
-                    let age = now.saturating_sub(*last);
-                    score -= if age < 7 * 24 * 60 * 60 {
-                        42.0
-                    } else if age < 21 * 24 * 60 * 60 {
-                        24.0
-                    } else if age < 45 * 24 * 60 * 60 {
-                        10.0
-                    } else {
-                        0.0
-                    };
-                    score -= exposures.len().saturating_sub(1).min(5) as f64 * 2.0;
-                }
+            if let Some(exposures) = history_map.get(entry.app_id.as_str())
+                && let Some(last) = exposures.iter().max()
+            {
+                let age = now.saturating_sub(*last);
+                score -= if age < 7 * 24 * 60 * 60 {
+                    42.0
+                } else if age < 21 * 24 * 60 * 60 {
+                    24.0
+                } else if age < 45 * 24 * 60 * 60 {
+                    10.0
+                } else {
+                    0.0
+                };
+                score -= exposures.len().saturating_sub(1).min(5) as f64 * 2.0;
             }
             score += jitter(&entry.app_id, seed);
             Some((score, entry))
@@ -116,7 +147,10 @@ pub fn select(database: &Database, trending: &[TrendingApp], popular: &[Trending
             if selected.len() == FEATURED_COUNT {
                 break;
             }
-            if selected.iter().any(|picked: &AppEntry| picked.app_id == entry.app_id) {
+            if selected
+                .iter()
+                .any(|picked: &AppEntry| picked.app_id == entry.app_id)
+            {
                 continue;
             }
             let category = normalized_category(entry);
@@ -147,7 +181,11 @@ pub fn select(database: &Database, trending: &[TrendingApp], popular: &[Trending
     selected
 }
 
-fn merge_collection(candidates: &mut HashMap<String, Candidate>, collection: &[TrendingApp], is_trending: bool) {
+fn merge_collection(
+    candidates: &mut HashMap<String, Candidate>,
+    collection: &[TrendingApp],
+    is_trending: bool,
+) {
     for item in collection {
         let candidate = candidates.entry(item.entry.app_id.clone()).or_default();
         if let Some(existing) = candidate.entry.as_mut() {
@@ -216,65 +254,20 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Palette, dominant_color, palette_surface, screenshot_quality};
-
-    #[test]
-    fn screenshot_validation_accepts_only_usable_raster_dimensions() {
-        let directory = tempfile::tempdir().unwrap();
-        let valid = directory.path().join("valid.png");
-        let vertical = directory.path().join("vertical.png");
-        let tiny = directory.path().join("tiny.png");
-        let panorama = directory.path().join("panorama.png");
-        let corrupt = directory.path().join("corrupt.png");
-        image::RgbImage::new(640, 360).save(&valid).unwrap();
-        image::RgbImage::new(600, 1000).save(&vertical).unwrap();
-        image::RgbImage::new(32, 32).save(&tiny).unwrap();
-        image::RgbImage::new(1600, 240).save(&panorama).unwrap();
-        std::fs::write(&corrupt, b"not an image").unwrap();
-
-        assert!(screenshot_quality(&valid).is_some());
-        assert!(screenshot_quality(&vertical).is_some());
-        assert!(screenshot_quality(&tiny).is_none());
-        assert!(screenshot_quality(&panorama).is_none());
-        assert!(screenshot_quality(&corrupt).is_none());
-        assert!(screenshot_quality(&directory.path().join("missing.png")).is_none());
-    }
-
-    #[test]
-    fn icon_palette_ignores_transparency_and_neutral_pixels() {
-        let directory = tempfile::tempdir().unwrap();
-        let icon = directory.path().join("icon.png");
-        let mut pixels = image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 255, 255, 0]));
-        for y in 4..28 {
-            for x in 4..28 {
-                pixels.put_pixel(x, y, image::Rgba([72, 112, 224, 255]));
-            }
-        }
-        pixels.save(&icon).unwrap();
-        let palette = dominant_color(&icon).unwrap();
-        let blue = (palette.primary >> 16) < 130
-            && ((palette.primary >> 8) & 255) > 70
-            && (palette.primary & 255) > 170;
-        assert!(blue, "unexpected palette {palette:?}");
-    }
-
-    #[test]
-    fn palette_surface_adapts_to_both_themes() {
-        let palette = Palette { primary: 0x5865F2, secondary: Some(0xE6B332) };
-        assert_ne!(palette_surface(palette, true), palette_surface(palette, false));
-    }
-}
-
 /// Extracts one dominant, non-neutral color from a cached raster or SVG.
 /// Decoding is intended for `spawn_blocking` and is limited to the selected
 /// hero assets, never the entire catalog.
 pub fn dominant_color(path: &Path) -> Option<Palette> {
-    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
         return dominant_svg_color(path);
     }
-    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -295,7 +288,7 @@ pub fn dominant_color(path: &Path) -> Option<Palette> {
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
         let luminance = (r as u16 * 3 + g as u16 * 6 + b as u16) / 10;
-        if max.saturating_sub(min) < 30 || luminance < 24 || luminance > 238 {
+        if max.saturating_sub(min) < 30 || !(24..=238).contains(&luminance) {
             continue;
         }
         let key = ((r as u16 >> 4) << 8) | ((g as u16 >> 4) << 4) | (b as u16 >> 4);
@@ -357,7 +350,7 @@ fn dominant_svg_color(path: &Path) -> Option<Palette> {
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
         let luminance = (r as u16 * 3 + g as u16 * 6 + b as u16) / 10;
-        if max.saturating_sub(min) < 30 || luminance < 24 || luminance > 238 {
+        if max.saturating_sub(min) < 30 || !(24..=238).contains(&luminance) {
             continue;
         }
         let key = ((r as u16 >> 4) << 8) | ((g as u16 >> 4) << 4) | (b as u16 >> 4);
@@ -412,5 +405,62 @@ pub fn contrast_text(color: u32) -> u32 {
         0x190D09
     } else {
         0xFFFFFF
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Palette, dominant_color, palette_surface, screenshot_quality};
+
+    #[test]
+    fn screenshot_validation_accepts_only_usable_raster_dimensions() {
+        let directory = tempfile::tempdir().unwrap();
+        let valid = directory.path().join("valid.png");
+        let vertical = directory.path().join("vertical.png");
+        let tiny = directory.path().join("tiny.png");
+        let panorama = directory.path().join("panorama.png");
+        let corrupt = directory.path().join("corrupt.png");
+        image::RgbImage::new(640, 360).save(&valid).unwrap();
+        image::RgbImage::new(600, 1000).save(&vertical).unwrap();
+        image::RgbImage::new(32, 32).save(&tiny).unwrap();
+        image::RgbImage::new(1600, 240).save(&panorama).unwrap();
+        std::fs::write(&corrupt, b"not an image").unwrap();
+
+        assert!(screenshot_quality(&valid).is_some());
+        assert!(screenshot_quality(&vertical).is_some());
+        assert!(screenshot_quality(&tiny).is_none());
+        assert!(screenshot_quality(&panorama).is_none());
+        assert!(screenshot_quality(&corrupt).is_none());
+        assert!(screenshot_quality(&directory.path().join("missing.png")).is_none());
+    }
+
+    #[test]
+    fn icon_palette_ignores_transparency_and_neutral_pixels() {
+        let directory = tempfile::tempdir().unwrap();
+        let icon = directory.path().join("icon.png");
+        let mut pixels = image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 255, 255, 0]));
+        for y in 4..28 {
+            for x in 4..28 {
+                pixels.put_pixel(x, y, image::Rgba([72, 112, 224, 255]));
+            }
+        }
+        pixels.save(&icon).unwrap();
+        let palette = dominant_color(&icon).unwrap();
+        let blue = (palette.primary >> 16) < 130
+            && ((palette.primary >> 8) & 255) > 70
+            && (palette.primary & 255) > 170;
+        assert!(blue, "unexpected palette {palette:?}");
+    }
+
+    #[test]
+    fn palette_surface_adapts_to_both_themes() {
+        let palette = Palette {
+            primary: 0x5865F2,
+            secondary: Some(0xE6B332),
+        };
+        assert_ne!(
+            palette_surface(palette, true),
+            palette_surface(palette, false)
+        );
     }
 }
