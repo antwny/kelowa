@@ -356,7 +356,7 @@ pub struct KelowaApp {
     pub(crate) featured_screenshot_paths: HashMap<String, Option<PathBuf>>,
     pub(crate) featured_palette_pending: HashSet<String>,
     pub(crate) featured_palette_done: HashSet<String>,
-    pub(crate) featured_palettes: HashMap<String, u32>,
+    pub(crate) featured_palettes: HashMap<String, crate::featured::Palette>,
     pub(crate) flathub_trending_loading: bool,
     pub(crate) flathub_trending_error: Option<String>,
     pub(crate) github_trending: Vec<TrendingRepo>,
@@ -947,6 +947,7 @@ impl KelowaApp {
             AppEvent::FeaturedSelection { generation, entries } => {
                 if generation == self.featured_generation {
                     self.featured_apps = entries;
+                    self.services.fetch_icons(self.featured_apps.clone());
                     if !self.featured_apps.iter().any(|entry| self.featured_active_key.as_deref() == Some(&entry.key)) {
                         self.featured_active_key = self.featured_apps.first().map(|entry| entry.key.clone());
                     }
@@ -954,11 +955,11 @@ impl KelowaApp {
                     self.featured_screenshots_requested.retain(|key| visible.contains(key));
                 }
             }
-            AppEvent::FeaturedPalette { key, color } => {
+            AppEvent::FeaturedPalette { key, palette } => {
                 self.featured_palette_pending.remove(&key);
                 self.featured_palette_done.insert(key.clone());
-                if let Some(color) = color {
-                    self.featured_palettes.insert(key, color);
+                if let Some(palette) = palette {
+                    self.featured_palettes.insert(key, palette);
                 }
             }
             AppEvent::FeaturedScreenshot { key, path } => {

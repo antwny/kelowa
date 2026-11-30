@@ -14,6 +14,12 @@ const HISTORY_TTL: u64 = 90 * 24 * 60 * 60;
 const MAX_HISTORY: usize = 128;
 const FEATURED_COUNT: usize = 5;
 
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct Palette {
+    pub primary: u32,
+    pub secondary: Option<u32>,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Exposure {
     app_id: String,
@@ -145,7 +151,7 @@ fn merge_collection(candidates: &mut HashMap<String, Candidate>, collection: &[T
     for item in collection {
         let candidate = candidates.entry(item.entry.app_id.clone()).or_default();
         if let Some(existing) = candidate.entry.as_mut() {
-            merge_missing_metadata(existing, &item.entry);
+            merge_collection_metadata(existing, &item.entry);
         } else {
             candidate.entry = Some(item.entry.clone());
         }
@@ -155,11 +161,14 @@ fn merge_collection(candidates: &mut HashMap<String, Candidate>, collection: &[T
     }
 }
 
-fn merge_missing_metadata(target: &mut AppEntry, source: &AppEntry) {
-    if target.summary.trim().is_empty() {
+fn merge_collection_metadata(target: &mut AppEntry, source: &AppEntry) {
+    if !source.name.trim().is_empty() {
+        target.name = source.name.clone();
+    }
+    if !source.summary.trim().is_empty() {
         target.summary = source.summary.clone();
     }
-    if target.description.trim().is_empty() {
+    if !source.description.trim().is_empty() {
         target.description = source.description.clone();
     }
     if target.categories.is_empty() {
@@ -209,32 +218,59 @@ fn unix_now() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::useful_screenshot;
+    use super::{Palette, dominant_color, palette_surface, screenshot_quality};
 
     #[test]
     fn screenshot_validation_accepts_only_usable_raster_dimensions() {
         let directory = tempfile::tempdir().unwrap();
         let valid = directory.path().join("valid.png");
+        let vertical = directory.path().join("vertical.png");
         let tiny = directory.path().join("tiny.png");
         let panorama = directory.path().join("panorama.png");
         let corrupt = directory.path().join("corrupt.png");
         image::RgbImage::new(640, 360).save(&valid).unwrap();
+        image::RgbImage::new(600, 1000).save(&vertical).unwrap();
         image::RgbImage::new(32, 32).save(&tiny).unwrap();
         image::RgbImage::new(1600, 240).save(&panorama).unwrap();
         std::fs::write(&corrupt, b"not an image").unwrap();
 
-        assert!(useful_screenshot(&valid));
-        assert!(!useful_screenshot(&tiny));
-        assert!(!useful_screenshot(&panorama));
-        assert!(!useful_screenshot(&corrupt));
-        assert!(!useful_screenshot(&directory.path().join("missing.png")));
+        assert!(screenshot_quality(&valid).is_some());
+        assert!(screenshot_quality(&vertical).is_some());
+        assert!(screenshot_quality(&tiny).is_none());
+        assert!(screenshot_quality(&panorama).is_none());
+        assert!(screenshot_quality(&corrupt).is_none());
+        assert!(screenshot_quality(&directory.path().join("missing.png")).is_none());
+    }
+
+    #[test]
+    fn icon_palette_ignores_transparency_and_neutral_pixels() {
+        let directory = tempfile::tempdir().unwrap();
+        let icon = directory.path().join("icon.png");
+        let mut pixels = image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 255, 255, 0]));
+        for y in 4..28 {
+            for x in 4..28 {
+                pixels.put_pixel(x, y, image::Rgba([72, 112, 224, 255]));
+            }
+        }
+        pixels.save(&icon).unwrap();
+        let palette = dominant_color(&icon).unwrap();
+        let blue = (palette.primary >> 16) < 130
+            && ((palette.primary >> 8) & 255) > 70
+            && (palette.primary & 255) > 170;
+        assert!(blue, "unexpected palette {palette:?}");
+    }
+
+    #[test]
+    fn palette_surface_adapts_to_both_themes() {
+        let palette = Palette { primary: 0x5865F2, secondary: Some(0xE6B332) };
+        assert_ne!(palette_surface(palette, true), palette_surface(palette, false));
     }
 }
 
 /// Extracts one dominant, non-neutral color from a cached raster or SVG.
 /// Decoding is intended for `spawn_blocking` and is limited to the selected
 /// hero assets, never the entire catalog.
-pub fn dominant_color(path: &Path) -> Option<u32> {
+pub fn dominant_color(path: &Path) -> Option<Palette> {
     if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) {
         return dominant_svg_color(path);
     }
@@ -244,70 +280,137 @@ pub fn dominant_color(path: &Path) -> Option<u32> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().ok()?.thumbnail(24, 24).to_rgb8();
+    let image = reader.decode().ok()?.thumbnail(32, 32).to_rgba8();
     let mut buckets: HashMap<u16, usize> = HashMap::new();
     for pixel in image.pixels() {
-        let [r, g, b] = pixel.0;
+        let [mut r, mut g, mut b, alpha] = pixel.0;
+        if alpha < 112 {
+            continue;
+        }
+        if alpha < 255 {
+            r = (r as u16 * 255 / alpha as u16).min(255) as u8;
+            g = (g as u16 * 255 / alpha as u16).min(255) as u8;
+            b = (b as u16 * 255 / alpha as u16).min(255) as u8;
+        }
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
-        if max.saturating_sub(min) < 28 || max < 32 || min > 228 {
+        let luminance = (r as u16 * 3 + g as u16 * 6 + b as u16) / 10;
+        if max.saturating_sub(min) < 30 || luminance < 24 || luminance > 238 {
             continue;
         }
         let key = ((r as u16 >> 4) << 8) | ((g as u16 >> 4) << 4) | (b as u16 >> 4);
         *buckets.entry(key).or_default() += 1;
     }
-    let key = buckets.into_iter().max_by_key(|(_, count)| *count)?.0;
-    let r = ((key >> 8) & 0xf) as u32 * 17;
-    let g = ((key >> 4) & 0xf) as u32 * 17;
-    let b = (key & 0xf) as u32 * 17;
-    Some((r << 16) | (g << 8) | b)
+    palette_from_buckets(buckets)
 }
 
 /// Reject tiny, malformed, and unusually shaped screenshots before they reach
 /// GPUI's image element. Dimensions are read from the header off the UI thread.
-pub fn useful_screenshot(path: &Path) -> bool {
+pub fn screenshot_quality(path: &Path) -> Option<f32> {
     let Ok(reader) = image::ImageReader::open(path) else {
-        return false;
+        return None;
     };
     let Ok(reader) = reader.with_guessed_format() else {
-        return false;
+        return None;
     };
     let Ok((width, height)) = reader.into_dimensions() else {
-        return false;
+        return None;
     };
     if width < 480 || height < 270 || width > 12_000 || height > 12_000 {
-        return false;
+        return None;
     }
     let ratio = width as f32 / height as f32;
-    (0.55..=3.3).contains(&ratio)
+    if !(0.55..=3.3).contains(&ratio) {
+        return None;
+    }
+    let megapixels = (width as f32 * height as f32 / 1_000_000.).min(8.0);
+    Some(megapixels - (ratio - 1.65).abs() * 0.65)
 }
 
-fn dominant_svg_color(path: &Path) -> Option<u32> {
+fn dominant_svg_color(path: &Path) -> Option<Palette> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.len() > 4 * 1024 * 1024 {
         return None;
     }
-    let text = String::from_utf8_lossy(&bytes);
-    let bytes = text.as_bytes();
-    let mut colors: HashMap<u32, usize> = HashMap::new();
-    let mut index = 0;
-    while index + 7 <= bytes.len() {
-        if bytes[index] == b'#' {
-            let digits = &bytes[index + 1..index + 7];
-            if digits.iter().all(u8::is_ascii_hexdigit)
-                && let Ok(color) = u32::from_str_radix(std::str::from_utf8(digits).ok()?, 16)
-            {
-                let r = (color >> 16) & 255;
-                let g = (color >> 8) & 255;
-                let b = color & 255;
-                let max = r.max(g).max(b);
-                let min = r.min(g).min(b);
-                if max.saturating_sub(min) >= 28 && max >= 32 && min <= 228 {
-                    *colors.entry(color).or_default() += 1;
-                }
-            }
-        }
-        index += 1;
+    let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).ok()?;
+    let size = tree.size();
+    if size.width() > 8192. || size.height() > 8192. {
+        return None;
     }
-    colors.into_iter().max_by_key(|(_, count)| *count).map(|(color, _)| color)
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(32, 32)?;
+    let scale = (32. / size.width()).min(32. / size.height());
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(
+        (32. - size.width() * scale) / 2.,
+        (32. - size.height() * scale) / 2.,
+    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let mut buckets = HashMap::new();
+    for pixel in pixmap.pixels() {
+        let pixel = pixel.demultiply();
+        let r = pixel.red();
+        let g = pixel.green();
+        let b = pixel.blue();
+        let alpha = pixel.alpha();
+        if alpha < 112 {
+            continue;
+        }
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let luminance = (r as u16 * 3 + g as u16 * 6 + b as u16) / 10;
+        if max.saturating_sub(min) < 30 || luminance < 24 || luminance > 238 {
+            continue;
+        }
+        let key = ((r as u16 >> 4) << 8) | ((g as u16 >> 4) << 4) | (b as u16 >> 4);
+        *buckets.entry(key).or_insert(0usize) += 1;
+    }
+    palette_from_buckets(buckets)
+}
+
+fn palette_from_buckets(buckets: HashMap<u16, usize>) -> Option<Palette> {
+    let mut ranked: Vec<_> = buckets.into_iter().collect();
+    ranked.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let (primary, _) = *ranked.first()?;
+    let primary = bucket_color(primary);
+    let secondary = ranked.iter().skip(1).find_map(|(key, _)| {
+        let color = bucket_color(*key);
+        let distance = color_distance(primary, color);
+        (distance >= 72).then_some(color)
+    });
+    Some(Palette { primary, secondary })
+}
+
+fn bucket_color(key: u16) -> u32 {
+    let r = ((key >> 8) & 0xf) as u32 * 17;
+    let g = ((key >> 4) & 0xf) as u32 * 17;
+    let b = (key & 0xf) as u32 * 17;
+    (r << 16) | (g << 8) | b
+}
+
+fn color_distance(left: u32, right: u32) -> u32 {
+    let r = ((left >> 16) & 255).abs_diff((right >> 16) & 255);
+    let g = ((left >> 8) & 255).abs_diff((right >> 8) & 255);
+    let b = (left & 255).abs_diff(right & 255);
+    r + g + b
+}
+
+pub fn palette_surface(palette: Palette, dark: bool) -> u32 {
+    let target = if dark { 0x191C25 } else { 0xF4F4F1 };
+    let amount = if dark { 0.58 } else { 0.78 };
+    let blend = |shift: u32| {
+        let source = (palette.primary >> shift) & 255;
+        let target = (target >> shift) & 255;
+        (source as f32 * (1. - amount) + target as f32 * amount).round() as u32
+    };
+    (blend(16) << 16) | (blend(8) << 8) | blend(0)
+}
+
+pub fn contrast_text(color: u32) -> u32 {
+    let r = (color >> 16) & 255;
+    let g = (color >> 8) & 255;
+    let b = color & 255;
+    if r * 299 + g * 587 + b * 114 >= 145_000 {
+        0x190D09
+    } else {
+        0xFFFFFF
+    }
 }

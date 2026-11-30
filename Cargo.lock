@@ -3373,6 +3373,7 @@ dependencies = [
  "kelowa-database",
  "kelowa-desktop",
  "kelowa-ui",
+ "resvg 0.46.0",
  "rustix",
  "serde",
  "serde_json",

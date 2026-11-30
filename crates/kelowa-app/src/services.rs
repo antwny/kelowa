@@ -168,7 +168,7 @@ pub enum AppEvent {
         generation: u64,
         entries: Vec<AppEntry>,
     },
-    FeaturedPalette { key: String, color: Option<u32> },
+    FeaturedPalette { key: String, palette: Option<crate::featured::Palette> },
     FeaturedScreenshot { key: String, path: Option<PathBuf> },
     AppImageCatalog(std::result::Result<Vec<AppEntry>, String>),
     GithubScreenshots {
@@ -443,12 +443,29 @@ impl Services {
 
     pub fn featured_palette(self: &Arc<Self>, key: String, path: PathBuf) {
         let tx = self.tx.clone();
+        let db = self.db.clone();
+        let cache_app_key = key.clone();
         self.runtime.spawn(async move {
-            let color = tokio::task::spawn_blocking(move || crate::featured::dominant_color(&path))
+            let palette = tokio::task::spawn_blocking(move || {
+                let metadata = path.metadata().ok()?;
+                let modified = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+                let asset = path.file_name()?.to_string_lossy();
+                let cache_key = format!("discover.featured.palette.v2.{cache_app_key}.{asset}.{modified}.{}", metadata.len());
+                if let Some(cached) = db.get_meta(&cache_key).ok().flatten()
+                    && let Ok(palette) = serde_json::from_str::<crate::featured::Palette>(&cached)
+                {
+                    return Some(palette);
+                }
+                let palette = crate::featured::dominant_color(&path)?;
+                if let Ok(json) = serde_json::to_string(&palette) {
+                    let _ = db.set_meta(&cache_key, &json);
+                }
+                Some(palette)
+            })
                 .await
                 .ok()
                 .flatten();
-            let _ = tx.send(AppEvent::FeaturedPalette { key, color }).await;
+            let _ = tx.send(AppEvent::FeaturedPalette { key, palette }).await;
         });
     }
 
@@ -458,7 +475,9 @@ impl Services {
             let path = tokio::task::spawn_blocking(move || {
                 paths
                     .into_iter()
-                    .find(|path| crate::featured::useful_screenshot(path))
+                    .filter_map(|path| crate::featured::screenshot_quality(&path).map(|score| (score, path)))
+                    .max_by(|left, right| left.0.total_cmp(&right.0))
+                    .map(|(_, path)| path)
             })
             .await
             .ok()
