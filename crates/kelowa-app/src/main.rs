@@ -5,6 +5,7 @@
 //! exchange messages over an async channel.
 
 mod app;
+mod featured;
 mod pages;
 mod services;
 mod ui;

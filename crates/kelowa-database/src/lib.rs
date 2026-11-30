@@ -312,6 +312,25 @@ impl Database {
         Ok(entries)
     }
 
+    /// Reads a bounded source catalog for local editorial ranking. The caller
+    /// chooses the source and limit; the UI need not hydrate the full catalog.
+    pub fn backend_catalog(&self, backend: Backend, limit: usize) -> Result<Vec<AppEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare("SELECT data FROM catalog WHERE backend = ?1 ORDER BY updated_at DESC, name_lower LIMIT ?2")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![backend.id(), limit as i64], |row| row.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut entries = Vec::new();
+        for row in rows {
+            if let Ok(entry) = serde_json::from_str::<AppEntry>(&row.map_err(db_err)?) {
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
+
     pub fn by_category(&self, category: &str, limit: usize) -> Result<Vec<AppEntry>> {
         let conn = self.lock();
         let mut stmt = conn

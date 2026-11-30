@@ -346,6 +346,14 @@ pub struct KelowaApp {
     pub(crate) catalog_error: Option<String>,
     pub(crate) flathub_trending: Vec<TrendingApp>,
     pub(crate) flathub_popular: Vec<TrendingApp>,
+    pub(crate) flathub_popular_loaded: bool,
+    pub(crate) featured_apps: Vec<AppEntry>,
+    pub(crate) featured_active_key: Option<String>,
+    pub(crate) featured_generation: u64,
+    pub(crate) featured_screenshots_requested: HashSet<String>,
+    pub(crate) featured_palette_pending: HashSet<String>,
+    pub(crate) featured_palette_done: HashSet<String>,
+    pub(crate) featured_palettes: HashMap<String, u32>,
     pub(crate) flathub_trending_loading: bool,
     pub(crate) flathub_trending_error: Option<String>,
     pub(crate) github_trending: Vec<TrendingRepo>,
@@ -590,6 +598,14 @@ impl KelowaApp {
             catalog_error: None,
             flathub_trending: Vec::new(),
             flathub_popular: Vec::new(),
+            flathub_popular_loaded: false,
+            featured_apps: Vec::new(),
+            featured_active_key: None,
+            featured_generation: 0,
+            featured_screenshots_requested: HashSet::new(),
+            featured_palette_pending: HashSet::new(),
+            featured_palette_done: HashSet::new(),
+            featured_palettes: HashMap::new(),
             flathub_trending_loading,
             flathub_trending_error: None,
             github_trending: Vec::new(),
@@ -784,6 +800,18 @@ impl KelowaApp {
         }
     }
 
+    fn refresh_featured_selection(&mut self) {
+        if self.flathub_trending_loading || !self.flathub_popular_loaded {
+            return;
+        }
+        self.featured_generation = self.featured_generation.wrapping_add(1);
+        self.services.select_flathub_featured(
+            self.featured_generation,
+            self.flathub_trending.clone(),
+            self.flathub_popular.clone(),
+        );
+    }
+
     pub(crate) fn discover_carousel_scroll(&self, key: DiscoverCarousel) -> &ScrollHandle {
         &self.discover_carousels[&key].scroll
     }
@@ -882,6 +910,7 @@ impl KelowaApp {
                 self.catalog_loading = None;
                 self.catalog_error = None;
                 self.services.fetch_icons(recent);
+                self.refresh_featured_selection();
             }
             AppEvent::CatalogError(message) => {
                 self.catalog_loading = None;
@@ -898,12 +927,32 @@ impl KelowaApp {
                     }
                     Err(error) => self.flathub_trending_error = Some(error),
                 }
+                self.refresh_featured_selection();
             }
             AppEvent::FlathubPopular(result) => {
+                self.flathub_popular_loaded = true;
                 if let Ok(popular) = result {
                     self.services
                         .fetch_icons(popular.iter().map(|item| item.entry.clone()).collect());
                     self.flathub_popular = popular;
+                }
+                self.refresh_featured_selection();
+            }
+            AppEvent::FeaturedSelection { generation, entries } => {
+                if generation == self.featured_generation {
+                    self.featured_apps = entries;
+                    if !self.featured_apps.iter().any(|entry| self.featured_active_key.as_deref() == Some(&entry.key)) {
+                        self.featured_active_key = self.featured_apps.first().map(|entry| entry.key.clone());
+                    }
+                    let visible: HashSet<_> = self.featured_apps.iter().map(|entry| entry.key.clone()).collect();
+                    self.featured_screenshots_requested.retain(|key| visible.contains(key));
+                }
+            }
+            AppEvent::FeaturedPalette { key, color } => {
+                self.featured_palette_pending.remove(&key);
+                self.featured_palette_done.insert(key.clone());
+                if let Some(color) = color {
+                    self.featured_palettes.insert(key, color);
                 }
             }
             AppEvent::AppImageCatalog(result) => {
@@ -1035,7 +1084,14 @@ impl KelowaApp {
                         (!paths.is_empty()).then_some(index.min(paths.len() - 1))
                     });
                 }
-                self.screenshots.insert(key, paths);
+                let palette_path = paths.first().cloned();
+                self.screenshots.insert(key.clone(), paths);
+                if self.featured_apps.iter().any(|entry| entry.key == key)
+                    && let Some(path) = palette_path
+                    && self.featured_palette_pending.insert(key.clone())
+                {
+                    self.services.featured_palette(key, path);
+                }
             }
             AppEvent::FlathubStats {
                 app_id,

@@ -164,6 +164,11 @@ pub enum AppEvent {
     },
     FlathubTrending(std::result::Result<Vec<kelowa_catalog::flathub::TrendingApp>, String>),
     FlathubPopular(std::result::Result<Vec<kelowa_catalog::flathub::TrendingApp>, String>),
+    FeaturedSelection {
+        generation: u64,
+        entries: Vec<AppEntry>,
+    },
+    FeaturedPalette { key: String, color: Option<u32> },
     AppImageCatalog(std::result::Result<Vec<AppEntry>, String>),
     GithubScreenshots {
         repo: String,
@@ -414,6 +419,36 @@ impl Services {
                 let _ = tx.send(AppEvent::GithubTrending(result)).await;
             });
         }
+    }
+
+    pub fn select_flathub_featured(
+        self: &Arc<Self>,
+        generation: u64,
+        trending: Vec<kelowa_catalog::flathub::TrendingApp>,
+        popular: Vec<kelowa_catalog::flathub::TrendingApp>,
+    ) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let entries = tokio::task::spawn_blocking(move || {
+                let catalog = db.backend_catalog(Backend::Flatpak, 20_000).unwrap_or_default();
+                crate::featured::select(&db, &trending, &popular, catalog)
+            })
+            .await
+            .unwrap_or_default();
+            let _ = tx.send(AppEvent::FeaturedSelection { generation, entries }).await;
+        });
+    }
+
+    pub fn featured_palette(self: &Arc<Self>, key: String, path: PathBuf) {
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let color = tokio::task::spawn_blocking(move || crate::featured::dominant_color(&path))
+                .await
+                .ok()
+                .flatten();
+            let _ = tx.send(AppEvent::FeaturedPalette { key, color }).await;
+        });
     }
 
     pub fn load_appimage_catalog(self: &Arc<Self>) {
