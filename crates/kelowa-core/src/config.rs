@@ -88,6 +88,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Defaults for a first launch, using the desktop locale when it maps to a
+    /// language Kelowa currently supports. Saved user preferences stay intact.
+    fn first_launch_defaults() -> Self {
+        let mut settings = Self::default();
+        settings.language = system_language();
+        settings
+    }
+
     pub fn source_enabled(&self, backend: crate::model::Backend) -> bool {
         self.sources.get(backend.id()).copied().unwrap_or(true)
     }
@@ -102,7 +110,7 @@ impl Settings {
     pub fn load(paths: &Paths) -> Self {
         let path = paths.config_file();
         let Ok(text) = std::fs::read_to_string(&path) else {
-            return Self::default();
+            return Self::first_launch_defaults();
         };
         match serde_json::from_str::<Self>(&text) {
             Ok(mut settings) => {
@@ -113,7 +121,7 @@ impl Settings {
                 tracing::warn!(%error, path = %path.display(), "invalid settings file; using defaults");
                 let backup = path.with_extension("json.bak");
                 let _ = std::fs::copy(&path, &backup);
-                Self::default()
+                Self::first_launch_defaults()
             }
         }
     }
@@ -174,6 +182,19 @@ impl Settings {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(path, serde_json::to_vec_pretty(self)?)
+    }
+}
+
+fn system_language() -> String {
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|value| !value.trim().is_empty())
+        .unwrap_or_default();
+    let locale = locale.split(':').next().unwrap_or("").trim();
+    match locale.split(['_', '-', '.', '@']).next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "es" => "es".into(),
+        _ => "en".into(),
     }
 }
 

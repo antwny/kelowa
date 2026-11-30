@@ -40,6 +40,21 @@ pub fn update_current() -> Result<String, String> {
     update_current_with_progress(|_, _| {})
 }
 
+/// Checks for a newer stable version without downloading or changing files.
+pub fn check_current() -> Result<Option<String>, String> {
+    ensure_user_install()?;
+    if std::env::consts::ARCH != "x86_64" {
+        return Err(format!("The published Linux build currently supports x86_64; this system is {}.", std::env::consts::ARCH));
+    }
+    let release = latest_release()?;
+    let current = env!("CARGO_PKG_VERSION");
+    match (version_tuple(&release.version), version_tuple(current)) {
+        (Some(latest), Some(installed)) if latest > installed => Ok(Some(release.version)),
+        (Some(_), Some(_)) => Ok(None),
+        _ => Err(format!("Release version {} is not a stable numeric version.", release.version)),
+    }
+}
+
 pub fn update_current_with_progress(
     mut progress: impl FnMut(f32, String),
 ) -> Result<String, String> {
@@ -79,7 +94,9 @@ pub fn update_current_with_progress(
         .map_err(|e| format!("Cannot read the release checksum: {e}"))?;
     let expected = parse_checksum(&checksum_text, ARCHIVE_NAME)
         .ok_or_else(|| "The release checksum does not match the expected archive.".to_string())?;
-    let actual = download_and_hash(&release.archive_url, &archive_path, &mut progress)?;
+    let actual = download_and_hash(&release.archive_url, &archive_path, &mut |fraction, message| {
+        progress(fraction * 0.85, message);
+    })?;
     if actual != expected {
         return Err(format!(
             "SHA-256 verification failed (expected {expected}, received {actual})."
@@ -87,7 +104,7 @@ pub fn update_current_with_progress(
     }
 
     let extract_dir = temp.path().join("unpacked");
-    progress(1.0, "Verifying binary and runtime libraries".into());
+    progress(0.92, "Verifying binary and runtime libraries".into());
     fs::create_dir(&extract_dir).map_err(|e| format!("Cannot create extraction directory: {e}"))?;
     validate_archive(&archive_path)?;
     extract_archive(&archive_path, &extract_dir)?;
@@ -103,10 +120,11 @@ pub fn update_current_with_progress(
     let candidate = extract_dir.join("kelowa");
     validate_candidate(&candidate, &release.version)?;
     progress(
-        1.0,
+        0.97,
         "Replacing Kelowa safely; previous version is backed up".into(),
     );
     replace_current_binary(&candidate)?;
+    progress(1.0, "Update installed; restart Kelowa to use the new version".into());
 
     Ok(format!(
         "Kelowa was updated to v{}. Restart the application to use it.",

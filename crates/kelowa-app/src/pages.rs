@@ -2835,11 +2835,6 @@ fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         page = page.child(rows);
     }
 
-    page = page.child(kelowa_ui::notice(
-        ui::tr("Kelowa never runs downloaded scripts. Flatpak and system packages are installed by their own package managers through Polkit; AppImages are inspected without execution and integrated with a desktop entry."),
-        kelowa_ui::Tone::Neutral,
-    ));
-
     page.into_any_element()
 }
 
@@ -3468,7 +3463,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 div()
                     .text_size(px(13.))
                     .text_color(color(kelowa_ui::TEXT_MUTED))
-                    .child(ui::tr("Your apps. Your Linux. Your choice.")),
+                    .child(ui::tr("Discover, install and manage Linux apps in one place.")),
             )
             .child(
                 div()
@@ -3528,9 +3523,9 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 ui::button(
                     "about-update-kelowa",
                     if spanish {
-                        "Buscar e instalar actualización"
+                        "Buscar actualizaciones"
                     } else {
-                        "Check and install update"
+                        "Check for updates"
                     },
                     ButtonTone::Primary,
                 )
@@ -3543,10 +3538,21 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         },
                         true,
                     ));
-                    app.services.update_kelowa();
+                    app.services.check_kelowa_updates();
                     cx.notify();
                 })),
             )
+            .when_some(app.self_update_available.as_ref(), |panel, version| panel.child(
+                ui::button(
+                    "about-install-kelowa-update",
+                    if spanish { format!("Instalar v{version}") } else { format!("Install v{version}") },
+                    ButtonTone::Primary,
+                ).on_click(cx.listener(|app, _, _, cx| {
+                    app.self_update_dismissed = true;
+                    app.services.update_kelowa();
+                    cx.notify();
+                })),
+            ))
             .when_some(app.about_update_status.as_ref(), |panel, (message, ok)| {
                 panel.child(
                     div()
@@ -3555,12 +3561,9 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         .items_center()
                         .p(px(11.))
                         .rounded(px(9.))
-                        .bg(alpha(if *ok { kelowa_ui::SUCCESS } else { kelowa_ui::WARNING }, 0.08))
+                        .bg(kelowa_ui::theme::card_surface())
                         .border_1()
-                        .border_color(alpha(
-                            if *ok { kelowa_ui::SUCCESS } else { kelowa_ui::WARNING },
-                            0.16,
-                        ))
+                        .border_color(kelowa_ui::theme::outline())
                         .child(ui::icon(
                             if *ok { IconName::CircleCheck } else { IconName::Info },
                             15.,
@@ -3573,7 +3576,23 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                 .child(message.clone()),
                         ),
                 )
-            }),
+            })
+            .when(app.restart_update_ready, |panel| panel.child(ui::button(
+                "restart-kelowa-update",
+                if spanish { "Reiniciar Kelowa" } else { "Restart Kelowa" },
+                ButtonTone::Primary,
+            ).on_click(cx.listener(|_, _, _, cx| {
+                #[cfg(unix)]
+                if let Ok(executable) = std::env::current_exe() {
+                    let pid = std::process::id().to_string();
+                    let executable = executable.to_string_lossy().into_owned();
+                    let _ = std::process::Command::new("sh")
+                        .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"", "kelowa-restart", &pid, &executable])
+                        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                        .spawn();
+                    cx.quit();
+                }
+            })))),
     );
     let open_github = repo.clone();
     let open_youtube = youtube.clone();

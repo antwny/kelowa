@@ -311,6 +311,7 @@ pub(crate) enum ConfirmAction {
         release: Box<Release>,
         name: String,
     },
+    CloseAfterOperation,
 }
 
 pub(crate) struct Confirmation {
@@ -423,6 +424,11 @@ pub struct KelowaApp {
 
     pub(crate) operation: Option<OperationState>,
     pub(crate) about_update_status: Option<(String, bool)>,
+    pub(crate) self_update_available: Option<String>,
+    pub(crate) self_update_dismissed: bool,
+    pub(crate) restart_update_ready: bool,
+    close_when_operation_finishes: bool,
+    pub(crate) interrupted_install: Option<String>,
     pub(crate) confirmation: Option<Confirmation>,
     pub(crate) toasts: Vec<Toast>,
     next_toast: u64,
@@ -670,6 +676,11 @@ impl KelowaApp {
             description_expanded: false,
             operation: None,
             about_update_status: None,
+            self_update_available: None,
+            self_update_dismissed: false,
+            restart_update_ready: false,
+            close_when_operation_finishes: false,
+            interrupted_install: None,
             confirmation: None,
             toasts: Vec::new(),
             next_toast: 1,
@@ -678,6 +689,35 @@ impl KelowaApp {
         app.load_cached_state(cx);
         app.spawn_event_pump(events, cx);
         app.spawn_discover_carousel_rotation(cx);
+        let app_entity = cx.entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            app_entity.update(cx, |app, cx| {
+                    if app.close_when_operation_finishes {
+                        return false;
+                    }
+                    let operation = app.operation.as_ref().filter(|op| !op.finished);
+                    if operation.is_none() && !app.services.operation_active() {
+                        return true;
+                    }
+                    let spanish = app.settings.language == "es";
+                    app.confirmation = Some(Confirmation {
+                        title: if spanish {
+                            format!("{} en curso", operation.map(|op| op.label.as_str()).unwrap_or("Instalación"))
+                        } else {
+                            format!("{} in progress", operation.map(|op| op.label.as_str()).unwrap_or("Installation"))
+                        },
+                        detail: if spanish {
+                            "Si cierras Kelowa ahora, la operación podría interrumpirse. Puedes volver a la app o cerrarla cuando termine.".into()
+                        } else {
+                            "Closing Kelowa now could interrupt this operation. You can return to the app or close it after the operation finishes.".into()
+                        },
+                        action_label: if spanish { "Cerrar al terminar" } else { "Close when finished" }.into(),
+                        action: ConfirmAction::CloseAfterOperation,
+                    });
+                    cx.notify();
+                    false
+                })
+        });
         app
     }
 
@@ -1052,6 +1092,7 @@ impl KelowaApp {
                 });
             }
             AppEvent::Operation { id, event } => {
+                let is_update = self.operation.as_ref().is_some_and(|op| op.id == id && op.label == "Updating Kelowa");
                 if let Some(operation) = self.operation.as_mut().filter(|op| op.id == id) {
                     match event {
                         ProgressEvent::Stage(message) => {
@@ -1089,6 +1130,12 @@ impl KelowaApp {
                         }
                     }
                 }
+                if is_update {
+                    if let Some(operation) = self.operation.as_ref().filter(|op| op.id == id) {
+                        let message = operation.fraction.map(|fraction| format!("{} · {}%", operation.message, (fraction * 100.0) as u8)).unwrap_or_else(|| operation.message.clone());
+                        self.about_update_status = Some((message, true));
+                    }
+                }
             }
             AppEvent::OperationDone { id, ok, message } => {
                 let is_kelowa_update = self.operation.as_ref().is_some_and(|operation| {
@@ -1103,6 +1150,7 @@ impl KelowaApp {
                     }
                 }
                 if is_kelowa_update {
+                    self.restart_update_ready = ok && message.contains("Restart the application");
                     let message = if ok
                         && message.contains("already up to date")
                         && self.settings.language == "es"
@@ -1114,6 +1162,12 @@ impl KelowaApp {
                     self.about_update_status = Some((message, ok));
                 } else if !ok {
                     self.push_toast(message, false, cx);
+                }
+                if self.close_when_operation_finishes && ok {
+                    self.close_when_operation_finishes = false;
+                    cx.quit();
+                } else if self.close_when_operation_finishes {
+                    self.close_when_operation_finishes = false;
                 }
                 let clear_at = id;
                 cx.spawn(async move |this, cx| {
@@ -1213,6 +1267,22 @@ impl KelowaApp {
             }
             AppEvent::Toast { message, ok } => {
                 self.push_toast(message, ok, cx);
+            }
+            AppEvent::SelfUpdateCheck(Ok(Some(version))) => {
+                self.about_update_status = Some((if self.settings.language == "es" { format!("Actualización disponible: Kelowa {version}") } else { format!("Update available: Kelowa {version}") }, true));
+                self.self_update_available = Some(version);
+                self.self_update_dismissed = false;
+            }
+            AppEvent::SelfUpdateCheck(Ok(None)) => {
+                self.self_update_available = None;
+                self.about_update_status = Some((if self.settings.language == "es" { "Kelowa está al día." } else { "Kelowa is up to date." }.into(), true));
+            }
+            AppEvent::SelfUpdateCheck(Err(error)) => {
+                self.about_update_status = Some((if self.settings.language == "es" { format!("No se pudo comprobar: {error}") } else { format!("Could not check for updates: {error}") }, false));
+                tracing::debug!(%error, "Kelowa update check failed");
+            }
+            AppEvent::InstallInterrupted(label) => {
+                self.interrupted_install = Some(label);
             }
         }
         cx.notify();
@@ -1760,6 +1830,18 @@ impl KelowaApp {
                 } => {
                     self.services.install_release_asset(repo, *release, name);
                 }
+                ConfirmAction::CloseAfterOperation => {
+                    self.close_when_operation_finishes = true;
+                    self.push_toast(
+                        if self.settings.language == "es" {
+                            "Kelowa se cerrará cuando termine la operación.".to_string()
+                        } else {
+                            "Kelowa will close when the operation finishes.".to_string()
+                        },
+                        true,
+                        cx,
+                    );
+                }
             }
         }
         cx.notify();
@@ -2074,7 +2156,8 @@ impl KelowaApp {
             .top(px(48.))
             .right(px(16.))
             .gap_2()
-            .w(px(340.));
+            .w(px(320.))
+            .max_w(px(320.));
         for toast in &self.toasts {
             let (tone, icon_name) = if toast.ok {
                 (SUCCESS, IconName::CircleCheck)
@@ -2089,14 +2172,16 @@ impl KelowaApp {
                     .items_start()
                     .p(px(11.))
                     .rounded(px(10.))
-                    .bg(alpha(ELEVATED, 0.97))
+                    .bg(kelowa_ui::theme::card_surface())
                     .border_1()
-                    .border_color(alpha(tone, 0.3))
+                    .border_color(kelowa_ui::theme::outline())
+                    .min_w(px(0.))
                     .shadow_lg()
                     .child(ui::icon(icon_name, 15., color(tone)))
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(0.))
                             .text_size(px(11.5))
                             .line_height(px(17.))
                             .text_color(color(TEXT))
@@ -2110,6 +2195,7 @@ impl KelowaApp {
     fn confirmation_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.confirmation.as_ref()?;
         let danger = matches!(dialog.action, ConfirmAction::Remove(_));
+        let cancel_label = if self.settings.language == "es" { "Volver" } else { "Stay" };
         let title = dialog.title.clone();
         let detail = dialog.detail.clone();
         let action = dialog.action_label.clone();
@@ -2181,7 +2267,7 @@ impl KelowaApp {
                                 .child(
                                     ui::button(
                                         "confirmation-cancel",
-                                        "Cancel",
+                                        cancel_label,
                                         ui::ButtonTone::Secondary,
                                     )
                                     .on_click(cx.listener(
@@ -2284,9 +2370,19 @@ impl KelowaApp {
                                     .text_color(color(tone))
                                     .child(percent),
                             )
+                            .when(self.close_when_operation_finishes && !operation.finished, |this| {
+                                this.child(ui::button(
+                                    "keep-kelowa-open",
+                                    if self.settings.language == "es" { "Seguir abierto" } else { "Keep open" },
+                                    ui::ButtonTone::Secondary,
+                                ).on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_when_operation_finishes = false;
+                                    cx.notify();
+                                })))
+                            })
                             .when(!operation.finished, |this| {
                                 this.child(
-                                    ui::button("cancel-operation", "Cancel", ui::ButtonTone::Ghost)
+                                    ui::button("cancel-operation", if self.settings.language == "es" { "Cancelar" } else { "Cancel" }, ui::ButtonTone::Ghost)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.services.cancel_operation();
                                             cx.notify();
@@ -2297,7 +2393,7 @@ impl KelowaApp {
                                 this.child(
                                     ui::button(
                                         "dismiss-operation",
-                                        "Dismiss",
+                                        if self.settings.language == "es" { "Cerrar" } else { "Dismiss" },
                                         ui::ButtonTone::Ghost,
                                     )
                                     .on_click(cx.listener(
@@ -2891,6 +2987,62 @@ impl Render for KelowaApp {
                                 .min_w(px(0.))
                                 .h_full()
                                 .child(self.header(cx))
+                                .when_some(
+                                    self.self_update_available.clone().filter(|_| !self.self_update_dismissed),
+                                    |column, version| column.child(
+                                        div().h_flex().flex_wrap().items_center().gap_3().mx(px(18.)).mb(px(8.)).p(px(12.))
+                                            .rounded(px(10.)).bg(color(SURFACE)).border_1().border_color(kelowa_ui::theme::outline())
+                                            .child(div().v_flex().flex_1().min_w(px(0.))
+                                                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color(TEXT))
+                                                    .child(if self.settings.language == "es" { format!("Kelowa {} → {}", env!("CARGO_PKG_VERSION"), version) } else { format!("Kelowa {} → {}", env!("CARGO_PKG_VERSION"), version) }))
+                                                .child(div().text_size(px(11.)).text_color(color(TEXT_MUTED)).child(if self.settings.language == "es" { "Hay una actualización estable disponible." } else { "A stable update is available." })))
+                                            .child(ui::button("install-self-update-banner", if self.settings.language == "es" { "Instalar" } else { "Install" }, ui::ButtonTone::Primary)
+                                                .on_click(cx.listener(|this, _, _, cx| { this.self_update_dismissed = true; this.services.update_kelowa(); cx.notify(); })))
+                                            .child(ui::button("dismiss-self-update-banner", if self.settings.language == "es" { "Ahora no" } else { "Later" }, ui::ButtonTone::Secondary)
+                                                .on_click(cx.listener(|this, _, _, cx| { this.self_update_dismissed = true; cx.notify(); })))
+                                    ),
+                                )
+                                .when(self.restart_update_ready, |column| column.child(
+                                    div().h_flex().flex_wrap().items_center().justify_between().gap_3().mx(px(18.)).mb(px(8.)).p(px(12.))
+                                        .rounded(px(10.)).bg(color(SURFACE)).border_1().border_color(kelowa_ui::theme::outline())
+                                        .child(div().flex_1().min_w(px(0.)).text_size(px(12.)).text_color(color(TEXT))
+                                            .child(if self.settings.language == "es" { "Actualización instalada. Reinicia Kelowa para usarla." } else { "Update installed. Restart Kelowa to use it." }))
+                                        .child(ui::button("restart-kelowa-banner", if self.settings.language == "es" { "Reiniciar" } else { "Restart" }, ui::ButtonTone::Primary)
+                                            .on_click(cx.listener(|_, _, _, cx| {
+                                                #[cfg(unix)]
+                                                if let Ok(executable) = std::env::current_exe() {
+                                                    let pid = std::process::id().to_string();
+                                                    let executable = executable.to_string_lossy().into_owned();
+                                                    let _ = std::process::Command::new("sh")
+                                                        .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"", "kelowa-restart", &pid, &executable])
+                                                        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                                                        .spawn();
+                                                    cx.quit();
+                                                }
+                                            })))
+                                ))
+                                .when_some(self.interrupted_install.clone(), |column, label| {
+                                    let spanish = self.settings.language == "es";
+                                    let name = label.strip_prefix("Installing ").unwrap_or(&label).to_string();
+                                    column.child(
+                                        div().h_flex().flex_wrap().items_center().gap_3().mx(px(18.)).mb(px(8.)).p(px(12.))
+                                            .rounded(px(10.)).bg(color(SURFACE)).border_1().border_color(kelowa_ui::theme::outline())
+                                            .child(div().v_flex().flex_1().min_w(px(0.))
+                                                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color(TEXT))
+                                                    .child(if spanish { format!("Instalación interrumpida: {name}") } else { format!("Installation interrupted: {name}") }))
+                                                .child(div().text_size(px(11.)).text_color(color(TEXT_MUTED))
+                                                    .child(if spanish { "Revisa si la app quedó instalada antes de volver a intentarlo." } else { "Check whether the app was installed before trying again." })))
+                                            .child(ui::button("review-interrupted-install", if spanish { "Revisar instaladas" } else { "Review installed apps" }, ui::ButtonTone::Secondary)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.interrupted_install = None;
+                                                    this.page = Page::Installed;
+                                                    this.services.refresh_state_now();
+                                                    cx.notify();
+                                                })))
+                                            .child(ui::button("dismiss-interrupted-install", if spanish { "Cerrar aviso" } else { "Dismiss" }, ui::ButtonTone::Ghost)
+                                                .on_click(cx.listener(|this, _, _, cx| { this.interrupted_install = None; cx.notify(); })))
+                                    )
+                                })
                                 .child(
                                     div()
                                         .id("page-scroll")

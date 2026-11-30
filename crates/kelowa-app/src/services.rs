@@ -208,6 +208,8 @@ pub enum AppEvent {
         message: String,
         ok: bool,
     },
+    SelfUpdateCheck(Result<Option<String>, String>),
+    InstallInterrupted(String),
 }
 
 pub struct Services {
@@ -222,6 +224,7 @@ pub struct Services {
     active_cancel: Mutex<Option<(u64, CancelToken)>>,
     next_op: AtomicU64,
     next_generation: AtomicU64,
+    interrupted_install: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Services {
@@ -239,6 +242,10 @@ impl Services {
         tx: Sender<AppEvent>,
         github: GitHubClient,
     ) -> Self {
+        let interrupted_install = db.get_meta("active_install").ok().flatten();
+        if interrupted_install.is_some() {
+            let _ = db.set_meta("active_install", "");
+        }
         let (save_tx, mut save_rx) = tokio::sync::watch::channel(settings.clone());
         let save_paths = paths.clone();
         let save_events = tx.clone();
@@ -271,6 +278,7 @@ impl Services {
             active_cancel: Mutex::new(None),
             next_op: AtomicU64::new(1),
             next_generation: AtomicU64::new(1),
+            interrupted_install: Mutex::new(interrupted_install.filter(|label| !label.is_empty())),
         }
     }
 
@@ -298,6 +306,20 @@ impl Services {
     pub fn bootstrap(self: &Arc<Self>) {
         let services = self.clone();
         self.runtime.spawn(async move {
+            let interrupted = services
+                .interrupted_install
+                .lock()
+                .ok()
+                .and_then(|mut recovered| recovered.take());
+            if let Some(label) = interrupted {
+                let _ = services.tx.send(AppEvent::InstallInterrupted(label)).await;
+            }
+            let tx = services.tx.clone();
+            let result = tokio::task::spawn_blocking(crate::updater::check_current)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            let _ = tx.send(AppEvent::SelfUpdateCheck(result)).await;
             services.emit_cached_catalog().await;
             // Discover feeds are independent from the full AppStream refresh.
             // Start them now so slow catalog downloads do not leave Discover
@@ -1164,6 +1186,13 @@ impl Services {
         }
     }
 
+    pub fn operation_active(&self) -> bool {
+        self.active_cancel
+            .lock()
+            .map(|slot| slot.is_some())
+            .unwrap_or(false)
+    }
+
     pub fn update_kelowa(self: &Arc<Self>) -> u64 {
         self.start_operation("Updating Kelowa", move |cancel, progress| async move {
             if cancel.is_cancelled() {
@@ -1182,6 +1211,17 @@ impl Services {
         })
     }
 
+    pub fn check_kelowa_updates(self: &Arc<Self>) {
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(crate::updater::check_current)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            let _ = tx.send(AppEvent::SelfUpdateCheck(result)).await;
+        });
+    }
+
     /// Runs a package operation, reporting real progress and refreshing state
     /// when it finishes.
     pub fn start_operation<F, Fut>(self: &Arc<Self>, label: impl Into<String>, task: F) -> u64
@@ -1191,6 +1231,7 @@ impl Services {
     {
         let id = self.next_op.fetch_add(1, Ordering::SeqCst);
         let label = label.into();
+        let is_install = label.starts_with("Installing ");
         let cancel = CancelToken::new();
         let spanish = self.settings().language == "es";
         if let Ok(mut slot) = self.active_cancel.lock() {
@@ -1206,6 +1247,9 @@ impl Services {
                 return *active;
             }
             *slot = Some((id, cancel.clone()));
+        }
+        if is_install {
+            let _ = self.db.set_meta("active_install", &label);
         }
         let _ = self.tx.try_send(AppEvent::OperationStarted { id, label });
         let services = self.clone();
@@ -1232,6 +1276,9 @@ impl Services {
                 }
             });
             let result = task(cancel, progress).await;
+            if is_install {
+                let _ = services.db.set_meta("active_install", "");
+            }
             if let Ok(mut slot) = services.active_cancel.lock() {
                 slot.take();
             }
