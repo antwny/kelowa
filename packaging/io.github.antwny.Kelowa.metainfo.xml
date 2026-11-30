@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.antwny.Kelowa</id>
+  <name>Kelowa Store</name>
+  <summary>Discover and manage desktop applications</summary>
+  <url type="homepage">https://github.com/antwny/kelowa</url>
+  <url type="bugtracker">https://github.com/antwny/kelowa/issues</url>
+  <developer id="io.github.antwny"><name>antwny</name></developer>
+  <content_rating type="oars-1.1" />
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <icon type="stock">io.github.antwny.Kelowa</icon>
+  <description><p>Browse application metadata, inspect GitHub releases and manage packages from a native Rust desktop interface.</p></description>
+  <launchable type="desktop-id">io.github.antwny.Kelowa.desktop</launchable>
+  <provides><binary>kelowa</binary></provides>
+  <categories><category>System</category><category>PackageManager</category></categories>
+</component>

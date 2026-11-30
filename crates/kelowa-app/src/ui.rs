@@ -1,0 +1,752 @@
+//! Application-specific visual building blocks.
+//!
+//! These compose the primitives from `kelowa-ui` into the shapes the store
+//! needs: application cards, list rows, switches and section headers.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static SPANISH: AtomicBool = AtomicBool::new(false);
+
+pub fn set_language(language: &str) {
+    SPANISH.store(language == "es", Ordering::Relaxed);
+}
+
+pub fn tr(text: &str) -> String {
+    if !SPANISH.load(Ordering::Relaxed) {
+        return text.to_string();
+    }
+    match text {
+        "Discover" => "Descubrir", "Categories" => "Categorías", "Installed" => "Instaladas",
+        "Updates" => "Actualizaciones", "Sources" => "Fuentes", "Downloads" => "Descargas",
+        "Settings" => "Ajustes", "About" => "Acerca de", "Search results" => "Resultados de búsqueda",
+        "Application" => "Aplicación", "General" => "General", "Appearance" => "Apariencia",
+        "Language" => "Idioma", "Change the interface language immediately." => "Cambia el idioma de la interfaz al instante.",
+        "Behavior" => "Comportamiento", "Data" => "Datos", "System" => "Sistema",
+        "Dark" => "Oscuro", "Light" => "Claro", "Comfortable" => "Cómoda", "Compact" => "Compacta",
+        "Density" => "Densidad", "Animations" => "Animaciones", "Frosted glass" => "Vidrio esmerilado",
+        "Window opacity" => "Opacidad de la ventana", "Restore default appearance" => "Restaurar apariencia",
+        "Restore defaults" => "Restaurar valores", "Collapse the sidebar" => "Contraer barra lateral",
+        "Show pre-releases" => "Mostrar versiones preliminares", "Catalog refresh" => "Actualización del catálogo",
+        "Refresh catalog" => "Actualizar catálogo", "Clear downloads" => "Borrar descargas",
+        "Recently updated" => "Actualizadas recientemente", "Discover on GitHub" => "Descubrir en GitHub",
+        "Browse by category" => "Explorar por categoría", "Screenshots" => "Capturas",
+        "Explore all categories" => "Ver todas las categorías",
+        "Sort" => "Ordenar", "Managed applications" => "Aplicaciones gestionadas",
+        "System packages" => "Paquetes del sistema", "In progress" => "En curso",
+        "Completed" => "Completadas", "Failed" => "Fallidas",
+        "No applications in this category" => "No hay aplicaciones en esta categoría",
+        "Try another Flathub category or use global search." => "Prueba otra categoría de Flathub o usa la búsqueda global.",
+        "Search and inspect PKGBUILDs from global search." => "Busca e inspecciona PKGBUILDs desde la búsqueda global.",
+        "Detection is available; package management is not implemented." => "La detección está disponible; la gestión de paquetes aún no.",
+        "Search only" => "Solo búsqueda",
+        "Linux system" => "Sistema Linux",
+        "Authorization" => "Autorización",
+        "Polkit agent detected" => "Agente Polkit detectado",
+        "No Polkit agent detected" => "No se detectó un agente Polkit",
+        "Not available" => "No disponible",
+        "Enabled" => "Activada", "Disabled" => "Desactivada",
+        "Detected on this computer" => "Detectadas en este equipo",
+        "Refresh detection and metadata" => "Actualizar detección y metadatos",
+        "Detecting this system and its package sources" => "Detectando el sistema y sus fuentes de paquetes",
+        "Available on this system" => "Disponibles en este sistema",
+        "Detected from installed tools" => "Detectadas a partir de herramientas instaladas",
+        "Other supported sources" => "Otras fuentes compatibles",
+        "Install the listed requirements, then refresh detection." => "Instala los requisitos indicados y vuelve a actualizar la detección.",
+        "Project page" => "Página del proyecto", "Install" => "Instalar", "Open" => "Abrir",
+        "Remove" => "Eliminar", "Download" => "Descargar", "Search" => "Buscar",
+        "installed" => "Instalada", "downloaded" => "Descargada",
+        "installing" => "Instalando", "downloading" => "Descargando",
+        "failed" => "Fallida", "cancelled" => "Cancelada",
+        "License" => "Licencia", "Version" => "Versión", "Source" => "Origen",
+        "Download size" => "Tamaño de descarga", "GitHub stars" => "Estrellas de GitHub",
+        "Flathub installs" => "Instalaciones de Flathub", "Project website" => "Sitio del proyecto",
+        "View GitHub release" => "Ver versión en GitHub", "GitHub downloads" => "Descargas de GitHub",
+        "About this project" => "Acerca del proyecto", "Release version" => "Versión publicada",
+        "Read more" => "Leer más", "Show less" => "Mostrar menos",
+        "Latest version" => "Última versión", "Software updates" => "Actualizaciones",
+        "FEATURED APP" => "APP DESTACADA", "Search the whole store" => "Busca en toda la tienda",
+        "Type at least two characters above to search Flatpak, GitHub and your enabled system repositories." => "Escribe al menos dos caracteres para buscar en Flatpak, GitHub y los repositorios del sistema.",
+        "No Flatpak match. Check GitHub and system packages below." => "No hay coincidencias en Flatpak. Revisa GitHub y los paquetes del sistema.",
+        "Show every system package" => "Mostrar todos los paquetes del sistema",
+        "Include libraries and command-line tools reported by installed package managers." => "Incluye bibliotecas y herramientas de terminal.",
+        "System upgrade" => "Actualizar sistema", "Ready to install on this device" => "Lista para instalar en este equipo",
+        "Upgrade the entire system?" => "¿Actualizar todo el sistema?",
+        "Loading application metadata" => "Cargando metadatos de aplicaciones",
+        "No compatible installer is available for this device. You can still download release files." => "No hay un instalador compatible con este equipo. Puedes descargar los archivos publicados.",
+        "This project has no published release. You can still read its README and view screenshots." => "Este proyecto no tiene versiones publicadas. Puedes leer el README y ver sus capturas.",
+        "ASSETS" => "ARCHIVOS", "This release does not publish any downloadable assets." => "Esta versión no ofrece archivos descargables.",
+        "Loading project screenshots…" => "Cargando capturas del proyecto…",
+        "Loading project README…" => "Cargando README del proyecto…",
+        "Accent color" => "Color de acento", "Used for actions, selection and progress." => "Se usa en acciones, selección y progreso.",
+        "Custom accent color" => "Color de acento personalizado",
+        "Pick any color. It is saved as a hex value." => "Elige cualquier color. Se guarda como valor hexadecimal.",
+        "Comfortable gives cards and pages more room." => "Da más espacio a tarjetas y páginas.",
+        "Spring transitions for the sidebar and short fades for panels." => "Transiciones de la barra lateral y fundidos breves de paneles.",
+        "Compositor blur is visible when background opacity is below 100%." => "El desenfoque se ve con opacidad inferior al 100 %.",
+        "Unavailable: this desktop does not expose a supported background blur protocol." => "Este escritorio no ofrece un protocolo de desenfoque compatible.",
+        "Unavailable" => "No disponible", "Adjust the window background from 0% to 100%. Text and controls stay readable." => "Ajusta el fondo de la ventana entre 0 % y 100 %.",
+        "Reset colors, density, sidebar and window effects." => "Restablece colores, densidad, barra lateral y efectos.",
+        "Keep every icon and show its label on hover." => "Conserva los iconos y muestra su nombre al pasar el cursor.",
+        "Include GitHub releases marked as pre-release when matching updates." => "Incluye versiones preliminares de GitHub.",
+        "How often the Flathub AppStream metadata is checked." => "Frecuencia de revisión de metadatos de Flathub.",
+        "Fresh releases and improvements" => "Novedades y mejoras recientes",
+        "The catalog is empty" => "El catálogo está vacío",
+        "Select a Flatpak remote in Sources, then refresh the catalog in Settings." => "Selecciona un repositorio Flatpak en Fuentes y actualiza el catálogo desde Ajustes.",
+        "Desktop applications" => "Aplicaciones de escritorio",
+        "Nothing installed yet" => "Aún no hay aplicaciones instaladas",
+        "Applications you install through Kelowa, Flatpak or your package manager appear here with their real version and size." => "Las aplicaciones instaladas con Kelowa, Flatpak o el gestor de paquetes aparecerán aquí con su versión y tamaño.",
+        "Update center" => "Centro de actualizaciones",
+        "Updates are ready" => "Hay actualizaciones disponibles",
+        "No updates listed" => "No hay actualizaciones disponibles",
+        "Refresh to check enabled package managers for available updates." => "Actualiza para buscar versiones nuevas en los gestores de paquetes habilitados.",
+        "Package sources" => "Fuentes de paquetes",
+        "Flatpak remotes" => "Repositorios Flatpak",
+        "Use catalog" => "Usar catálogo",
+        "This system" => "Este sistema",
+        "Kernel" => "Núcleo",
+        "Session" => "Sesión",
+        "Distribution version" => "Versión de distribución",
+        "Architecture" => "Arquitectura",
+        "Desktop" => "Escritorio",
+        "No Polkit authentication agent was found in this session. Installing system packages needs an agent such as polkit-gnome or a desktop that provides one." => "No se encontró un agente de autenticación Polkit. Para instalar paquetes del sistema se necesita un agente, como polkit-gnome o el que incluya el escritorio.",
+        "flatpak is not installed" => "Flatpak no está instalado.",
+        "apt-get or dpkg-query is not installed" => "No están instalados apt-get o dpkg-query.",
+        "pacman is not installed" => "Pacman no está instalado.",
+        "needs pacman, git and makepkg (Arch Linux only)" => "Requiere pacman, git y makepkg (solo Arch Linux).",
+        "dnf is not installed" => "DNF no está instalado.",
+        "zypper is not installed" => "Zypper no está instalado.",
+        "needs unsquashfs (squashfs-tools) and gtk-launch" => "Requiere unsquashfs (squashfs-tools) y gtk-launch.",
+        "Kelowa never runs downloaded scripts. Flatpak and system packages are installed by their own package managers through Polkit; AppImages are inspected without execution and integrated with a desktop entry." => "Kelowa nunca ejecuta scripts descargados. Flatpak y los paquetes del sistema se instalan con sus propios gestores mediante Polkit; las AppImage se inspeccionan sin ejecutarlas y se integran en el escritorio.",
+        "No downloads yet" => "Aún no hay descargas",
+        "Release assets and AppImages downloaded by Kelowa are recorded here with their checksum and status." => "Aquí aparecen los archivos de versiones y las AppImage descargadas con su suma de verificación y estado.",
+        "Previous apps" => "Aplicaciones anteriores",
+        "Next apps" => "Aplicaciones siguientes",
+        "Featured on Flathub" => "Destacadas en Flathub",
+        "Essential apps" => "Aplicaciones esenciales",
+        "More trending on Flathub" => "Más tendencias en Flathub",
+        "Trending on GitHub this week" => "En tendencia en GitHub esta semana",
+        "Trending on GitHub this month" => "En tendencia en GitHub este mes",
+        "Review project releases" => "Revisar versiones de proyectos",
+        "GitHub releases are not updated automatically by this center." => "Este centro no actualiza automáticamente las versiones de GitHub.",
+        "Review releases" => "Revisar versiones",
+        "Project releases" => "Versiones de proyectos",
+        "Projects" => "Proyectos",
+        "No description" => "Sin descripción",
+        "Archived" => "Archivado",
+        "Detection only" => "Solo detección",
+        "From the repositories on this computer" => "De los repositorios de este equipo",
+        "Arch User Repository" => "Repositorio de usuarios de Arch",
+        "Search AUR" => "Buscar en AUR",
+        "Review build files" => "Revisar archivos de compilación",
+        "Your apps. Your Linux. Your choice." => "Tus aplicaciones. Tu Linux. Tú decides.",
+        "Reading package databases" => "Leyendo las bases de datos de paquetes",
+        "Searching GitHub projects" => "Buscando proyectos en GitHub",
+        "Loading applications in this category" => "Cargando aplicaciones de esta categoría",
+        "Talking to the GitHub API" => "Conectando con la API de GitHub",
+        "Loading project screenshots" => "Cargando capturas del proyecto",
+        "Loading project README" => "Cargando el README del proyecto",
+        "GitHub Releases is disabled" => "GitHub Releases está desactivado",
+        "Enable GitHub Releases in Sources to browse repositories." => "Activa GitHub Releases en Fuentes para explorar repositorios.",
+        "Searching AUR…" => "Buscando en AUR…",
+        "No categories yet" => "Aún no hay categorías",
+        "Categories are derived from the Flathub AppStream catalog. They appear once the catalog has been downloaded." => "Las categorías se obtienen del catálogo AppStream de Flathub y aparecen cuando se descarga.",
+        "GitHub projects" => "Proyectos de GitHub",
+        "Release page" => "Página de la versión",
+        "Selected for this device" => "Seleccionado para este equipo",
+        "No checksum" => "Sin suma de verificación",
+        "Not published" => "Sin publicar",
+        "Not declared" => "No declarada",
+        "All categories" => "Todas las categorías",
+        "All applications" => "Todas las aplicaciones",
+        "Update" => "Actualizar",
+        "Upgrade" => "Actualizar",
+        "Clear history" => "Borrar historial",
+        "Refresh metadata" => "Actualizar metadatos",
+        "Previous" => "Anterior",
+        "Next" => "Siguiente",
+        _ => text,
+    }.to_string()
+}
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::Icon;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use kelowa_core::model::{AppEntry, Backend, InstalledApp, Update};
+use kelowa_ui::{ACCENT, ERROR, SUCCESS, SURFACE, TEXT, TEXT_MUTED, WARNING, alpha, color};
+
+pub const CARD_WIDTH: f32 = 204.0;
+
+pub use kelowa_ui::{divider, meta_row};
+
+pub fn icon(name: IconName, size: f32, tint: Hsla) -> Icon {
+    Icon::new(name).size(px(size)).text_color(tint)
+}
+
+pub fn icon_button(id: impl Into<ElementId>, name: IconName) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(36.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_color(color(TEXT_MUTED))
+        .hover(|style| style.bg(alpha(0xFFFFFF, 0.06)).text_color(color(TEXT)))
+        .active(|style| style.bg(alpha(0xFFFFFF, 0.12)))
+        .focus(|style| style.border_1().border_color(color(ACCENT)))
+        .child(icon(name, 15., color(TEXT_MUTED)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonTone {
+    Primary,
+    Secondary,
+    Danger,
+    Ghost,
+}
+
+/// A compact button with real hover and active states.
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: ButtonTone,
+) -> Stateful<Div> {
+    let label = tr(label.into().as_ref());
+    let base = div()
+        .id(id)
+        .h(px(32.))
+        .px(px(13.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .rounded(px(8.))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer();
+    match tone {
+        ButtonTone::Primary => base
+            .bg(color(ACCENT))
+            .text_color(color(kelowa_ui::theme::ON_ACCENT))
+            .hover(|style| style.bg(kelowa_ui::theme::mix(ACCENT, 0xFFFFFF, 0.12)))
+            .active(|style| style.bg(kelowa_ui::theme::mix(ACCENT, 0x000000, 0.12)))
+            .child(label),
+        ButtonTone::Secondary => base
+            .bg(alpha(0xFFFFFF, 0.06))
+            .border_1()
+            .border_color(kelowa_ui::theme::outline())
+            .text_color(color(TEXT))
+            .hover(|style| style.bg(alpha(0xFFFFFF, 0.1)))
+            .active(|style| style.bg(alpha(0xFFFFFF, 0.14)))
+            .child(label),
+        ButtonTone::Danger => base
+            .bg(alpha(ERROR, 0.14))
+            .border_1()
+            .border_color(alpha(ERROR, 0.25))
+            .text_color(color(ERROR))
+            .hover(|style| style.bg(alpha(ERROR, 0.22)))
+            .child(label),
+        ButtonTone::Ghost => base
+            .text_color(color(TEXT_MUTED))
+            .hover(|style| style.bg(alpha(0xFFFFFF, 0.06)).text_color(color(TEXT)))
+            .child(label),
+    }
+}
+
+/// Pill-shaped label used for backends, versions and status.
+pub fn tag(label: impl Into<SharedString>, tint: Hsla, background: Hsla) -> Div {
+    div()
+        .h_flex()
+        .h(px(20.))
+        .px(px(7.))
+        .rounded(px(5.))
+        .bg(background)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(tint)
+        .child(tr(label.into().as_ref()))
+}
+
+pub fn backend_tag(backend: Backend) -> Div {
+    tag(backend.label(), color(TEXT_MUTED), alpha(0xFFFFFF, 0.045))
+}
+
+pub fn installed_tag() -> Div {
+    tag("Installed", color(TEXT_MUTED), alpha(0xFFFFFF, 0.045))
+}
+
+/// Application tile used in every grid.
+pub fn app_card(
+    entry: &AppEntry,
+    icon_path: Option<PathBuf>,
+    installed: bool,
+    selected: bool,
+    action: Option<AnyElement>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let background = if selected {
+        alpha(ACCENT, 0.09)
+    } else {
+        kelowa_ui::theme::card_surface()
+    };
+    let border = if selected {
+        alpha(ACCENT, 0.45)
+    } else {
+        kelowa_ui::theme::app_card_outline()
+    };
+    let card_icon = match icon_path {
+        Some(path) => kelowa_ui::app_icon(Some(path), &entry.name, 62.),
+        None if entry.backend == Backend::GitHub => div()
+            .size(px(62.))
+            .flex_shrink_0()
+            .rounded(px(14.))
+            .bg(alpha(0xFFFFFF, 0.045))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(IconName::Github, 30., color(TEXT)))
+            .into_any_element(),
+        None => kelowa_ui::app_icon(None, &entry.name, 62.),
+    };
+    div()
+        .id(entry.key.clone())
+        .v_flex()
+        .w(px(CARD_WIDTH))
+        .flex_shrink_0()
+        .min_h(px(178.))
+        .p(px(13.))
+        .gap_2()
+        .rounded(px(14.))
+        .bg(background)
+        .border_1()
+        .border_color(border)
+        .cursor_pointer()
+        .hover(|style| {
+            style
+                .bg(if selected {
+                    alpha(ACCENT, 0.12)
+                } else {
+                    kelowa_ui::theme::card_hover_surface()
+                })
+                .border_color(if selected {
+                    alpha(ACCENT, 0.55)
+                } else {
+                    alpha(0xFFFFFF, 0.12)
+                })
+        })
+        .on_click(on_click)
+        .child(
+            div()
+                .h_flex()
+                .justify_between()
+                .items_start()
+                .w_full()
+                .child(card_icon)
+                .when(entry.backend == Backend::AppImage, |this| {
+                    this.child(backend_tag(Backend::AppImage))
+                })
+                .when(installed, |this| this.child(installed_tag())),
+        )
+        .child(
+            div()
+                .v_flex()
+                .gap_1()
+                .w_full()
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(TEXT))
+                        .child(entry.name.clone()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(30.))
+                        .overflow_hidden()
+                        .text_size(px(11.5))
+                        .line_height(px(15.))
+                        .text_color(color(TEXT_MUTED))
+                        .child(entry.summary.clone()),
+                ),
+        )
+        .when_some(entry.categories.first(), |card, category| {
+            card.child(
+                div()
+                    .truncate()
+                    .text_size(px(10.5))
+                    .text_color(color(TEXT_MUTED))
+                    .child(kelowa_catalog::flathub::category_label(category)),
+            )
+        })
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .gap_1()
+                .w_full()
+                .min_w(px(0.))
+                .child(backend_tag(entry.backend))
+                .when(entry.foss_license(), |row| {
+                    row.child(tag("FOSS", color(TEXT_MUTED), alpha(0xFFFFFF, 0.045)))
+                })
+                .when(!entry.version.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .truncate()
+                            .text_size(px(10.5))
+                            .text_color(color(TEXT_MUTED))
+                            .child(entry.version.clone()),
+                    )
+                }),
+        )
+        .when_some(action, |card, action| card.child(action))
+}
+
+/// A wide row used for installed packages, updates and downloads.
+pub fn app_row(
+    id: impl Into<ElementId>,
+    entry: &InstalledApp,
+    icon_path: Option<PathBuf>,
+    actions: impl IntoElement,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h_flex()
+        .flex_wrap()
+        .w_full()
+        .min_w(px(0.))
+        .gap_3()
+        .px(px(14.))
+        .py(px(11.))
+        .rounded(px(12.))
+        .bg(kelowa_ui::theme::card_surface())
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+        .child(kelowa_ui::app_icon(icon_path, &entry.name, 48.))
+        .child(
+            div()
+                .v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .gap_1()
+                .child(
+                    div()
+                        .h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color(TEXT))
+                                .child(entry.name.clone()),
+                        )
+                        .when(!entry.version.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(color(TEXT_MUTED))
+                                    .child(entry.version.clone()),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(px(11.5))
+                        .text_color(color(TEXT_MUTED))
+                        .child(if entry.summary.is_empty() {
+                            entry.package.clone()
+                        } else {
+                            entry.summary.clone()
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .h_flex()
+                .gap_2()
+                .flex_shrink_0()
+                .child(backend_tag(entry.backend))
+                .child(actions),
+        )
+}
+
+pub fn update_row(
+    id: impl Into<ElementId>,
+    update: &Update,
+    icon_path: Option<PathBuf>,
+    action: impl IntoElement,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h_flex()
+        .flex_wrap()
+        .w_full()
+        .min_w(px(0.))
+        .gap_3()
+        .px(px(14.))
+        .py(px(11.))
+        .rounded(px(12.))
+        .bg(kelowa_ui::theme::card_surface())
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+        .child(kelowa_ui::app_icon(icon_path, &update.name, 48.))
+        .child(
+            div()
+                .v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .gap_1()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color(TEXT))
+                        .child(update.name.clone()),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .text_size(px(11.5))
+                        .text_color(color(TEXT_MUTED))
+                        .child(update.current_version.clone())
+                        .child(icon(IconName::ArrowRight, 11., color(TEXT_MUTED)))
+                        .child(
+                            div()
+                                .text_color(color(SUCCESS))
+                                .child(update.new_version.clone()),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .h_flex()
+                .gap_2()
+                .flex_shrink_0()
+                .child(backend_tag(update.backend))
+                .child(action),
+        )
+}
+
+/// Section heading used inside pages.
+pub fn section(
+    title: impl Into<SharedString>,
+    caption: Option<String>,
+    action: Option<AnyElement>,
+) -> Div {
+    div()
+        .h_flex()
+        .justify_between()
+        .items_end()
+        .flex_wrap()
+        .w_full()
+        .gap_4()
+        .child(
+            div()
+                .v_flex()
+                .min_w(px(0.))
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(TEXT))
+                        .child(tr(title.into().as_ref())),
+                )
+                .when_some(caption, |this, caption| {
+                    this.child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(color(TEXT_MUTED))
+                            .child(tr(&caption)),
+                    )
+                }),
+        )
+        .when_some(action, |this, action| this.child(action))
+}
+
+/// Custom switch with a real animated thumb. The animation is a short
+/// duration-based transition; the value itself is the persisted setting.
+pub fn switch(
+    id: impl Into<ElementId>,
+    checked: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(22.))
+        .w(px(38.))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(if checked {
+            color(ACCENT)
+        } else {
+            alpha(0xFFFFFF, 0.14)
+        })
+        .p(px(2.))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(
+            div()
+                .size(px(18.))
+                .rounded_full()
+                .bg(if checked {
+                    color(kelowa_ui::theme::ON_ACCENT)
+                } else {
+                    color(TEXT)
+                })
+                .when(checked, |this| this.ml(px(16.))),
+        )
+}
+
+/// A labeled setting row.
+pub fn setting_row(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    div()
+        .h_flex()
+        .justify_between()
+        .flex_wrap()
+        .gap_6()
+        .w_full()
+        .py(px(12.))
+        .child(
+            div()
+                .v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .gap(px(3.))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color(TEXT))
+                        .child(tr(title.into().as_ref())),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(17.))
+                        .text_color(color(TEXT_MUTED))
+                        .child(tr(description.into().as_ref())),
+                ),
+        )
+        .child(div().flex_shrink_0().child(control))
+}
+
+/// Selectable segment used for theme and density pickers.
+pub fn segment(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(28.))
+        .px(px(11.))
+        .flex()
+        .items_center()
+        .rounded(px(7.))
+        .text_size(px(12.))
+        .cursor_pointer()
+        .when(selected, |this| {
+            this.bg(alpha(ACCENT, 0.16))
+                .text_color(color(TEXT))
+                .border_1()
+                .border_color(alpha(ACCENT, 0.35))
+        })
+        .when(!selected, |this| {
+            this.text_color(color(TEXT_MUTED))
+                .hover(|style| style.bg(alpha(0xFFFFFF, 0.05)).text_color(color(TEXT)))
+        })
+        .on_click(on_click)
+        .child(tr(label.into().as_ref()))
+}
+
+pub fn panel() -> Div {
+    div()
+        .v_flex()
+        .w_full()
+        .rounded(px(14.))
+        .bg(kelowa_ui::theme::card_surface())
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+}
+
+pub fn stat(label: impl Into<SharedString>, value: impl Into<SharedString>, tone: Tone) -> Div {
+    let (fg, _) = tone.colors();
+    let label = tr(label.into().as_ref());
+    div()
+        .v_flex()
+        .flex_1()
+        .gap_1()
+        .p(px(14.))
+        .rounded(px(12.))
+        .bg(kelowa_ui::theme::card_surface())
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+        .child(
+            div()
+                .text_size(px(20.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child(value.into()),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(color(TEXT_MUTED))
+                .child(label),
+        )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Accent,
+    Success,
+    Warning,
+    Neutral,
+}
+
+impl Tone {
+    pub fn colors(self) -> (Hsla, Hsla) {
+        match self {
+            Tone::Accent => (color(ACCENT), color(SURFACE)),
+            Tone::Success => (color(SUCCESS), color(SURFACE)),
+            Tone::Warning => (color(WARNING), color(SURFACE)),
+            Tone::Neutral => (color(TEXT_MUTED), color(SURFACE)),
+        }
+    }
+}
+
+/// A loading row with a real spinner.
+pub fn loading(label: impl Into<SharedString>) -> Div {
+    let label = tr(label.into().as_ref());
+    div()
+        .h_flex()
+        .gap_2()
+        .py(px(18.))
+        .text_size(px(12.))
+        .text_color(color(TEXT_MUTED))
+        .child(gpui_kit::component::spinner::Spinner::new())
+        .child(label)
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kelowa Store
+Comment=Discover and manage desktop applications
+Exec=kelowa
+Icon=io.github.antwny.Kelowa
+Terminal=false
+Categories=System;PackageManager;
+Keywords=Software;Flatpak;AppImage;Packages;
+StartupNotify=true
+StartupWMClass=io.github.antwny.Kelowa

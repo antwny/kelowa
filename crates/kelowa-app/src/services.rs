@@ -1,0 +1,1850 @@
+//! Background services: catalog loading, package operations and event fan-out.
+//!
+//! Everything here runs on a dedicated Tokio runtime. The UI only sends
+//! requests and receives [`AppEvent`]s through a bounded channel.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_channel::{Receiver, Sender};
+use kelowa_backends::appimage::{AppImageRequest, Progress};
+use kelowa_backends::apt::AptBackend;
+use kelowa_backends::detect::{self, SystemInfo};
+use kelowa_backends::download::{DownloadRequest, download};
+use kelowa_backends::flatpak::{FlatpakBackend, FlatpakRemote};
+use kelowa_backends::github::{GitHubClient, Repo, TrendingRepo};
+use kelowa_backends::native;
+use kelowa_backends::runner::CancelToken;
+use kelowa_core::model::{
+    AppEntry, Backend, IconRef, InstalledApp, ProgressEvent, Release, Update,
+};
+
+pub(crate) fn github_app_id(repo: &str) -> String {
+    format!(
+        "github.{}",
+        repo.to_ascii_lowercase()
+            .replace('_', "__")
+            .replace('.', "_d")
+            .replace('/', ".")
+    )
+}
+
+/// Recovers a GitHub repository identity from the stable app id Kelowa stores
+/// for release assets. Unknown or malformed ids are ignored.
+pub(crate) fn repo_from_github_app_id(app_id: &str) -> Option<String> {
+    let encoded = app_id.strip_prefix("github.")?;
+    let (owner, name) = encoded.split_once('.')?;
+    let decode = |part: &str| -> Option<String> {
+        let bytes = part.as_bytes();
+        let mut output = String::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'_' {
+                match bytes.get(index + 1) {
+                    Some(b'_') => output.push('_'),
+                    Some(b'd') => output.push('.'),
+                    _ => return None,
+                }
+                index += 2;
+            } else if bytes[index].is_ascii_alphanumeric() || bytes[index] == b'-' {
+                output.push((bytes[index] as char).to_ascii_lowercase());
+                index += 1;
+            } else {
+                return None;
+            }
+        }
+        (!output.is_empty()).then_some(output)
+    };
+    let owner = decode(owner)?;
+    let name = decode(name)?;
+    kelowa_backends::github::repo_from_url(&format!("https://github.com/{owner}/{name}"))
+}
+
+/// Reduces an app name or identifier to lowercase alphanumerics so that
+/// `MailCraft`, `mailcraft` and `io.github.vendor.mailcraft` can be compared.
+pub(crate) fn identity_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
+}
+
+/// The repository name without its owner, normalised for identity matching.
+pub(crate) fn repo_identity_key(repo: &str) -> String {
+    repo.rsplit('/')
+        .next()
+        .map(identity_key)
+        .unwrap_or_default()
+}
+
+pub(crate) fn github_repo_matches_installed(
+    app: &InstalledApp,
+    repo: &str,
+    project_name: Option<&str>,
+) -> bool {
+    if app.app_id.eq_ignore_ascii_case(&github_app_id(repo)) {
+        return true;
+    }
+
+    let repo_name = repo_identity_key(repo);
+    let project_name = project_name.map(identity_key).unwrap_or_default();
+    let matches_identity = |value: &str| {
+        let value = identity_key(value);
+        (!repo_name.is_empty() && value == repo_name)
+            || (!project_name.is_empty() && value == project_name)
+    };
+
+    matches_identity(&app.name)
+        || matches_identity(&app.package)
+        || matches_identity(
+            app.app_id
+                .rsplit(['.', '-', '_'])
+                .next()
+                .unwrap_or_default(),
+        )
+        || matches_identity(
+            app.package
+                .rsplit(['.', '-', '_'])
+                .next()
+                .unwrap_or_default(),
+        )
+}
+use kelowa_core::{Error, Paths, Result, Settings};
+use kelowa_database::{Database, DownloadRow};
+
+const CATALOG_META_KEY: &str = "flathub_refreshed_at";
+
+#[derive(Debug, Clone)]
+pub enum AppEvent {
+    WindowEffects(kelowa_desktop::effects::Capabilities),
+    CatalogProgress(String),
+    CatalogReady {
+        recent: Vec<AppEntry>,
+        categories: Vec<(String, usize)>,
+        count: usize,
+    },
+    CatalogError(String),
+    Search {
+        generation: u64,
+        results: Vec<AppEntry>,
+    },
+    GithubSearch {
+        generation: u64,
+        results: std::result::Result<Vec<Repo>, String>,
+    },
+    Category {
+        name: String,
+        entries: Vec<AppEntry>,
+    },
+    AurSearch(
+        u64,
+        std::result::Result<Vec<kelowa_backends::AurPackage>, String>,
+    ),
+    AptSearch {
+        generation: u64,
+        results: Vec<AppEntry>,
+    },
+    Installed(Vec<InstalledApp>),
+    SystemPackages(Vec<InstalledApp>),
+    Updates(Vec<Update>),
+    System(Box<SystemInfo>),
+    Remotes(Vec<FlatpakRemote>),
+    Icons(Vec<(String, PathBuf)>),
+    Screenshots {
+        key: String,
+        paths: Vec<PathBuf>,
+    },
+    FlathubStats {
+        app_id: String,
+        installs_total: Option<u64>,
+    },
+    FlathubTrending(std::result::Result<Vec<kelowa_catalog::flathub::TrendingApp>, String>),
+    FlathubPopular(std::result::Result<Vec<kelowa_catalog::flathub::TrendingApp>, String>),
+    AppImageCatalog(std::result::Result<Vec<AppEntry>, String>),
+    GithubScreenshots {
+        repo: String,
+        paths: Vec<PathBuf>,
+        complete: bool,
+    },
+    GithubIcon {
+        repo: String,
+        path: Option<PathBuf>,
+    },
+    FlatpakMetadata {
+        app_id: String,
+        size: Option<u64>,
+        license: Option<String>,
+    },
+    OperationStarted {
+        id: u64,
+        label: String,
+    },
+    Operation {
+        id: u64,
+        event: ProgressEvent,
+    },
+    OperationDone {
+        id: u64,
+        ok: bool,
+        message: String,
+    },
+    Downloads(Vec<DownloadRow>),
+    GithubResults(u64, Vec<Repo>),
+    GithubTrending(std::result::Result<Vec<TrendingRepo>, String>),
+    GithubMonthlyTrending(std::result::Result<Vec<TrendingRepo>, String>),
+    GithubRepository(String, u64, Box<Repo>),
+    GithubReadme(String, Option<String>),
+    GithubReleases(String, u64, Vec<Release>),
+    GithubError {
+        repo: Option<String>,
+        generation: Option<u64>,
+        message: String,
+    },
+    Toast {
+        message: String,
+        ok: bool,
+    },
+}
+
+pub struct Services {
+    pub paths: Paths,
+    pub db: Database,
+    pub settings: Mutex<Settings>,
+    save_tx: tokio::sync::watch::Sender<Settings>,
+    pub tx: Sender<AppEvent>,
+    pub runtime: tokio::runtime::Handle,
+    pub github: GitHubClient,
+    pub system: Mutex<Option<SystemInfo>>,
+    active_cancel: Mutex<Option<(u64, CancelToken)>>,
+    next_op: AtomicU64,
+    next_generation: AtomicU64,
+}
+
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Services").finish_non_exhaustive()
+    }
+}
+
+impl Services {
+    pub fn new(
+        paths: Paths,
+        db: Database,
+        settings: Settings,
+        runtime: tokio::runtime::Handle,
+        tx: Sender<AppEvent>,
+        github: GitHubClient,
+    ) -> Self {
+        let (save_tx, mut save_rx) = tokio::sync::watch::channel(settings.clone());
+        let save_paths = paths.clone();
+        let save_events = tx.clone();
+        runtime.spawn(async move {
+            while save_rx.changed().await.is_ok() {
+                let settings = save_rx.borrow_and_update().clone();
+                let paths = save_paths.clone();
+                match tokio::task::spawn_blocking(move || settings.save(&paths)).await {
+                    Ok(Ok(())) => {}
+                    error => {
+                        let _ = save_events
+                            .send(AppEvent::Toast {
+                                ok: false,
+                                message: format!("Could not save preferences: {error:?}"),
+                            })
+                            .await;
+                    }
+                }
+            }
+        });
+        Self {
+            save_tx,
+            paths,
+            db,
+            settings: Mutex::new(settings),
+            tx,
+            runtime,
+            github,
+            system: Mutex::new(None),
+            active_cancel: Mutex::new(None),
+            next_op: AtomicU64::new(1),
+            next_generation: AtomicU64::new(1),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    pub fn update_settings(&self, settings: Settings) {
+        if let Ok(mut current) = self.settings.lock() {
+            self.save_tx.send_replace(settings.clone());
+            *current = settings;
+        }
+    }
+
+    pub fn next_generation(&self) -> u64 {
+        self.next_generation.fetch_add(1, Ordering::SeqCst)
+    }
+
+    fn remote_name(&self) -> String {
+        self.settings().flathub_remote
+    }
+
+    /// Loads cached data immediately, then refreshes everything in the
+    /// background. The window is already visible when this runs.
+    pub fn bootstrap(self: &Arc<Self>) {
+        let services = self.clone();
+        self.runtime.spawn(async move {
+            services.emit_cached_catalog().await;
+            // Discover feeds are independent from the full AppStream refresh.
+            // Start them now so slow catalog downloads do not leave Discover
+            // without trending content during startup.
+            services.load_discover_trending();
+
+            let system = detect::detect().await;
+            if let Ok(mut slot) = services.system.lock() {
+                *slot = Some(system.clone());
+            }
+            let _ = services.tx.send(AppEvent::System(Box::new(system))).await;
+
+            tokio::join!(
+                services.refresh_state(),
+                services.maybe_refresh_catalog(false)
+            );
+            services.load_remotes().await;
+            services.load_downloads();
+        });
+    }
+
+    /// Fetches public trend feeds once at startup. Both sources cache their
+    /// compact responses locally, so browsing Discover does not add requests.
+    pub(crate) fn load_discover_trending(self: &Arc<Self>) {
+        let settings = self.settings();
+        self.load_appimage_catalog();
+        if settings.source_enabled(Backend::Flatpak) {
+            let tx = self.tx.clone();
+            let cache_file = self.paths.app_cache_dir().join(format!(
+                "flathub-trending-{}.json",
+                if settings.language == "es" {
+                    "es"
+                } else {
+                    "en"
+                }
+            ));
+            let locale = settings.language.clone();
+            self.runtime.spawn(async move {
+                let result = tokio::task::spawn_blocking(move || {
+                    kelowa_catalog::flathub::fetch_trending(
+                        &cache_file,
+                        &locale,
+                        Duration::from_secs(12 * 60 * 60),
+                    )
+                })
+                .await
+                .map_err(|error| format!("Flathub trending task failed: {error}"))
+                .and_then(|result| result.map_err(|error| error.user_message()));
+                let _ = tx.send(AppEvent::FlathubTrending(result)).await;
+            });
+            let tx = self.tx.clone();
+            let cache_file = self.paths.app_cache_dir().join(format!(
+                "flathub-popular-{}.json",
+                if settings.language == "es" {
+                    "es"
+                } else {
+                    "en"
+                }
+            ));
+            let locale = settings.language.clone();
+            self.runtime.spawn(async move {
+                let result = tokio::task::spawn_blocking(move || {
+                    kelowa_catalog::flathub::fetch_popular(
+                        &cache_file,
+                        &locale,
+                        Duration::from_secs(12 * 60 * 60),
+                    )
+                })
+                .await
+                .map_err(|error| format!("Flathub popular task failed: {error}"))
+                .and_then(|result| result.map_err(|error| error.user_message()));
+                let _ = tx.send(AppEvent::FlathubPopular(result)).await;
+            });
+        }
+        if settings.source_enabled(Backend::GitHub) {
+            let tx = self.tx.clone();
+            let github = self.github.clone();
+            self.runtime.spawn(async move {
+                let result = github
+                    .monthly_trending()
+                    .await
+                    .map_err(|error| error.user_message());
+                let _ = tx.send(AppEvent::GithubMonthlyTrending(result)).await;
+            });
+            let tx = self.tx.clone();
+            let github = self.github.clone();
+            self.runtime.spawn(async move {
+                let result = github
+                    .weekly_trending()
+                    .await
+                    .map_err(|error| error.user_message());
+                let _ = tx.send(AppEvent::GithubTrending(result)).await;
+            });
+        }
+    }
+
+    pub fn load_appimage_catalog(self: &Arc<Self>) {
+        if !self.settings().source_enabled(Backend::AppImage) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let cache_file = self.paths.app_cache_dir().join("appimage-catalog.json");
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                kelowa_catalog::appimage::fetch_catalog(
+                    &cache_file,
+                    Duration::from_secs(24 * 60 * 60),
+                )
+            })
+            .await
+            .map_err(|error| format!("AppImage catalog task failed: {error}"))
+            .and_then(|result| result.map_err(|error| error.user_message()));
+            let _ = tx.send(AppEvent::AppImageCatalog(result)).await;
+        });
+    }
+
+    async fn emit_cached_catalog(self: &Arc<Self>) {
+        let db = self.db.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let count = db.catalog_count().unwrap_or(0);
+            let recent = db.recently_updated(48).unwrap_or_default();
+            let categories = db.categories().unwrap_or_default();
+            (count, recent, categories)
+        })
+        .await;
+        if let Ok((count, recent, categories)) = result {
+            let _ = self
+                .tx
+                .send(AppEvent::CatalogReady {
+                    recent,
+                    categories,
+                    count,
+                })
+                .await;
+        }
+    }
+
+    async fn maybe_refresh_catalog(self: &Arc<Self>, force: bool) {
+        let settings = self.settings();
+        if !settings.source_enabled(Backend::Flatpak) {
+            return;
+        }
+        let local = kelowa_catalog::flathub::local_catalog(&settings.flathub_remote);
+        let refresh_after = Duration::from_secs(settings.catalog_refresh_hours * 3600);
+        let cache_file = self.paths.app_cache_dir().join("flathub-appstream.xml.gz");
+        let count = {
+            let db = self.db.clone();
+            tokio::task::spawn_blocking(move || db.catalog_count().unwrap_or(0))
+                .await
+                .unwrap_or(0)
+        };
+        let cached_age = self
+            .db
+            .get_meta(CATALOG_META_KEY)
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(|time| Duration::from_secs(unix_now().saturating_sub(time)));
+        let needs_refresh = count == 0 || cached_age.map(|age| age > refresh_after).unwrap_or(true);
+        if !force && !needs_refresh {
+            return;
+        }
+        let _ = self
+            .tx
+            .send(AppEvent::CatalogProgress(if count == 0 {
+                "Loading application metadata".into()
+            } else {
+                "Refreshing the Flathub catalog".into()
+            }))
+            .await;
+
+        let remote = settings.flathub_remote.clone();
+        let path = cache_file.clone();
+        let fetched = tokio::task::spawn_blocking(move || {
+            if let Some(path) = local {
+                return Ok(path);
+            }
+            if remote != "flathub" {
+                return Err(Error::Unsupported(
+                    "The selected remote has no local AppStream catalog".into(),
+                ));
+            }
+            kelowa_catalog::fetch_flathub(&path, if force { Duration::ZERO } else { refresh_after })
+        })
+        .await;
+        let path = match fetched {
+            Ok(Ok(path)) => path,
+            Ok(Err(error)) => {
+                let _ = self
+                    .tx
+                    .send(AppEvent::CatalogError(error.user_message()))
+                    .await;
+                return;
+            }
+            Err(error) => {
+                let _ = self
+                    .tx
+                    .send(AppEvent::CatalogError(format!(
+                        "catalog task failed: {error}"
+                    )))
+                    .await;
+                return;
+            }
+        };
+
+        let _ = self
+            .tx
+            .send(AppEvent::CatalogProgress(
+                "Parsing application metadata".into(),
+            ))
+            .await;
+        let parse_path = path.clone();
+        let entries = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(&parse_path).map_err(|e| Error::io(&parse_path, e))?;
+            let mut entries = kelowa_catalog::parse_flathub(std::io::BufReader::new(file))?;
+            for entry in &mut entries {
+                entry.origin = Some(settings.flathub_remote.clone());
+                let dir = parse_path.parent().unwrap().join("icons");
+                let icon = ["128x128", "64x64"]
+                    .into_iter()
+                    .map(|size| dir.join(size).join(format!("{}.png", entry.app_id)))
+                    .find(|p| p.is_file());
+                if let Some(icon) = icon {
+                    entry.icon = IconRef::Local(icon.to_string_lossy().into_owned());
+                } else if settings.flathub_remote != "flathub" {
+                    entry.icon = IconRef::None;
+                }
+            }
+            Ok::<_, Error>(entries)
+        })
+        .await;
+        let entries = match entries {
+            Ok(Ok(entries)) => entries,
+            Ok(Err(error)) => {
+                let _ = self
+                    .tx
+                    .send(AppEvent::CatalogError(error.user_message()))
+                    .await;
+                return;
+            }
+            Err(error) => {
+                let _ = self
+                    .tx
+                    .send(AppEvent::CatalogError(format!(
+                        "catalog task failed: {error}"
+                    )))
+                    .await;
+                return;
+            }
+        };
+
+        let entry_count = entries.len();
+        let db = self.db.clone();
+        let stored = tokio::task::spawn_blocking(move || {
+            db.replace_backend_catalog(Backend::Flatpak, &entries)
+        })
+        .await;
+        if let Ok(Err(error)) = stored {
+            let _ = self
+                .tx
+                .send(AppEvent::CatalogError(error.user_message()))
+                .await;
+            return;
+        }
+        let now = unix_now().to_string();
+        let _ = self.db.set_meta(CATALOG_META_KEY, &now);
+
+        let recent: Vec<AppEntry> = {
+            let db = self.db.clone();
+            tokio::task::spawn_blocking(move || db.recently_updated(48).unwrap_or_default())
+                .await
+                .unwrap_or_default()
+        };
+        let categories = {
+            let db = self.db.clone();
+            tokio::task::spawn_blocking(move || db.categories().unwrap_or_default())
+                .await
+                .unwrap_or_default()
+        };
+        let _ = self
+            .tx
+            .send(AppEvent::CatalogReady {
+                recent: recent.clone(),
+                categories,
+                count: entry_count,
+            })
+            .await;
+        self.fetch_icons(recent);
+    }
+
+    pub fn refresh_catalog(self: &Arc<Self>) {
+        let services = self.clone();
+        self.runtime.spawn(async move {
+            services.maybe_refresh_catalog(true).await;
+        });
+    }
+
+    /// Rebuilds the installed and updates lists from every available source.
+    pub async fn refresh_state(self: &Arc<Self>) {
+        let installed = self.collect_installed().await;
+        let _ = self.db.replace_installed(&installed);
+        let _ = self.tx.send(AppEvent::Installed(installed.clone())).await;
+        let updates = self.collect_updates(&installed).await;
+        let _ = self.db.replace_updates(&updates);
+        let _ = self.tx.send(AppEvent::Updates(updates)).await;
+    }
+
+    async fn collect_installed(&self) -> Vec<InstalledApp> {
+        let mut map: HashMap<String, InstalledApp> = HashMap::new();
+        for entry in kelowa_desktop::scan_desktop_entries()
+            .into_iter()
+            .filter(|entry| entry.is_visible())
+        {
+            let mut app = entry.to_installed();
+            app.icon = icon_for_desktop_entry(&entry);
+            app.summary = entry.comment.clone();
+            map.insert(app.app_id.clone(), app);
+        }
+
+        let flatpak = FlatpakBackend::new(self.remote_name());
+        if FlatpakBackend::available()
+            && let Ok(apps) = flatpak.installed().await
+        {
+            for app in apps {
+                match map.get_mut(&app.app_id) {
+                    Some(existing) => {
+                        existing.version = app.version;
+                        existing.size = app.size;
+                        existing.backend = Backend::Flatpak;
+                        existing.key = app.key;
+                        if matches!(existing.icon, IconRef::None) {
+                            existing.icon = IconRef::Local(
+                                kelowa_catalog::icons::system_icon(&app.app_id)
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .unwrap_or_default(),
+                            );
+                        }
+                    }
+                    None => {
+                        let mut app = app;
+                        app.icon = kelowa_catalog::icons::system_icon(&app.app_id)
+                            .map(|p| IconRef::Local(p.to_string_lossy().into_owned()))
+                            .unwrap_or(IconRef::None);
+                        map.insert(app.app_id.clone(), app);
+                    }
+                }
+            }
+        }
+
+        let mut out: Vec<InstalledApp> = map.into_values().collect();
+        out.sort_by_key(|a| a.name.to_lowercase());
+        out
+    }
+
+    async fn collect_updates(&self, installed: &[InstalledApp]) -> Vec<Update> {
+        let by_id: HashMap<&str, &InstalledApp> = installed
+            .iter()
+            .map(|app| (app.app_id.as_str(), app))
+            .collect();
+        let mut updates = Vec::new();
+        if FlatpakBackend::available() {
+            let backend = FlatpakBackend::new(self.remote_name());
+            if let Ok(mut list) = backend.updates().await {
+                for update in &mut list {
+                    if let Some(app) = by_id.get(update.app_id.as_str()) {
+                        update.name = app.name.clone();
+                        update.icon = app.icon.clone();
+                    }
+                }
+                updates.extend(list);
+            }
+        }
+        for backend in native::ADAPTERS.into_iter().filter(|b| b.available()) {
+            match backend.updates().await {
+                Ok(list) => updates.extend(list),
+                Err(error) => {
+                    let _ = self
+                        .tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: format!("{}: {}", backend.source(), error.user_message()),
+                        })
+                        .await;
+                }
+            }
+        }
+        updates.sort_by_key(|a| a.name.to_lowercase());
+        updates
+    }
+
+    /// Loads every dpkg package on demand. This is a large list and is only
+    /// requested when the user opens the system packages view.
+    pub fn load_system_packages(self: &Arc<Self>) {
+        let services = self.clone();
+        self.runtime.spawn(async move {
+            let mut apps = Vec::new();
+            for backend in native::ADAPTERS.into_iter().filter(|b| b.available()) {
+                match backend.installed().await {
+                    Ok(list) => apps.extend(list),
+                    Err(error) => {
+                        let _ = services
+                            .tx
+                            .send(AppEvent::Toast {
+                                ok: false,
+                                message: error.user_message(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            let _ = services.tx.send(AppEvent::SystemPackages(apps)).await;
+        });
+    }
+
+    pub async fn load_remotes(self: &Arc<Self>) {
+        if !FlatpakBackend::available() {
+            return;
+        }
+        let backend = FlatpakBackend::new(self.remote_name());
+        if let Ok(remotes) = backend.remotes().await {
+            let _ = self.tx.send(AppEvent::Remotes(remotes)).await;
+        }
+    }
+
+    pub fn load_downloads(self: &Arc<Self>) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let history = tokio::task::spawn_blocking(move || db.download_history(60))
+                .await
+                .unwrap_or(Ok(Vec::new()))
+                .unwrap_or_default();
+            let _ = tx.send(AppEvent::Downloads(history)).await;
+        });
+    }
+
+    pub fn clear_downloads(self: &Arc<Self>) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let _ = tokio::task::spawn_blocking(move || db.clear_downloads()).await;
+            let _ = tx.send(AppEvent::Downloads(Vec::new())).await;
+        });
+    }
+
+    /// Loads one category from the local catalog. This is a pure database
+    /// read; it never touches the network.
+    pub fn load_category(self: &Arc<Self>, category: String) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let name = category.clone();
+            let entries = tokio::task::spawn_blocking(move || db.by_category(&category, 120))
+                .await
+                .unwrap_or(Ok(Vec::new()))
+                .unwrap_or_default();
+            let _ = tx.send(AppEvent::Category { name, entries }).await;
+        });
+    }
+
+    /// Schedules an installed/updates refresh without waiting for it.
+    pub fn refresh_state_now(self: &Arc<Self>) {
+        let services = self.clone();
+        self.runtime.spawn(async move {
+            services.refresh_state().await;
+        });
+    }
+
+    pub fn search(self: &Arc<Self>, query: String, generation: u64) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        let apt_query = query.clone();
+        let github_query = query.clone();
+        self.runtime.spawn(async move {
+            let q = query.clone();
+            let results = tokio::task::spawn_blocking(move || db.search(&q, 80))
+                .await
+                .unwrap_or(Ok(Vec::new()))
+                .unwrap_or_default();
+            let _ = tx
+                .send(AppEvent::Search {
+                    generation,
+                    results,
+                })
+                .await;
+        });
+        if self.settings().source_enabled(Backend::GitHub) {
+            let client = self.github.clone();
+            let tx = self.tx.clone();
+            self.runtime.spawn(async move {
+                let results = client
+                    .search(&github_query, 18)
+                    .await
+                    .map_err(|error| error.user_message());
+                let _ = tx
+                    .send(AppEvent::GithubSearch {
+                        generation,
+                        results,
+                    })
+                    .await;
+            });
+        }
+        if apt_query.trim().chars().count() >= 2 {
+            let settings = self.settings();
+            let tx = self.tx.clone();
+            self.runtime.spawn(async move {
+                let mut results = Vec::new();
+                for backend in native::ADAPTERS
+                    .into_iter()
+                    .filter(|b| settings.source_enabled(b.source()) && b.available())
+                {
+                    match backend.search(&apt_query, 30).await {
+                        Ok(packages) => results.extend(packages),
+                        Err(error) => {
+                            let _ = tx
+                                .send(AppEvent::Toast {
+                                    ok: false,
+                                    message: error.user_message(),
+                                })
+                                .await;
+                        }
+                    }
+                }
+                let _ = tx
+                    .send(AppEvent::AptSearch {
+                        generation,
+                        results,
+                    })
+                    .await;
+            });
+        }
+    }
+
+    /// Downloads icons for the given entries into the cache, in small batches.
+    pub fn fetch_icons(self: &Arc<Self>, entries: Vec<AppEntry>) {
+        let tx = self.tx.clone();
+        let cache = self.paths.icon_cache_dir();
+        self.runtime.spawn(async move {
+            let mut batch = Vec::new();
+            for entry in entries {
+                if let Some(path) = kelowa_catalog::icons::icon_path_for(&cache, &entry) {
+                    batch.push((entry.key.clone(), path));
+                } else {
+                    let cache = cache.clone();
+                    let clone = entry.clone();
+                    let result = tokio::task::spawn_blocking(move || {
+                        kelowa_catalog::icons::cache_icon(&cache, &clone)
+                    })
+                    .await;
+                    if let Ok(Ok(path)) = result {
+                        batch.push((entry.key.clone(), path));
+                    }
+                }
+                if batch.len() >= 8 {
+                    let _ = tx.send(AppEvent::Icons(batch.clone())).await;
+                    batch.clear();
+                }
+            }
+            if !batch.is_empty() {
+                let _ = tx.send(AppEvent::Icons(batch)).await;
+            }
+        });
+    }
+
+    /// Fetch AppStream screenshots into the local cache. These URLs are only
+    /// ever rendered after HTTPS validation and an image signature check; a
+    /// catalogue entry can therefore not make the UI display an arbitrary
+    /// local file or executable payload.
+    pub fn fetch_screenshots(self: &Arc<Self>, entry: AppEntry) {
+        let tx = self.tx.clone();
+        let cache = self.paths.app_cache_dir().join("screenshots");
+        let db = self.db.clone();
+        self.runtime.spawn(async move {
+            let entry = if entry.screenshots.is_empty() {
+                let key = entry.key.clone();
+                let lookup_key = key.clone();
+                match tokio::task::spawn_blocking(move || db.entry(&key)).await {
+                    Ok(Ok(Some(catalog_entry))) => catalog_entry,
+                    Ok(Ok(None)) => entry,
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, %lookup_key, "cannot load AppStream screenshots");
+                        entry
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, %lookup_key, "AppStream lookup task failed");
+                        entry
+                    }
+                }
+            } else {
+                entry
+            };
+            if entry.screenshots.is_empty() {
+                return;
+            }
+            let _ = tokio::task::spawn_blocking(move || {
+                for count in 1..=entry.screenshots.len().min(5) {
+                    if let Ok(paths) =
+                        kelowa_catalog::icons::cache_screenshots(&cache, &entry, count)
+                    {
+                        let _ = tx.send_blocking(AppEvent::Screenshots {
+                            key: entry.key.clone(),
+                            paths,
+                        });
+                    }
+                }
+            })
+            .await;
+        });
+    }
+
+    /// Bazaar uses this same public Flathub endpoint for its installation
+    /// figures. Keep the request off the UI thread and show no metric if it
+    /// fails, rather than inventing a count.
+    pub fn fetch_flathub_stats(self: &Arc<Self>, app_id: String) {
+        if app_id.is_empty()
+            || app_id.len() > 200
+            || !app_id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+        {
+            return;
+        }
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let requested_id = app_id.clone();
+            let result = tokio::task::spawn_blocking(move || -> anyhow::Result<u64> {
+                let url =
+                    format!("https://flathub.org/api/v2/stats/{requested_id}?all=false&days=175");
+                let response = ureq::get(&url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Kelowa/0.1")
+                    .config()
+                    .timeout_global(Some(Duration::from_secs(10)))
+                    .build()
+                    .call()?;
+                let mut body = response.into_body();
+                let json: serde_json::Value = serde_json::from_reader(body.as_reader())?;
+                parse_flathub_stats(&json)
+                    .ok_or_else(|| anyhow::anyhow!("missing Flathub total installation count"))
+            })
+            .await;
+            let installs_total = result.ok().and_then(std::result::Result::ok);
+            let _ = tx
+                .send(AppEvent::FlathubStats {
+                    app_id,
+                    installs_total,
+                })
+                .await;
+        });
+    }
+
+    pub fn fetch_flatpak_metadata(self: &Arc<Self>, app_id: String) {
+        let backend = FlatpakBackend::new(self.remote_name());
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let (size, license) = backend
+                .remote_metadata(&app_id)
+                .await
+                .unwrap_or((None, None));
+            let _ = tx
+                .send(AppEvent::FlatpakMetadata {
+                    app_id,
+                    size,
+                    license,
+                })
+                .await;
+        });
+    }
+
+    pub fn aur_search(&self, query: String, generation: u64) {
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let result = kelowa_backends::AurBackend
+                .search(&query, 20)
+                .await
+                .map_err(|err| err.user_message());
+            let _ = tx.send(AppEvent::AurSearch(generation, result)).await;
+        });
+    }
+
+    pub fn github_search(self: &Arc<Self>, query: String, generation: u64) {
+        let client = self.github.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            match client.search(&query, 24).await {
+                Ok(repos) => {
+                    let _ = tx.send(AppEvent::GithubResults(generation, repos)).await;
+                }
+                Err(error) => {
+                    let _ = tx
+                        .send(AppEvent::GithubError {
+                            repo: None,
+                            generation: Some(generation),
+                            message: error.user_message(),
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
+    pub fn github_release(self: &Arc<Self>, repo: String, generation: u64) {
+        let client = self.github.clone();
+        let tx = self.tx.clone();
+        let prereleases = self.settings().show_prereleases;
+        let details_client = client.clone();
+        let details_tx = tx.clone();
+        let details_repo = repo.clone();
+        self.runtime.spawn(async move {
+            if let Ok(details) = details_client.repository(&details_repo).await {
+                let _ = details_tx
+                    .send(AppEvent::GithubRepository(
+                        details_repo,
+                        generation,
+                        Box::new(details),
+                    ))
+                    .await;
+            }
+        });
+        self.runtime.spawn(async move {
+            match client.releases(&repo, 100).await {
+                Ok(mut releases) => {
+                    if !prereleases && releases.iter().any(|r| !r.prerelease) {
+                        releases.retain(|r| !r.prerelease);
+                    }
+                    let _ = tx
+                        .send(AppEvent::GithubReleases(repo, generation, releases))
+                        .await;
+                }
+                Err(error) => {
+                    let _ = tx
+                        .send(AppEvent::GithubError {
+                            repo: Some(repo),
+                            generation: Some(generation),
+                            message: error.user_message(),
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
+    pub fn github_readme(self: &Arc<Self>, repo: String) {
+        let client = self.github.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let markdown = client.readme(&repo).await.ok().flatten();
+            let _ = tx.send(AppEvent::GithubReadme(repo, markdown)).await;
+        });
+    }
+
+    pub fn github_screenshots(self: &Arc<Self>, repo: String) {
+        let client = self.github.clone();
+        let tx = self.tx.clone();
+        let cache = self.paths.app_cache_dir().join("screenshots");
+        self.runtime.spawn(async move {
+            let mut paths = Vec::new();
+            let safe_repo = repo
+                .chars()
+                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                .collect::<String>();
+            let marker = cache.join(format!("github-{safe_repo}.complete"));
+            if cache_is_fresh(&marker) {
+                for index in 0..8 {
+                    if let Some(path) = ["png", "jpg", "jpeg", "webp", "gif"]
+                        .into_iter()
+                        .map(|ext| cache.join(format!("github-{safe_repo}-{index}.{ext}")))
+                        .find(|path| path.is_file())
+                    {
+                        paths.push(path);
+                        let _ = tx.try_send(AppEvent::GithubScreenshots {
+                            repo: repo.clone(),
+                            paths: paths.clone(),
+                            complete: false,
+                        });
+                    }
+                }
+                let _ = tx
+                    .send(AppEvent::GithubScreenshots {
+                        repo,
+                        paths,
+                        complete: true,
+                    })
+                    .await;
+                return;
+            }
+            if let Ok(details) = client.repository(&repo).await {
+                let _ = std::fs::create_dir_all(&cache);
+                if let Ok(files) = std::fs::read_dir(&cache) {
+                    for file in files.flatten() {
+                        if file
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(&format!("github-{safe_repo}-"))
+                        {
+                            let _ = std::fs::remove_file(file.path());
+                        }
+                    }
+                }
+                let result = client
+                    .screenshots(&repo, &details.default_branch, 8, |image| {
+                        let path = cache.join(format!(
+                            "github-{safe_repo}-{}.{}",
+                            paths.len(),
+                            image.extension
+                        ));
+                        if std::fs::write(&path, &image.bytes).is_ok() {
+                            paths.push(path);
+                            let _ = tx.try_send(AppEvent::GithubScreenshots {
+                                repo: repo.clone(),
+                                paths: paths.clone(),
+                                complete: false,
+                            });
+                        }
+                    })
+                    .await;
+                if result.is_ok() {
+                    let _ = std::fs::write(marker, b"complete");
+                }
+            }
+            let _ = tx
+                .send(AppEvent::GithubScreenshots {
+                    repo,
+                    paths,
+                    complete: true,
+                })
+                .await;
+        });
+    }
+
+    pub fn github_icon(self: &Arc<Self>, repo: String) {
+        let client = self.github.clone();
+        let tx = self.tx.clone();
+        let cache = self.paths.app_cache_dir().join("repo-icons");
+        self.runtime.spawn(async move {
+            let safe_repo = repo
+                .chars()
+                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                .collect::<String>();
+            let cached = ["png", "jpg", "jpeg", "webp", "gif", "svg"]
+                .into_iter()
+                .map(|ext| cache.join(format!("{safe_repo}.{ext}")))
+                .find(|path| cache_is_fresh(path));
+            let path = if let Some(path) = cached {
+                Some(path)
+            } else {
+                match client.application_icon(&repo).await {
+                    Ok(Some(image)) => std::fs::create_dir_all(&cache).ok().and_then(|_| {
+                        let path = cache.join(format!("{safe_repo}.{}", image.extension));
+                        std::fs::write(&path, image.bytes).ok().map(|_| path)
+                    }),
+                    _ => None,
+                }
+            };
+            let _ = tx.send(AppEvent::GithubIcon { repo, path }).await;
+        });
+    }
+
+    pub fn cancel_operation(&self) {
+        if let Ok(slot) = self.active_cancel.lock()
+            && let Some((_, token)) = slot.as_ref()
+        {
+            token.cancel();
+        }
+    }
+
+    pub fn update_kelowa(self: &Arc<Self>) -> u64 {
+        self.start_operation("Updating Kelowa", move |cancel, progress| async move {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let update_progress = progress.clone();
+            let update = tokio::task::spawn_blocking(move || {
+                crate::updater::update_current_with_progress(move |fraction, message| {
+                    update_progress.emit(ProgressEvent::Fraction(fraction, message));
+                })
+            })
+            .await
+            .map_err(|error| Error::Other(format!("Update task failed: {error}")))?
+            .map_err(Error::Other)?;
+            Ok(update)
+        })
+    }
+
+    /// Runs a package operation, reporting real progress and refreshing state
+    /// when it finishes.
+    pub fn start_operation<F, Fut>(self: &Arc<Self>, label: impl Into<String>, task: F) -> u64
+    where
+        F: FnOnce(CancelToken, Progress) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<String>> + Send,
+    {
+        let id = self.next_op.fetch_add(1, Ordering::SeqCst);
+        let label = label.into();
+        let cancel = CancelToken::new();
+        let spanish = self.settings().language == "es";
+        if let Ok(mut slot) = self.active_cancel.lock() {
+            if let Some((active, _)) = slot.as_ref() {
+                let _ = self.tx.try_send(AppEvent::Toast {
+                    ok: false,
+                    message: if spanish {
+                        "Hay otra operación en curso. Esta solicitud no se puso en cola; espera a que termine y vuelve a intentarlo.".into()
+                    } else {
+                        "Another operation is already running. This request was not queued; wait for it to finish, then try again.".into()
+                    },
+                });
+                return *active;
+            }
+            *slot = Some((id, cancel.clone()));
+        }
+        let _ = self.tx.try_send(AppEvent::OperationStarted { id, label });
+        let services = self.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let progress_tx = tx.clone();
+            let last_progress = Arc::new(Mutex::new(
+                std::time::Instant::now() - Duration::from_secs(1),
+            ));
+            let progress = Progress::new(move |event| {
+                let frequent =
+                    matches!(&event, ProgressEvent::Fraction(..) | ProgressEvent::Log(..));
+                if frequent && let Ok(mut last) = last_progress.lock() {
+                    if last.elapsed() < Duration::from_millis(100) {
+                        return;
+                    }
+                    *last = std::time::Instant::now();
+                }
+                let message = AppEvent::Operation { id, event };
+                if frequent {
+                    let _ = progress_tx.try_send(message);
+                } else {
+                    let _ = progress_tx.send_blocking(message);
+                }
+            });
+            let result = task(cancel, progress).await;
+            if let Ok(mut slot) = services.active_cancel.lock() {
+                slot.take();
+            }
+            let (ok, message) = match result {
+                Ok(message) => (true, message),
+                Err(Error::Cancelled) => (false, "Operation cancelled".to_string()),
+                Err(error) => (false, error.user_message()),
+            };
+            let _ = tx.send(AppEvent::OperationDone { id, ok, message }).await;
+            services.refresh_state().await;
+            services.load_downloads();
+        });
+        id
+    }
+
+    pub fn install_app(self: &Arc<Self>, entry: AppEntry) -> Option<u64> {
+        if !self.settings().source_enabled(entry.backend) {
+            let _ = self.tx.try_send(AppEvent::Toast {
+                ok: false,
+                message: "Enable this source in Sources to install applications".into(),
+            });
+            return None;
+        }
+        let name = entry.name.clone();
+        match entry.backend {
+            Backend::Flatpak => {
+                let backend = FlatpakBackend::new(self.remote_name());
+                let id = entry.package.clone();
+                let origin = entry.origin.clone();
+                let label = format!("Installing {name}");
+                Some(
+                    self.start_operation(label, move |cancel, progress| async move {
+                        backend
+                            .install(&id, origin.as_deref(), &cancel, |event| {
+                                progress.emit(event)
+                            })
+                            .await?;
+                        Ok(format!("{name} installed"))
+                    }),
+                )
+            }
+            source if native::adapter(source).is_some() => {
+                let adapter = native::adapter(source)?;
+                let package = entry.package.clone();
+                Some(self.start_operation(
+                    format!("Installing {name}"),
+                    move |cancel, progress| async move {
+                        adapter.change(&package, true, &cancel, progress).await?;
+                        Ok(format!("{name} installed"))
+                    },
+                ))
+            }
+            Backend::AppImage => {
+                let url = entry
+                    .download_url
+                    .clone()
+                    .or_else(|| entry.homepage.clone())
+                    .filter(|u| u.starts_with("https://"))?;
+                let request = AppImageRequest {
+                    version: entry.version.clone(),
+                    url,
+                    app_id: entry.app_id.clone(),
+                    name: entry.name.clone(),
+                    summary: entry.summary.clone(),
+                    categories: entry.categories.clone(),
+                    expected_sha256: entry.sha256.clone(),
+                };
+                let paths = self.paths.clone();
+                let label = format!("Installing {name}");
+                Some(
+                    self.start_operation(label, move |cancel, progress| async move {
+                        kelowa_backends::appimage::install(request, &paths, cancel, progress)
+                            .await?;
+                        Ok(format!("{name} installed"))
+                    }),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    pub fn uninstall_app(
+        self: &Arc<Self>,
+        backend: Backend,
+        app_id: String,
+        package: String,
+        name: String,
+    ) -> Option<u64> {
+        match backend {
+            Backend::Flatpak => {
+                let backend = FlatpakBackend::new(self.remote_name());
+                let label = format!("Removing {name}");
+                Some(
+                    self.start_operation(label, move |cancel, progress| async move {
+                        backend
+                            .uninstall(&app_id, &cancel, |event| progress.emit(event))
+                            .await?;
+                        Ok(format!("{name} removed"))
+                    }),
+                )
+            }
+            source if native::adapter(source).is_some() => {
+                let adapter = native::adapter(source)?;
+
+                Some(self.start_operation(
+                    format!("Removing {name}"),
+                    move |cancel, progress| async move {
+                        adapter.change(&package, false, &cancel, progress).await?;
+                        Ok(format!("{name} removed"))
+                    },
+                ))
+            }
+            Backend::AppImage => {
+                let paths = self.paths.clone();
+                let label = format!("Removing {name}");
+                Some(
+                    self.start_operation(label, move |cancel, _progress| async move {
+                        if cancel.is_cancelled() {
+                            return Err(Error::Cancelled);
+                        }
+                        kelowa_backends::appimage::uninstall(&app_id, &paths)?;
+                        Ok(format!("{name} removed"))
+                    }),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    pub fn update_item(self: &Arc<Self>, update: Update) -> Option<u64> {
+        let name = update.name.clone();
+        match update.backend {
+            Backend::Flatpak => {
+                let backend = FlatpakBackend::new(self.remote_name());
+                let package = update.package.clone();
+                let label = format!("Updating {name}");
+                Some(
+                    self.start_operation(label, move |cancel, progress| async move {
+                        backend
+                            .update(&package, &cancel, |event| progress.emit(event))
+                            .await?;
+                        Ok(format!("{name} updated"))
+                    }),
+                )
+            }
+            Backend::Apt => {
+                let backend = AptBackend;
+                let package = update.package.clone();
+                let label = format!("Updating {name}");
+                Some(
+                    self.start_operation(label, move |cancel, progress| async move {
+                        backend
+                            .install(&package, &cancel, |event| progress.emit(event))
+                            .await?;
+                        Ok(format!("{name} updated"))
+                    }),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    pub fn update_all(self: &Arc<Self>, backend: Backend) -> Option<u64> {
+        match backend {
+            Backend::Flatpak => {
+                let backend = FlatpakBackend::new(self.remote_name());
+                Some(self.start_operation(
+                    "Updating Flatpak applications",
+                    move |cancel, progress| async move {
+                        backend
+                            .update_all(&cancel, |event| progress.emit(event))
+                            .await?;
+                        Ok("Flatpak applications updated".to_string())
+                    },
+                ))
+            }
+            source if native::adapter(source).is_some() => {
+                let adapter = native::adapter(source)?;
+                Some(self.start_operation(
+                    "Updating system packages",
+                    move |cancel, progress| async move {
+                        adapter.upgrade(&cancel, progress).await?;
+                        Ok("System packages updated".into())
+                    },
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn refresh_sources(self: &Arc<Self>) {
+        let services = self.clone();
+        self.runtime.spawn(async move {
+            let system = detect::detect().await;
+            if let Ok(mut slot) = services.system.lock() {
+                *slot = Some(system.clone());
+            }
+            let _ = services.tx.send(AppEvent::System(Box::new(system))).await;
+            if AptBackend::available() {
+                let backend = AptBackend;
+                let _ = services.start_operation(
+                    "Refreshing APT package lists",
+                    move |cancel, progress| async move {
+                        backend
+                            .refresh(&cancel, |event| progress.emit(event))
+                            .await?;
+                        Ok("APT package lists refreshed".to_string())
+                    },
+                );
+            }
+            services.load_remotes().await;
+        });
+    }
+
+    pub fn can_install_asset(&self, kind: kelowa_core::model::AssetKind) -> bool {
+        use kelowa_core::model::AssetKind;
+        let backend = match kind {
+            AssetKind::Deb => Backend::Apt,
+            AssetKind::AppImage => Backend::AppImage,
+            AssetKind::Flatpak => {
+                return self.settings().source_enabled(Backend::Flatpak)
+                    && self
+                        .system
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.as_ref()?.backend(Backend::Flatpak).map(|b| b.available))
+                        .unwrap_or(false);
+            }
+            AssetKind::Rpm => {
+                let system = self.system.lock().ok().and_then(|s| s.clone());
+                let Some(system) = system else { return false };
+                let manager = if system.backend(Backend::Dnf).is_some_and(|b| b.available) {
+                    Backend::Dnf
+                } else if system.backend(Backend::Zypper).is_some_and(|b| b.available) {
+                    Backend::Zypper
+                } else {
+                    return false;
+                };
+                return self.settings().source_enabled(manager);
+            }
+            _ => return false,
+        };
+        self.settings().source_enabled(backend)
+            && self
+                .system
+                .lock()
+                .ok()
+                .and_then(|s| s.as_ref()?.backend(backend).map(|b| b.available))
+                .unwrap_or(false)
+    }
+
+    /// Downloads a GitHub release asset and installs it when the format is
+    /// supported. Unknown formats are only saved.
+    pub fn install_release_asset(
+        self: &Arc<Self>,
+        repo: String,
+        release: Release,
+        asset_name: String,
+    ) -> Option<u64> {
+        let asset = release
+            .assets
+            .into_iter()
+            .find(|asset| asset.name == asset_name)?;
+        if !self.settings().source_enabled(Backend::GitHub) {
+            return None;
+        }
+        let prefix = format!("https://github.com/{repo}/releases/download/");
+        if !asset.url.starts_with(&prefix) {
+            let _ = self.tx.try_send(AppEvent::Toast {
+                ok: false,
+                message: "Asset URL does not match its release repository".into(),
+            });
+            return None;
+        }
+        let kind = asset.kind();
+        let installable = self.can_install_asset(kind)
+            && !asset.incompatible_architecture(std::env::consts::ARCH);
+        let app_id = github_app_id(&repo);
+        let name = if release.name.is_empty() {
+            repo.clone()
+        } else {
+            release.name.clone()
+        };
+        let db = self.db.clone();
+        let paths = self.paths.clone();
+        let system = self.system.lock().ok().and_then(|slot| slot.clone());
+        let label = if installable {
+            format!("Installing {name}")
+        } else {
+            format!("Downloading {asset_name}")
+        };
+        Some(
+            self.start_operation(label, move |cancel, progress| async move {
+                if installable && kind == kelowa_core::model::AssetKind::AppImage {
+                    let row_id = db.record_download(kelowa_database::DownloadRecord {
+                        name: &asset.name,
+                        path: "",
+                        url: &asset.url,
+                        app_id: &app_id,
+                        status: "installing",
+                        size: None,
+                        sha256: asset.sha256.as_deref(),
+                        error: None,
+                        owner_pid: std::process::id(),
+                    })?;
+                    let request = AppImageRequest {
+                        version: release.tag.clone(),
+                        url: asset.url.clone(),
+                        app_id: app_id.clone(),
+                        name: name.clone(),
+                        summary: String::new(),
+                        categories: Vec::new(),
+                        expected_sha256: asset.sha256.clone(),
+                    };
+                    let result = kelowa_backends::appimage::install(
+                        request,
+                        &paths,
+                        cancel,
+                        progress.clone(),
+                    )
+                    .await;
+                    let installed = match result {
+                        Ok(installed) => installed,
+                        Err(error) => {
+                            let status = if matches!(error, Error::Cancelled) {
+                                "cancelled"
+                            } else {
+                                "failed"
+                            };
+                            db.update_download(
+                                row_id,
+                                status,
+                                None,
+                                None,
+                                None,
+                                Some(&error.user_message()),
+                            )?;
+                            return Err(error);
+                        }
+                    };
+                    db.update_download(
+                        row_id,
+                        "installed",
+                        Some(&installed.path.to_string_lossy()),
+                        installed.installed.size,
+                        asset.sha256.as_deref(),
+                        None,
+                    )?;
+                    return Ok(format!("{name} installed"));
+                }
+                let file_name = kelowa_core::util::safe_file_name(&asset.name);
+                let destination = paths
+                    .downloads_dir()
+                    .join(&app_id)
+                    .join(kelowa_core::util::safe_file_name(&release.tag))
+                    .join(&file_name);
+                let destination_text = destination.to_string_lossy().into_owned();
+                let row_id = db.record_download(kelowa_database::DownloadRecord {
+                    name: &asset.name,
+                    path: &destination_text,
+                    url: &asset.url,
+                    app_id: &app_id,
+                    status: "downloading",
+                    size: None,
+                    sha256: asset.sha256.as_deref(),
+                    error: None,
+                    owner_pid: std::process::id(),
+                })?;
+                let download_result = download(
+                    DownloadRequest {
+                        url: asset.url.clone(),
+                        destination: destination.clone(),
+                        expected_sha256: asset.sha256.clone(),
+                        max_size: kelowa_backends::download::DEFAULT_MAX_SIZE,
+                    },
+                    cancel.clone(),
+                    {
+                        let progress = progress.clone();
+                        move |written, total| {
+                            let text = match total {
+                                Some(total) if total > 0 => format!(
+                                    "{} of {}",
+                                    kelowa_core::util::human_bytes(written),
+                                    kelowa_core::util::human_bytes(total)
+                                ),
+                                _ => kelowa_core::util::human_bytes(written),
+                            };
+                            match total.filter(|t| *t > 0) {
+                                Some(total) => progress.emit(ProgressEvent::Fraction(
+                                    (written as f32 / total as f32).clamp(0.0, 1.0),
+                                    text,
+                                )),
+                                None => progress.emit(ProgressEvent::Log(text)),
+                            }
+                        }
+                    },
+                )
+                .await;
+                let report = match download_result {
+                    Ok(report) => report,
+                    Err(error) => {
+                        let status = if matches!(error, Error::Cancelled) {
+                            "cancelled"
+                        } else {
+                            "failed"
+                        };
+                        db.update_download(
+                            row_id,
+                            status,
+                            None,
+                            None,
+                            None,
+                            Some(&error.user_message()),
+                        )?;
+                        return Err(error);
+                    }
+                };
+                let installing = installable
+                    && matches!(
+                        kind,
+                        kelowa_core::model::AssetKind::Deb
+                            | kelowa_core::model::AssetKind::Rpm
+                            | kelowa_core::model::AssetKind::Flatpak
+                    );
+                db.update_download(
+                    row_id,
+                    if installing {
+                        "installing"
+                    } else {
+                        "downloaded"
+                    },
+                    None,
+                    Some(report.bytes),
+                    Some(&report.sha256),
+                    None,
+                )?;
+                let result = match kind {
+                    kelowa_core::model::AssetKind::Deb if installable => {
+                        let backend = AptBackend;
+                        backend
+                            .install_local(&report.path, &cancel, |event| progress.emit(event))
+                            .await?;
+                        Ok(format!("{name} installed"))
+                    }
+                    kelowa_core::model::AssetKind::Rpm if installable => {
+                        if system.as_ref().is_some_and(|system| {
+                            system.backend(Backend::Dnf).is_some_and(|b| b.available)
+                        }) {
+                            kelowa_backends::DnfBackend
+                                .install_local(&report.path, &cancel, |event| progress.emit(event))
+                                .await?;
+                        } else {
+                            kelowa_backends::ZypperBackend
+                                .install_local(&report.path, &cancel, |event| progress.emit(event))
+                                .await?;
+                        }
+                        Ok(format!("{name} installed"))
+                    }
+                    kelowa_core::model::AssetKind::Flatpak if installable => {
+                        kelowa_backends::FlatpakBackend::new("flathub")
+                            .install_local(&report.path, &cancel, |event| progress.emit(event))
+                            .await?;
+                        Ok(format!("{name} installed"))
+                    }
+                    _ => Ok(format!(
+                        "Saved to {}{}",
+                        report.path.display(),
+                        if report.verified {
+                            " (checksum verified)"
+                        } else {
+                            " (no checksum published)"
+                        }
+                    )),
+                };
+                if installing {
+                    match &result {
+                        Ok(_) => db.update_download(row_id, "installed", None, None, None, None)?,
+                        Err(error) => {
+                            let status = if matches!(error, Error::Cancelled) {
+                                "cancelled"
+                            } else {
+                                "failed"
+                            };
+                            db.update_download(
+                                row_id,
+                                status,
+                                None,
+                                None,
+                                None,
+                                Some(&error.user_message()),
+                            )?;
+                        }
+                    }
+                }
+                result
+            }),
+        )
+    }
+
+    pub fn open_url(&self, url: String) -> Result<()> {
+        kelowa_desktop::launch::open_url(&url)
+    }
+}
+
+fn parse_flathub_stats(json: &serde_json::Value) -> Option<u64> {
+    json.get("installs_total")?.as_u64()
+}
+
+fn icon_for_desktop_entry(entry: &kelowa_desktop::DesktopEntry) -> IconRef {
+    let icon = entry.icon.trim();
+    if icon.starts_with('/') {
+        if std::path::Path::new(icon).is_file() {
+            return IconRef::Local(icon.to_string());
+        }
+    } else if !icon.is_empty()
+        && let Some(path) = kelowa_catalog::icons::system_icon(icon)
+    {
+        return IconRef::Local(path.to_string_lossy().into_owned());
+    }
+    kelowa_catalog::icons::system_icon(&entry.app_id())
+        .map(|path| IconRef::Local(path.to_string_lossy().into_owned()))
+        .unwrap_or(IconRef::None)
+}
+
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn cache_is_fresh(path: &std::path::Path) -> bool {
+    std::fs::metadata(path)
+        .ok()
+        .filter(|metadata| metadata.len() > 0)
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(24 * 3600))
+}
+
+/// Receives events in the UI.
+pub fn event_channel() -> (Sender<AppEvent>, Receiver<AppEvent>) {
+    async_channel::bounded(1024)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        github_app_id, github_repo_matches_installed, identity_key, parse_flathub_stats,
+        repo_identity_key,
+    };
+    use kelowa_core::model::{Backend, IconRef, InstalledApp};
+
+    #[test]
+    fn github_app_ids_are_stable_and_unescaped() {
+        assert_eq!(
+            github_app_id("ucslabs/mailcraft"),
+            "github.ucslabs.mailcraft"
+        );
+        assert_eq!(
+            github_app_id("Owner/Some_Project.name"),
+            "github.owner.some__project_dname"
+        );
+    }
+
+    #[test]
+    fn identities_compare_upstream_names_and_desktop_ids() {
+        assert_eq!(identity_key("MailCraft"), "mailcraft");
+        assert_eq!(
+            identity_key("io.github.billsecond.mailcraft"),
+            "iogithubbillsecondmailcraft"
+        );
+        assert_eq!(repo_identity_key("ucslabs/mailcraft"), "mailcraft");
+        assert_eq!(repo_identity_key("ucslabs/MailCraft"), "mailcraft");
+    }
+
+    #[test]
+    fn github_repo_matches_upstream_desktop_app_ids() {
+        let installed = InstalledApp {
+            key: "desktop:io.github.billsecond.mailcraft".into(),
+            app_id: "io.github.billsecond.mailcraft".into(),
+            name: "MailCraft".into(),
+            version: "0.15.0".into(),
+            backend: Backend::Desktop,
+            package: "io.github.billsecond.mailcraft".into(),
+            size: None,
+            icon: IconRef::None,
+            summary: String::new(),
+            installed_at: None,
+        };
+        assert!(github_repo_matches_installed(
+            &installed,
+            "ucslabs/mailcraft",
+            None
+        ));
+        assert!(!github_repo_matches_installed(
+            &installed,
+            "other/project",
+            None
+        ));
+    }
+
+    #[test]
+    fn flathub_total_requires_a_real_numeric_field() {
+        let valid = serde_json::json!({"installs_last_month": 17701, "installs_total": 737219});
+        assert_eq!(parse_flathub_stats(&valid), Some(737219));
+        assert_eq!(
+            parse_flathub_stats(&serde_json::json!({"installs_total": 737219})),
+            Some(737219)
+        );
+        assert_eq!(
+            parse_flathub_stats(&serde_json::json!({"installs_total": "737k"})),
+            None
+        );
+    }
+}

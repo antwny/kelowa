@@ -1,0 +1,29 @@
+# Auditoría UI/UX — 2026-11-24
+
+Alcance: navegación, Discover, fichas de apps, instalación, eliminación, ajustes y tema oscuro con opacidad del 80 % y glass activo. Revisión de código, pruebas de componentes y capturas de una ventana temporal en Niri con una copia del catálogo.
+
+| Prioridad | Hallazgo | Cambio aplicado |
+| --- | --- | --- |
+| Alta | Los diálogos `window.prompt` usan la apariencia del sistema y rompen la continuidad visual al instalar, eliminar o actualizar. | Un diálogo propio de Kelowa presenta fuente, paquete y acción con la paleta activa. Todas las confirmaciones de paquetes usan el mismo flujo. |
+| Alta | Flatpak emitía salida mínima y el lector ignoraba avances separados por `\r`, habituales en barras de terminal. | Se eliminó `--noninteractive` en la instalación, se leen `\r` y `\n`, y el porcentaje real aparece en la barra fija y junto al botón de la app. Mientras no hay datos cuantificables se muestra una etapa sin inventar porcentaje. |
+| Alta | Las superficies `SURFACE` y `ELEVATED` se veían demasiado oscuras al usar opacidad reducida, especialmente sobre fondos variables. | Ajusté la opacidad de sidebar, paneles y superficies elevadas según el modo de vidrio esmerilado. El texto permanece opaco; las superficies siguen translúcidas con glass activado o desactivado. |
+| Alta | El interruptor de frosted glass solicitaba una ventana transparente y nunca pedía el efecto de desenfoque. | La ventana solicita `Blurred` al abrirse y al cambiar el ajuste, lo que activa el protocolo Wayland de desenfoque implementado por GPUI cuando el compositor lo expone. |
+| Media | El retroceso ocupaba una fila sobre el icono y el nombre en la ficha; el sidebar duplicaba la marca. | La barra de ventana muestra siempre «Kelowa», luego el control del sidebar y después el retroceso cuando hay una ficha abierta. El sidebar comienza directamente con navegación. |
+| Media | La vista ampliada de capturas obligaba a usar los botones para avanzar y cerrar. | Las flechas izquierda y derecha cambian de captura; Escape y un clic fuera de la imagen cierran la vista. |
+| Media | Las notas de versión se convertían a texto plano y el detalle no ofrecía README. | README de repositorios GitHub se solicita al abrir el proyecto y se muestra como Markdown. Las descripciones AppStream usan Markdown como respaldo. Las notas de versión mantienen su formato. |
+| Media | La métrica «Verified FOSS» afirmaba una verificación que la licencia declarada no demuestra. | La ficha usa «Open source» o «Not listed» y mantiene la licencia declarada en metadatos. |
+| Media | El botón Install seguía disponible durante una instalación y podía provocar clics repetidos. | Tarjetas y ficha muestran el progreso de esa app en lugar del botón mientras la operación está activa. |
+| Alta | Instalar, eliminar y abrir una aplicación mostraba un aviso de éxito genérico que duplicaba el estado visible o interrumpía el flujo. | Se retiraron esos avisos de éxito. La barra de operación conserva el progreso y los fallos siguen notificándose. |
+| Alta | El visor de capturas dependía del foco anterior del teclado; Escape y las flechas podían dejar de responder. | El visor obtiene su propio foco al abrirse, conserva los atajos y los botones pasan de la última captura a la primera y viceversa. |
+| Media | En las fichas, al ocultarse el título de la página, el campo de búsqueda se movía a la izquierda. | La cabecera reserva el espacio flexible antes del campo de búsqueda en todas las páginas. |
+| Media | Discover podía presentar títulos genéricos y contenido promocional repetido. | El destacado rota entre aplicaciones del catálogo cada 4 segundos, se pausa al pasar el puntero y conserva controles manuales. |
+| Alta | Discover mostraba solo el catálogo reciente y una lista fija de repositorios sin datos de actualidad. | Flathub aporta su colección oficial «trending» con instalaciones del último mes; GitHub muestra proyectos que ganaron estrellas durante la semana. Ambos feeds se cargan en segundo plano y usan caché local. |
+| Media | Las fichas de Flathub necesitaban distinguir las cifras verificables de instalaciones. | Se consulta la API pública de Flathub y se muestra únicamente el total cuando el dato numérico está disponible. |
+
+Límites: una app sin repositorio GitHub identificable en su URL de proyecto conserva la descripción publicada en AppStream; no se inventa un README. El porcentaje depende de que el gestor o servidor entregue información de avance. La respuesta README se limita a 256 KiB. La revisión visual documentada aquí debe repetirse en Wayland y X11; esta actualización se validó con compilación y pruebas automatizadas, no con captura de compositor.
+
+Origen de estadísticas: Bazaar solicita `/stats/{app_id}?all=false&days=175` mediante la API v2 de Flathub y lee `installs_last_month` e `installs_total` ([código fuente de Bazaar](https://gitlab.gnome.org/World/bazaar/-/blob/main/src/bz-entry.c)). Kelowa consulta el total agregado de Flathub; son eventos de instalación reportados por Flathub, no personas únicas ni descargas de GitHub.
+
+Discover usa la colección `trending` de la API v2 de Flathub y muestra sus `installs_last_month`; su orden sigue el índice de tendencia del servicio. Para GitHub se lee la página pública `/trending?since=weekly` y se muestra el aumento de estrellas publicado por GitHub. La respuesta se conserva seis horas y, ante un fallo de red, se permite reutilizar la caché reciente. Esta sección no consume el Search API de GitHub.
+
+Validación de la actualización actual: format, Clippy, compilación de todos los targets, pruebas unitarias e integración, doc-tests, AppStream y Desktop Entry pasan. No se logró capturar la ventana de la sesión Wayland desde X11; falta revisar visualmente la ventana con los dos estados de transparencia y los tamaños compacto y amplio.

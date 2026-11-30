@@ -1,0 +1,3196 @@
+//! Root view: state, event pump, navigation, sidebar and window chrome.
+
+use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
+use kelowa_desktop::effects::{Capabilities, Target};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{Icon, ThemeMode, TitleBar};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use kelowa_backends::detect::SystemInfo;
+use kelowa_backends::flatpak::FlatpakRemote;
+use kelowa_backends::github::{Repo, TrendingRepo};
+use kelowa_catalog::flathub::TrendingApp;
+use kelowa_core::Settings;
+use kelowa_core::config::{Density, ThemeChoice};
+use kelowa_core::model::{
+    AppEntry, Backend, IconRef, InstalledApp, ProgressEvent, Release, Update,
+};
+use kelowa_database::DownloadRow;
+use kelowa_ui::{ACCENT, BG, ELEVATED, ERROR, SUCCESS, SURFACE, TEXT, TEXT_MUTED, alpha, color};
+
+use crate::services::{AppEvent, Services};
+use crate::ui;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Discover,
+    /// Search results shown when the global search field is used; not a sidebar tab.
+    Explore,
+    Categories,
+    Installed,
+    Updates,
+    Github,
+    Sources,
+    Downloads,
+    Settings,
+    About,
+    /// A full application page opened from any catalogue card. It is not a
+    /// sidebar destination because it always has an application context.
+    Details,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListSort {
+    Recent,
+    Name,
+    Source,
+}
+
+impl ListSort {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Recent => Self::Name,
+            Self::Name => Self::Source,
+            Self::Source => Self::Recent,
+        }
+    }
+    pub(crate) fn label(self, spanish: bool) -> &'static str {
+        match (self, spanish) {
+            (Self::Recent, true) => "Más recientes",
+            (Self::Recent, false) => "Most recent",
+            (Self::Name, true) => "Nombre",
+            (Self::Name, false) => "Name",
+            (Self::Source, true) => "Origen / estado",
+            (Self::Source, false) => "Source / status",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CategorySort {
+    Name,
+    RecentlyUpdated,
+}
+
+impl CategorySort {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Name => Self::RecentlyUpdated,
+            Self::RecentlyUpdated => Self::Name,
+        }
+    }
+
+    pub(crate) fn label(self, spanish: bool) -> &'static str {
+        match (self, spanish) {
+            (Self::Name, true) => "Nombre",
+            (Self::Name, false) => "Name",
+            (Self::RecentlyUpdated, true) => "Actualizadas recientemente",
+            (Self::RecentlyUpdated, false) => "Recently updated",
+        }
+    }
+}
+
+impl Page {
+    pub const ALL: [Page; 8] = [
+        Page::Discover,
+        Page::Categories,
+        Page::Installed,
+        Page::Updates,
+        Page::Sources,
+        Page::Downloads,
+        Page::Settings,
+        Page::About,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Page::Discover => "discover",
+            Page::Explore => "search",
+            Page::Categories => "categories",
+            Page::Installed => "installed",
+            Page::Updates => "updates",
+            Page::Github => "github",
+            Page::Sources => "sources",
+            Page::Downloads => "downloads",
+            Page::Settings => "settings",
+            Page::About => "about",
+            Page::Details => "details",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::Discover => "Discover",
+            Page::Explore => "Search results",
+            Page::Categories => "Categories",
+            Page::Installed => "Installed",
+            Page::Updates => "Updates",
+            Page::Github => "GitHub Releases",
+            Page::Sources => "Sources",
+            Page::Downloads => "Downloads",
+            Page::Settings => "Settings",
+            Page::About => "About",
+            Page::Details => "Application",
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Page::Discover => IconName::Sparkles,
+            Page::Explore => IconName::Search,
+            Page::Categories => IconName::LayoutGrid,
+            Page::Installed => IconName::Package,
+            Page::Updates => IconName::RefreshCw,
+            Page::Github => IconName::Github,
+            Page::Sources => IconName::Layers,
+            Page::Downloads => IconName::Download,
+            Page::Settings => IconName::Settings,
+            Page::About => IconName::Info,
+            Page::Details => IconName::Info,
+        }
+    }
+
+    pub fn from_id(id: &str) -> Page {
+        Page::ALL
+            .into_iter()
+            .find(|page| page.id() == id)
+            .unwrap_or(Page::Discover)
+    }
+}
+
+/// A small, licensed subset of the Lucide pack shipped by Sonora. Keeping the
+/// glyphs as embedded bytes makes their rendering independent from the icon
+/// theme installed on the host, while the remaining less common symbols keep
+/// using GPUI Kit's Lucide catalogue.
+fn sonora_sidebar_icon(page: Page, size: f32, tint: Hsla) -> Icon {
+    let bytes: Option<&'static [u8]> = match page {
+        Page::Discover => Some(include_bytes!(
+            "../../../assets/third_party/sonora-lucide/house.svg"
+        )),
+        Page::Explore => Some(include_bytes!("../../../assets/third_party/sonora-lucide/search.svg")),
+        Page::Categories => Some(include_bytes!(
+            "../../../assets/third_party/sonora-lucide/layout-grid.svg"
+        )),
+        Page::Updates => Some(include_bytes!(
+            "../../../assets/third_party/sonora-lucide/refresh-cw.svg"
+        )),
+        Page::Downloads => Some(include_bytes!(
+            "../../../assets/third_party/sonora-lucide/download.svg"
+        )),
+        Page::Settings => Some(include_bytes!(
+            "../../../assets/third_party/sonora-lucide/settings.svg"
+        )),
+        Page::About => None,
+        Page::Installed => Some(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/></svg>"#),
+        Page::Sources => Some(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg>"#),
+        Page::Github | Page::Details => None,
+    };
+    match bytes {
+        Some(bytes) => Icon::default().data(bytes).size(px(size)).text_color(tint),
+        None => Icon::new(page.icon()).size(px(size)).text_color(tint),
+    }
+}
+
+fn sonora_panel_icon(open: bool, size: f32, tint: Hsla) -> Icon {
+    let bytes: &'static [u8] = if open {
+        include_bytes!("../../../assets/third_party/sonora-lucide/panel-left-open.svg")
+    } else {
+        include_bytes!("../../../assets/third_party/sonora-lucide/panel-left-close.svg")
+    };
+    Icon::default().data(bytes).size(px(size)).text_color(tint)
+}
+
+pub struct OperationState {
+    pub id: u64,
+    pub label: String,
+    pub message: String,
+    pub fraction: Option<f32>,
+    pub logs: Vec<String>,
+    pub finished: bool,
+    pub ok: bool,
+}
+
+pub struct Toast {
+    pub id: u64,
+    pub message: String,
+    pub ok: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum DiscoverCarousel {
+    Spotlight,
+    Essential,
+    Trending,
+    RecentlyUpdated,
+    GitHubMonthly,
+    GitHub,
+    AppImagePopular,
+    AppImageRecent,
+}
+
+pub(crate) const DISCOVER_SPOTLIGHT_ITEMS: usize = 5;
+
+pub(crate) fn flathub_trending_split(total: usize) -> (usize, usize) {
+    let spotlight = total.min(DISCOVER_SPOTLIGHT_ITEMS);
+    (spotlight, total - spotlight)
+}
+
+pub(crate) struct DiscoverCarouselState {
+    pub scroll: ScrollHandle,
+    pub index: usize,
+    pub hovered: bool,
+    pub pause_until: Option<Instant>,
+}
+
+impl Default for DiscoverCarouselState {
+    fn default() -> Self {
+        Self {
+            scroll: ScrollHandle::new(),
+            index: 0,
+            hovered: false,
+            pause_until: None,
+        }
+    }
+}
+
+impl DiscoverCarouselState {
+    fn scroll_to_item_start(&self, index: usize) {
+        let Some(item_bounds) = self.scroll.bounds_for_item(index) else {
+            self.scroll.scroll_to_top_of_item(index);
+            return;
+        };
+        let viewport = self.scroll.bounds();
+        let max_offset = self.scroll.max_offset();
+        let offset = self.scroll.offset();
+        let x = (viewport.left() - item_bounds.left()).clamp(-max_offset.x, px(0.));
+        self.scroll.set_offset(point(x, offset.y));
+    }
+
+    fn nearest_item(&self, count: usize) -> usize {
+        let current_offset = self.scroll.offset().x;
+        let viewport_left = self.scroll.bounds().left();
+        let max_offset = self.scroll.max_offset().x;
+        let mut nearest = None;
+        for index in 0..count {
+            let Some(bounds) = self.scroll.bounds_for_item(index) else {
+                continue;
+            };
+            let target_offset = (viewport_left - bounds.left()).clamp(-max_offset, px(0.));
+            let distance = if current_offset > target_offset {
+                current_offset - target_offset
+            } else {
+                target_offset - current_offset
+            };
+            if nearest.is_none_or(|(_, nearest_distance)| distance < nearest_distance) {
+                nearest = Some((index, distance));
+            }
+        }
+        nearest
+            .map(|(index, _)| index)
+            .unwrap_or_else(|| self.index.min(count.saturating_sub(1)))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum ConfirmAction {
+    Remove(Box<InstalledApp>),
+    Install(Box<AppEntry>),
+    Upgrade(Backend),
+    ReleaseAsset {
+        repo: String,
+        release: Box<Release>,
+        name: String,
+    },
+}
+
+pub(crate) struct Confirmation {
+    title: String,
+    detail: String,
+    action_label: String,
+    action: ConfirmAction,
+}
+
+pub struct KelowaApp {
+    pub(crate) services: Arc<Services>,
+    pub(crate) settings: Settings,
+    pub(crate) settings_appearance: bool,
+    pub(crate) page: Page,
+    /// Page that opened the current application detail view, so "Back"
+    /// returns to the list the user actually came from.
+    detail_origin: Page,
+    pub(crate) sidebar_collapsed: bool,
+    sidebar_width: f32,
+    sidebar_resizing: bool,
+    pub(crate) capabilities: Capabilities,
+    pub(crate) opacity_slider: Entity<SliderState>,
+    pub(crate) accent_picker: Entity<ColorPickerState>,
+    applied_background: WindowBackgroundAppearance,
+    effects_tx: tokio::sync::watch::Sender<(u8, bool)>,
+    pub(crate) hovered_nav: Option<Page>,
+
+    pub(crate) catalog_recent: Vec<AppEntry>,
+    pub(crate) catalog_categories: Vec<(String, usize)>,
+    pub(crate) catalog_count: usize,
+    pub(crate) catalog_loading: Option<String>,
+    pub(crate) catalog_error: Option<String>,
+    pub(crate) flathub_trending: Vec<TrendingApp>,
+    pub(crate) flathub_popular: Vec<TrendingApp>,
+    pub(crate) flathub_trending_loading: bool,
+    pub(crate) flathub_trending_error: Option<String>,
+    pub(crate) github_trending: Vec<TrendingRepo>,
+    pub(crate) github_monthly_trending: Vec<TrendingRepo>,
+    pub(crate) github_monthly_trending_loading: bool,
+    pub(crate) github_monthly_trending_error: Option<String>,
+    pub(crate) github_trending_loading: bool,
+    pub(crate) github_trending_error: Option<String>,
+    pub(crate) appimage_catalog: Vec<AppEntry>,
+    pub(crate) appimage_catalog_loading: bool,
+    pub(crate) appimage_catalog_error: Option<String>,
+    pub(crate) discover_carousels: HashMap<DiscoverCarousel, DiscoverCarouselState>,
+
+    pub(crate) installed: Vec<InstalledApp>,
+    pub(crate) updates: Vec<Update>,
+    pub(crate) system_packages: Vec<InstalledApp>,
+    pub(crate) system_packages_loaded: bool,
+    pub(crate) show_system_packages: bool,
+    pub(crate) installed_sort: ListSort,
+    pub(crate) downloads_sort: ListSort,
+    pub(crate) system: Option<SystemInfo>,
+    pub(crate) remotes: Vec<FlatpakRemote>,
+    pub(crate) downloads: Vec<DownloadRow>,
+
+    pub(crate) github_query: Entity<InputState>,
+    pub(crate) github_results: Vec<Repo>,
+    pub(crate) github_selected_repo: Option<Repo>,
+    pub(crate) release_history: Vec<Release>,
+    pub(crate) github_release: Option<Release>,
+    pub(crate) github_loading: bool,
+    pub(crate) github_error: Option<String>,
+    pub(crate) github_repo: Option<String>,
+    github_generation: u64,
+    github_origin: Page,
+    pub(crate) release_versions_open: bool,
+    pub(crate) github_release_expanded: bool,
+    pub(crate) github_readme_expanded: bool,
+    pub(crate) readmes: HashMap<String, String>,
+    pub(crate) readme_pending: HashSet<String>,
+    pub(crate) github_screenshots: HashMap<String, Vec<PathBuf>>,
+    pub(crate) github_screenshots_pending: HashSet<String>,
+    pub(crate) github_icons: HashMap<String, PathBuf>,
+    pub(crate) github_icons_pending: HashSet<String>,
+
+    pub(crate) search_input: Entity<InputState>,
+    pub(crate) search_query: String,
+    pub(crate) search_results: Vec<AppEntry>,
+    pub(crate) search_github_results: Vec<Repo>,
+    pub(crate) search_github_error: Option<String>,
+    pub(crate) search_github_loading: bool,
+    pub(crate) apt_results: Vec<AppEntry>,
+    pub(crate) aur_results: Vec<kelowa_backends::AurPackage>,
+    pub(crate) aur_status: Option<String>,
+    pub(crate) search_generation: u64,
+
+    pub(crate) selected: Option<AppEntry>,
+    pub(crate) category: Option<String>,
+    pub(crate) category_entries: Vec<AppEntry>,
+    pub(crate) category_sort: CategorySort,
+    pub(crate) category_loading: bool,
+    pub(crate) icons: HashMap<String, PathBuf>,
+    pub(crate) screenshots: HashMap<String, Vec<PathBuf>>,
+    flathub_stats: HashMap<String, u64>,
+    flathub_stats_pending: HashSet<String>,
+    flatpak_metadata: HashMap<String, (Option<u64>, Option<String>)>,
+    flatpak_metadata_pending: HashSet<String>,
+    pub(crate) screenshot_index: usize,
+    gallery_scroll: ScrollHandle,
+    repo_screenshot_index: usize,
+    repo_gallery_scroll: ScrollHandle,
+    page_scroll: ScrollHandle,
+    expanded_screenshot: Option<usize>,
+    preview_images: Vec<PathBuf>,
+    preview_focus: FocusHandle,
+    description_expanded: bool,
+
+    pub(crate) operation: Option<OperationState>,
+    pub(crate) about_update_status: Option<(String, bool)>,
+    pub(crate) confirmation: Option<Confirmation>,
+    pub(crate) toasts: Vec<Toast>,
+    next_toast: u64,
+
+    _subscriptions: Vec<Subscription>,
+}
+
+impl KelowaApp {
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        services: Arc<Services>,
+        events: async_channel::Receiver<AppEvent>,
+        settings: Settings,
+    ) -> Self {
+        apply_theme(window, cx, &settings);
+
+        let target = Target::for_window(window);
+        let (effects_tx, mut effects_rx) =
+            tokio::sync::watch::channel((settings.window_opacity, settings.blur));
+        let events_tx = services.tx.clone();
+        services.runtime.spawn(async move {
+            loop {
+                let (percent, blur) = *effects_rx.borrow_and_update();
+                let result = tokio::task::spawn_blocking(move || {
+                    kelowa_desktop::effects::configure(target, percent, blur)
+                })
+                .await;
+                let caps = match result {
+                    Ok(Ok(caps)) => caps,
+                    error => {
+                        tracing::warn!(?error, "Window composition unavailable");
+                        Capabilities::default()
+                    }
+                };
+                if events_tx.send(AppEvent::WindowEffects(caps)).await.is_err()
+                    || effects_rx.changed().await.is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let opacity_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .default_value(settings.window_opacity as f32)
+        });
+        let accent_picker = cx.new(|cx| {
+            ColorPickerState::new(window, cx)
+                .default_value(rgb(kelowa_ui::theme::accent(&settings.accent)))
+        });
+
+        let search_placeholder = if settings.language == "es" {
+            "Buscar apps, paquetes y GitHub"
+        } else {
+            "Search apps, packages and GitHub"
+        };
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
+        let github_query = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search GitHub projects, e.g. zed-industries/zed")
+        });
+
+        let mut subscriptions = Vec::new();
+        subscriptions.push(cx.subscribe(
+            &search_input,
+            |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.on_search_changed(cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &github_query,
+            |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.run_github_search(cx);
+                }
+            },
+        ));
+
+        subscriptions.push(
+            cx.subscribe(&opacity_slider, |this: &mut Self, _, event, cx| {
+                match event {
+                    SliderEvent::Change(SliderValue::Single(value)) => {
+                        // Preview immediately while dragging. Persisting waits
+                        // for release so the configuration file is not written
+                        // dozens of times per second.
+                        this.settings.window_opacity = *value as u8;
+                        kelowa_ui::theme::set_glass(
+                            this.settings.window_opacity,
+                            this.settings.blur,
+                        );
+                        gpui_kit::component::Theme::global_mut(cx).colors.background = color(BG);
+                        cx.notify();
+                    }
+                    SliderEvent::Release(SliderValue::Single(value)) => {
+                        this.settings.window_opacity = *value as u8;
+                        kelowa_ui::theme::set_glass(
+                            this.settings.window_opacity,
+                            this.settings.blur,
+                        );
+                        gpui_kit::component::Theme::global_mut(cx).colors.background = color(BG);
+                        this.save_preferences();
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            }),
+        );
+        subscriptions.push(cx.subscribe_in(
+            &accent_picker,
+            window,
+            |this: &mut Self, _, event: &ColorPickerEvent, window, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let accent = hsla_to_hex(*color);
+                if this.settings.accent != accent {
+                    this.settings.accent = accent;
+                    this.persist(window, cx);
+                }
+            },
+        ));
+        subscriptions.push(
+            cx.observe_window_appearance(window, |this: &mut Self, window, cx| {
+                if this.settings.theme == ThemeChoice::System {
+                    apply_theme(window, cx, &this.settings);
+                    cx.notify();
+                }
+            }),
+        );
+        let page = Page::from_id(&settings.last_page);
+        let sidebar_collapsed = settings.sidebar_collapsed;
+        let sidebar_width = settings.sidebar_width;
+        let flathub_trending_loading = settings.source_enabled(Backend::Flatpak);
+        let github_trending_loading = settings.source_enabled(Backend::GitHub);
+        let appimage_catalog_loading = settings.source_enabled(Backend::AppImage);
+
+        let mut app = Self {
+            services,
+            settings,
+            settings_appearance: false,
+            page,
+            detail_origin: Page::Discover,
+            sidebar_collapsed,
+            sidebar_width,
+            sidebar_resizing: false,
+            capabilities: Capabilities::default(),
+            applied_background: WindowBackgroundAppearance::Opaque,
+            effects_tx,
+            opacity_slider,
+            accent_picker,
+            hovered_nav: None,
+            catalog_recent: Vec::new(),
+            catalog_categories: Vec::new(),
+            catalog_count: 0,
+            catalog_loading: None,
+            catalog_error: None,
+            flathub_trending: Vec::new(),
+            flathub_popular: Vec::new(),
+            flathub_trending_loading,
+            flathub_trending_error: None,
+            github_trending: Vec::new(),
+            github_monthly_trending: Vec::new(),
+            github_monthly_trending_loading: github_trending_loading,
+            github_monthly_trending_error: None,
+            github_trending_loading,
+            github_trending_error: None,
+            appimage_catalog: Vec::new(),
+            appimage_catalog_loading,
+            appimage_catalog_error: None,
+            discover_carousels: [
+                DiscoverCarousel::Spotlight,
+                DiscoverCarousel::Essential,
+                DiscoverCarousel::Trending,
+                DiscoverCarousel::RecentlyUpdated,
+                DiscoverCarousel::GitHubMonthly,
+                DiscoverCarousel::GitHub,
+                DiscoverCarousel::AppImagePopular,
+                DiscoverCarousel::AppImageRecent,
+            ]
+            .into_iter()
+            .map(|key| (key, DiscoverCarouselState::default()))
+            .collect(),
+
+            installed: Vec::new(),
+            updates: Vec::new(),
+            system_packages: Vec::new(),
+            system_packages_loaded: false,
+            show_system_packages: false,
+            installed_sort: ListSort::Recent,
+            downloads_sort: ListSort::Recent,
+            system: None,
+            remotes: Vec::new(),
+            downloads: Vec::new(),
+            github_query,
+            github_results: Vec::new(),
+            github_selected_repo: None,
+            release_history: Vec::new(),
+            github_release: None,
+            github_loading: false,
+            github_error: None,
+            github_repo: None,
+            github_generation: 0,
+            github_origin: Page::Discover,
+            release_versions_open: false,
+            github_release_expanded: false,
+            github_readme_expanded: false,
+            readmes: HashMap::new(),
+            readme_pending: HashSet::new(),
+            github_screenshots: HashMap::new(),
+            github_screenshots_pending: HashSet::new(),
+            github_icons: HashMap::new(),
+            github_icons_pending: HashSet::new(),
+            search_input,
+            search_query: String::new(),
+            search_results: Vec::new(),
+            search_github_results: Vec::new(),
+            search_github_error: None,
+            search_github_loading: false,
+            apt_results: Vec::new(),
+            aur_results: Vec::new(),
+            aur_status: None,
+            search_generation: 0,
+            selected: None,
+            category: None,
+            category_entries: Vec::new(),
+            category_sort: CategorySort::Name,
+            category_loading: false,
+            icons: HashMap::new(),
+            screenshots: HashMap::new(),
+            flathub_stats: HashMap::new(),
+            flathub_stats_pending: HashSet::new(),
+            flatpak_metadata: HashMap::new(),
+            flatpak_metadata_pending: HashSet::new(),
+            screenshot_index: 0,
+            gallery_scroll: ScrollHandle::new(),
+            repo_screenshot_index: 0,
+            repo_gallery_scroll: ScrollHandle::new(),
+            page_scroll: ScrollHandle::new(),
+            expanded_screenshot: None,
+            preview_images: Vec::new(),
+            preview_focus: cx.focus_handle(),
+            description_expanded: false,
+            operation: None,
+            about_update_status: None,
+            confirmation: None,
+            toasts: Vec::new(),
+            next_toast: 1,
+            _subscriptions: subscriptions,
+        };
+        app.load_cached_state(cx);
+        app.spawn_event_pump(events, cx);
+        app.spawn_discover_carousel_rotation(cx);
+        app
+    }
+
+    fn spawn_discover_carousel_rotation(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                if this
+                    .update(cx, |this, cx| {
+                        if this.page != Page::Discover || !this.settings.animations {
+                            return;
+                        }
+                        let keys = [
+                            DiscoverCarousel::Spotlight,
+                            DiscoverCarousel::Essential,
+                            DiscoverCarousel::Trending,
+                            DiscoverCarousel::RecentlyUpdated,
+                            DiscoverCarousel::GitHubMonthly,
+                            DiscoverCarousel::GitHub,
+                            DiscoverCarousel::AppImagePopular,
+                            DiscoverCarousel::AppImageRecent,
+                        ];
+                        let mut changed = false;
+                        for key in keys {
+                            let count = this.discover_carousel_count(key);
+                            let Some(state) = this.discover_carousels.get_mut(&key) else {
+                                continue;
+                            };
+                            let paused = state
+                                .pause_until
+                                .is_some_and(|until| Instant::now() < until);
+                            if state.hovered || paused || count < 2 {
+                                continue;
+                            }
+                            state.pause_until = None;
+                            state.index = (state.nearest_item(count) + 1) % count;
+                            state.scroll_to_item_start(state.index);
+                            changed = true;
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn discover_carousel_count(&self, key: DiscoverCarousel) -> usize {
+        let (spotlight_count, trending_count) = flathub_trending_split(self.flathub_trending.len());
+        match key {
+            DiscoverCarousel::Spotlight => spotlight_count,
+            DiscoverCarousel::Trending => trending_count,
+            DiscoverCarousel::Essential => self.flathub_popular.len(),
+            DiscoverCarousel::RecentlyUpdated => self.catalog_recent.len(),
+            DiscoverCarousel::GitHubMonthly => self.github_monthly_trending.len(),
+            DiscoverCarousel::GitHub => self.github_trending.len(),
+            DiscoverCarousel::AppImagePopular => self.appimage_catalog.len().min(24),
+            DiscoverCarousel::AppImageRecent => self.appimage_catalog.len().min(24),
+        }
+    }
+
+    pub(crate) fn discover_carousel_scroll(&self, key: DiscoverCarousel) -> &ScrollHandle {
+        &self.discover_carousels[&key].scroll
+    }
+
+    pub(crate) fn set_discover_carousel_hovered(
+        &mut self,
+        key: DiscoverCarousel,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = self.discover_carousels.get_mut(&key) {
+            state.hovered = hovered;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn scroll_discover_carousel(
+        &mut self,
+        key: DiscoverCarousel,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let count = self.discover_carousel_count(key);
+        if count < 2 {
+            return;
+        }
+        let Some(state) = self.discover_carousels.get_mut(&key) else {
+            return;
+        };
+        state.index = cycle_carousel_index(state.nearest_item(count), count, forward);
+        state.pause_until = Some(Instant::now() + Duration::from_secs(15));
+        state.scroll_to_item_start(state.index);
+        cx.notify();
+    }
+
+    fn load_cached_state(&mut self, cx: &mut Context<Self>) {
+        let db = self.services.db.clone();
+        let tx = self.services.tx.clone();
+        let runtime = self.services.runtime.clone();
+        runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                (
+                    db.catalog_count().unwrap_or(0),
+                    db.recently_updated(48).unwrap_or_default(),
+                    db.categories().unwrap_or_default(),
+                    db.installed().unwrap_or_default(),
+                    db.updates().unwrap_or_default(),
+                )
+            })
+            .await;
+            if let Ok((count, recent, categories, installed, updates)) = result {
+                let _ = tx
+                    .send(AppEvent::CatalogReady {
+                        recent,
+                        categories,
+                        count,
+                    })
+                    .await;
+                let _ = tx.send(AppEvent::Installed(installed)).await;
+                let _ = tx.send(AppEvent::Updates(updates)).await;
+            }
+        });
+        cx.notify();
+    }
+
+    fn spawn_event_pump(
+        &mut self,
+        events: async_channel::Receiver<AppEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let alive = this.update(cx, |this, cx| this.handle_event(event, cx));
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
+        match event {
+            AppEvent::WindowEffects(caps) => self.capabilities = caps,
+            AppEvent::CatalogProgress(message) => {
+                self.catalog_loading = Some(message);
+            }
+            AppEvent::CatalogReady {
+                recent,
+                categories,
+                count,
+            } => {
+                self.catalog_recent = recent.clone();
+                self.catalog_categories = categories;
+                self.catalog_count = count;
+                self.catalog_loading = None;
+                self.catalog_error = None;
+                self.services.fetch_icons(recent);
+            }
+            AppEvent::CatalogError(message) => {
+                self.catalog_loading = None;
+                self.catalog_error = Some(message);
+            }
+            AppEvent::FlathubTrending(result) => {
+                self.flathub_trending_loading = false;
+                match result {
+                    Ok(trending) => {
+                        self.flathub_trending_error = None;
+                        self.services
+                            .fetch_icons(trending.iter().map(|item| item.entry.clone()).collect());
+                        self.flathub_trending = trending;
+                    }
+                    Err(error) => self.flathub_trending_error = Some(error),
+                }
+            }
+            AppEvent::FlathubPopular(result) => {
+                if let Ok(popular) = result {
+                    self.services
+                        .fetch_icons(popular.iter().map(|item| item.entry.clone()).collect());
+                    self.flathub_popular = popular;
+                }
+            }
+            AppEvent::AppImageCatalog(result) => {
+                self.appimage_catalog_loading = false;
+                match result {
+                    Ok(entries) => {
+                        self.appimage_catalog_error = None;
+                        let mut icons = Vec::new();
+                        let mut by_popularity = entries.clone();
+                        by_popularity.sort_by_key(|entry| {
+                            std::cmp::Reverse(entry.stars.unwrap_or_default())
+                        });
+                        let mut by_recency = entries.clone();
+                        by_recency.sort_by_key(|entry| {
+                            std::cmp::Reverse(entry.updated_at.unwrap_or_default())
+                        });
+                        for entry in by_popularity
+                            .iter()
+                            .take(24)
+                            .chain(by_recency.iter().take(24))
+                        {
+                            if !icons
+                                .iter()
+                                .any(|cached: &AppEntry| cached.key == entry.key)
+                            {
+                                icons.push(entry.clone());
+                            }
+                        }
+                        self.services.fetch_icons(icons);
+                        self.appimage_catalog = entries;
+                    }
+                    Err(error) => self.appimage_catalog_error = Some(error),
+                }
+            }
+            AppEvent::Search {
+                generation,
+                results,
+            } => {
+                if generation == self.search_generation {
+                    self.search_results = results;
+                    // Catalogue cards render their icon from the local cache.
+                    // Without this warm-up every result fell back to a
+                    // monogram because only the "recently updated" list was
+                    // ever prefetched.
+                    let visible: Vec<AppEntry> =
+                        self.search_results.iter().take(48).cloned().collect();
+                    self.services.fetch_icons(visible);
+                }
+            }
+            AppEvent::GithubSearch {
+                generation,
+                results,
+            } => {
+                if generation == self.search_generation {
+                    self.search_github_loading = false;
+                    match results {
+                        Ok(repos) => {
+                            self.search_github_results = repos;
+                            self.search_github_error = None;
+                            for repo in self.search_github_results.iter().take(4) {
+                                if !self.github_icons.contains_key(&repo.full_name)
+                                    && self.github_icons_pending.insert(repo.full_name.clone())
+                                {
+                                    self.services.github_icon(repo.full_name.clone());
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            self.search_github_results.clear();
+                            self.search_github_error = Some(error);
+                        }
+                    }
+                }
+            }
+            AppEvent::Category { name, entries } => {
+                if self.category.as_deref() == Some(name.as_str()) {
+                    self.category_entries = entries;
+                    self.category_loading = false;
+                    let visible: Vec<AppEntry> =
+                        self.category_entries.iter().take(48).cloned().collect();
+                    self.services.fetch_icons(visible);
+                }
+            }
+            AppEvent::AurSearch(generation, result) => {
+                if generation == self.search_generation {
+                    match result {
+                        Ok(list) => {
+                            self.aur_status =
+                                list.is_empty().then(|| "No AUR packages matched.".into());
+                            self.aur_results = list;
+                        }
+                        Err(message) => self.aur_status = Some(message),
+                    }
+                }
+            }
+            AppEvent::AptSearch {
+                generation,
+                results,
+            } => {
+                if generation == self.search_generation {
+                    self.apt_results = results;
+                }
+            }
+            AppEvent::Installed(list) => {
+                self.installed = list;
+            }
+            AppEvent::SystemPackages(list) => {
+                self.system_packages = list;
+                self.system_packages_loaded = true;
+            }
+            AppEvent::Updates(list) => {
+                self.updates = list;
+            }
+            AppEvent::System(info) => {
+                self.system = Some(*info);
+            }
+            AppEvent::Remotes(list) => {
+                self.remotes = list;
+            }
+            AppEvent::Icons(batch) => {
+                for (key, path) in batch {
+                    self.icons.insert(key, path);
+                }
+            }
+            AppEvent::Screenshots { key, paths } => {
+                self.screenshot_index = self.screenshot_index.min(paths.len().saturating_sub(1));
+                if self.selected.as_ref().is_some_and(|entry| entry.key == key) {
+                    self.expanded_screenshot = self.expanded_screenshot.and_then(|index| {
+                        (!paths.is_empty()).then_some(index.min(paths.len() - 1))
+                    });
+                }
+                self.screenshots.insert(key, paths);
+            }
+            AppEvent::FlathubStats {
+                app_id,
+                installs_total,
+            } => {
+                self.flathub_stats_pending.remove(&app_id);
+                if let Some(total) = installs_total {
+                    self.flathub_stats.insert(app_id, total);
+                }
+            }
+            AppEvent::FlatpakMetadata {
+                app_id,
+                size,
+                license,
+            } => {
+                self.flatpak_metadata_pending.remove(&app_id);
+                self.flatpak_metadata.insert(app_id, (size, license));
+            }
+            AppEvent::GithubScreenshots {
+                repo,
+                paths,
+                complete,
+            } => {
+                if complete {
+                    self.github_screenshots_pending.remove(&repo);
+                }
+                self.github_screenshots.insert(repo, paths);
+            }
+            AppEvent::GithubIcon { repo, path } => {
+                self.github_icons_pending.remove(&repo);
+                if let Some(path) = path {
+                    self.github_icons.insert(repo, path);
+                }
+            }
+            AppEvent::OperationStarted { id, label } => {
+                if label == "Updating Kelowa" {
+                    self.about_update_status = Some((
+                        if self.settings.language == "es" {
+                            "Buscando la última versión estable…".into()
+                        } else {
+                            "Checking for the latest stable version…".into()
+                        },
+                        true,
+                    ));
+                }
+                self.operation = Some(OperationState {
+                    id,
+                    label,
+                    message: "Starting".into(),
+                    fraction: None,
+                    logs: Vec::new(),
+                    finished: false,
+                    ok: true,
+                });
+            }
+            AppEvent::Operation { id, event } => {
+                if let Some(operation) = self.operation.as_mut().filter(|op| op.id == id) {
+                    match event {
+                        ProgressEvent::Stage(message) => {
+                            operation.message = message;
+                            operation.fraction = None;
+                        }
+                        ProgressEvent::Fraction(fraction, message) => {
+                            operation.fraction = Some(fraction.clamp(0.0, 1.0));
+                            operation.message = friendly_progress(&message);
+                        }
+                        ProgressEvent::Log(line) => {
+                            if !line.trim().is_empty() {
+                                let clean = line.trim();
+                                // Package managers emit terminal glyphs and
+                                // locale bytes that GPUI may render as "?".
+                                // Keep the accessible stage label in the bar;
+                                // detailed output is retained only when useful.
+                                if clean.chars().any(|ch| ch.is_alphanumeric())
+                                    && !clean.contains('?')
+                                    && !clean.contains('\u{fffd}')
+                                {
+                                    operation.logs.push(clean.to_string());
+                                    if operation.logs.len() > 200 {
+                                        operation.logs.remove(0);
+                                    }
+                                }
+                            }
+                        }
+                        ProgressEvent::Done(message) => {
+                            operation.message = message;
+                            operation.fraction = Some(1.0);
+                        }
+                        ProgressEvent::Failed(message) => {
+                            operation.message = message;
+                        }
+                    }
+                }
+            }
+            AppEvent::OperationDone { id, ok, message } => {
+                let is_kelowa_update = self.operation.as_ref().is_some_and(|operation| {
+                    operation.id == id && operation.label == "Updating Kelowa"
+                });
+                if let Some(operation) = self.operation.as_mut().filter(|op| op.id == id) {
+                    operation.finished = true;
+                    operation.ok = ok;
+                    operation.message = message.clone();
+                    if ok {
+                        operation.fraction = Some(1.0);
+                    }
+                }
+                if is_kelowa_update {
+                    let message = if ok
+                        && message.contains("already up to date")
+                        && self.settings.language == "es"
+                    {
+                        "Kelowa está al día con la última versión.".into()
+                    } else {
+                        message
+                    };
+                    self.about_update_status = Some((message, ok));
+                } else if !ok {
+                    self.push_toast(message, false, cx);
+                }
+                let clear_at = id;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.operation.as_ref().map(|op| op.id) == Some(clear_at) {
+                            this.operation = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            AppEvent::Downloads(list) => {
+                self.downloads = list;
+            }
+            AppEvent::GithubResults(generation, list) => {
+                if generation == self.github_generation {
+                    self.github_results = list;
+                    self.github_loading = false;
+                    self.github_error = None;
+                }
+            }
+            AppEvent::GithubMonthlyTrending(result) => {
+                self.github_monthly_trending_loading = false;
+                match result {
+                    Ok(repositories) => {
+                        self.github_monthly_trending_error = None;
+                        for item in &repositories {
+                            if !self.github_icons.contains_key(&item.repo.full_name)
+                                && self
+                                    .github_icons_pending
+                                    .insert(item.repo.full_name.clone())
+                            {
+                                self.services.github_icon(item.repo.full_name.clone());
+                            }
+                        }
+                        self.github_monthly_trending = repositories;
+                    }
+                    Err(error) => self.github_monthly_trending_error = Some(error),
+                }
+            }
+            AppEvent::GithubTrending(result) => {
+                self.github_trending_loading = false;
+                match result {
+                    Ok(repositories) => {
+                        self.github_trending_error = None;
+                        for item in &repositories {
+                            if !self.github_icons.contains_key(&item.repo.full_name)
+                                && self
+                                    .github_icons_pending
+                                    .insert(item.repo.full_name.clone())
+                            {
+                                self.services.github_icon(item.repo.full_name.clone());
+                            }
+                        }
+                        self.github_trending = repositories;
+                    }
+                    Err(error) => self.github_trending_error = Some(error),
+                }
+            }
+            AppEvent::GithubRepository(repo, generation, details) => {
+                if self.github_repo.as_deref() == Some(repo.as_str())
+                    && generation == self.github_generation
+                {
+                    self.github_selected_repo = Some(*details);
+                }
+            }
+            AppEvent::GithubReadme(repo, markdown) => {
+                self.readme_pending.remove(&repo);
+                if let Some(markdown) = markdown {
+                    self.readmes.insert(repo, markdown);
+                }
+            }
+            AppEvent::GithubReleases(repo, generation, releases) => {
+                if self.github_repo.as_ref() != Some(&repo) || generation != self.github_generation
+                {
+                    return;
+                }
+                self.github_release = releases.first().cloned();
+                self.github_error = None;
+                self.release_history = releases;
+                self.github_loading = false;
+            }
+            AppEvent::GithubError {
+                repo,
+                generation,
+                message,
+            } => {
+                if repo.as_ref() == self.github_repo.as_ref()
+                    && self.page == Page::Github
+                    && generation.is_none_or(|generation| generation == self.github_generation)
+                {
+                    self.github_loading = false;
+                    self.github_error = Some(message);
+                }
+            }
+            AppEvent::Toast { message, ok } => {
+                self.push_toast(message, ok, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn push_toast(
+        &mut self,
+        message: impl Into<String>,
+        ok: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_toast;
+        self.next_toast += 1;
+        self.toasts.push(Toast {
+            id,
+            message: message.into(),
+            ok,
+        });
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(7)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.toasts.retain(|toast| toast.id != id);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.switch_page(page);
+        if page == Page::Discover {
+            self.align_discover_carousels(true);
+        }
+        if page != Page::Details && page != Page::Explore {
+            self.settings.last_page = page.id().to_string();
+            self.save_preferences();
+        }
+        if page == Page::Downloads {
+            self.services.load_downloads();
+        }
+        if page == Page::Installed && !self.system_packages_loaded && self.show_system_packages {
+            self.services.load_system_packages();
+        }
+        cx.notify();
+    }
+
+    fn switch_page(&mut self, page: Page) {
+        if self.page != page {
+            self.page_scroll.set_offset(point(px(0.), px(0.)));
+            self.page = page;
+        }
+    }
+
+    fn align_discover_carousels(&mut self, pause: bool) {
+        let keys = [
+            DiscoverCarousel::Spotlight,
+            DiscoverCarousel::Essential,
+            DiscoverCarousel::Trending,
+            DiscoverCarousel::RecentlyUpdated,
+            DiscoverCarousel::GitHubMonthly,
+            DiscoverCarousel::GitHub,
+            DiscoverCarousel::AppImagePopular,
+            DiscoverCarousel::AppImageRecent,
+        ];
+        for key in keys {
+            let count = self.discover_carousel_count(key);
+            let Some(state) = self.discover_carousels.get_mut(&key) else {
+                continue;
+            };
+            if count == 0 {
+                continue;
+            }
+            state.index = state.nearest_item(count);
+            if pause {
+                state.pause_until = Some(Instant::now() + Duration::from_secs(15));
+            }
+            state.scroll_to_item_start(state.index);
+        }
+    }
+
+    pub(crate) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.search_query.clear();
+        self.set_page(page, cx);
+    }
+
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        self.settings.sidebar_collapsed = self.sidebar_collapsed;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn set_sidebar_resizing(&mut self, resizing: bool, cx: &mut Context<Self>) {
+        self.sidebar_resizing = resizing;
+        if !resizing {
+            self.settings.sidebar_width = self.sidebar_width;
+            self.save_preferences();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.page == Page::Discover {
+                        this.align_discover_carousels(true);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn save_preferences(&self) {
+        self.services.update_settings(self.settings.clone());
+        let requested = (self.settings.window_opacity, self.settings.blur);
+        self.effects_tx.send_if_modified(|previous| {
+            if *previous == requested {
+                return false;
+            }
+            *previous = requested;
+            true
+        });
+    }
+
+    pub(crate) fn persist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_preferences();
+        apply_theme(window, cx, &self.settings);
+        cx.notify();
+    }
+
+    pub(crate) fn select(&mut self, entry: AppEntry, cx: &mut Context<Self>) {
+        if self.page != Page::Details {
+            self.detail_origin = self.page;
+        }
+        self.services.fetch_icons(vec![entry.clone()]);
+        self.services.fetch_screenshots(entry.clone());
+        if entry.backend == Backend::Flatpak
+            && (entry.size.is_none() || entry.license.trim().is_empty())
+            && !self.flatpak_metadata.contains_key(&entry.app_id)
+            && self.flatpak_metadata_pending.insert(entry.app_id.clone())
+        {
+            self.services.fetch_flatpak_metadata(entry.app_id.clone());
+        }
+        if let Some(repo) = entry
+            .homepage
+            .as_deref()
+            .and_then(kelowa_backends::github::repo_from_url)
+            && self.github_screenshots_pending.insert(repo.clone())
+        {
+            self.services.github_screenshots(repo);
+        }
+        if entry.backend == Backend::Flatpak
+            && entry.origin.as_deref() == Some("flathub")
+            && !self.flathub_stats.contains_key(&entry.app_id)
+            && self.flathub_stats_pending.insert(entry.app_id.clone())
+        {
+            self.services.fetch_flathub_stats(entry.app_id.clone());
+        }
+        if self.settings.source_enabled(Backend::GitHub)
+            && let Some(repo) = entry
+                .homepage
+                .as_deref()
+                .and_then(kelowa_backends::github::repo_from_url)
+        {
+            self.request_readme(repo);
+        }
+        self.selected = Some(entry);
+        self.screenshot_index = 0;
+        self.gallery_scroll.set_offset(point(px(0.), px(0.)));
+        self.repo_screenshot_index = 0;
+        self.repo_gallery_scroll.set_offset(point(px(0.), px(0.)));
+        self.expanded_screenshot = None;
+        self.preview_images.clear();
+        self.description_expanded = false;
+        self.switch_page(Page::Details);
+        cx.notify();
+    }
+
+    pub(crate) fn screenshot_gallery(
+        &mut self,
+        id: &'static str,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current = self
+            .repo_screenshot_index
+            .min(paths.len().saturating_sub(1));
+        let count = paths.len();
+        let children = paths.iter().cloned().enumerate().map(|(number, path)| {
+            let preview = paths.to_vec();
+            div()
+                .id((id, number))
+                .v_flex()
+                .w(px(390.))
+                .flex_shrink_0()
+                .gap_2()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_preview(preview.clone(), number, window, cx);
+                }))
+                .child(
+                    div()
+                        .w(px(390.))
+                        .h(px(220.))
+                        .overflow_hidden()
+                        .rounded(px(11.))
+                        .bg(alpha(SURFACE, 0.45))
+                        .border_1()
+                        .border_color(kelowa_ui::theme::outline())
+                        .child(img(path).size_full().object_fit(ObjectFit::Contain)),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(color(TEXT_MUTED))
+                        .child(format!("{} / {}", number + 1, count)),
+                )
+        });
+        let controls = div()
+            .h_flex()
+            .gap_2()
+            .items_center()
+            .when(current > 0, |row| {
+                row.child(
+                    ui::icon_button(format!("{id}-previous"), IconName::ChevronLeft).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.repo_screenshot_index =
+                                this.repo_screenshot_index.saturating_sub(1);
+                            this.repo_gallery_scroll
+                                .scroll_to_item(this.repo_screenshot_index);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(TEXT_MUTED))
+                    .child(format!("{} / {}", current + 1, count)),
+            )
+            .when(current + 1 < count, |row| {
+                row.child(
+                    ui::icon_button(format!("{id}-next"), IconName::ChevronRight).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.repo_screenshot_index =
+                                (this.repo_screenshot_index + 1).min(count - 1);
+                            this.repo_gallery_scroll
+                                .scroll_to_item(this.repo_screenshot_index);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            });
+        div()
+            .v_flex()
+            .gap_3()
+            .w_full()
+            .child(
+                div()
+                    .h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(ui::tr("Screenshots")),
+                    )
+                    .child(controls),
+            )
+            .child(
+                div()
+                    .id(id)
+                    .track_scroll(&self.repo_gallery_scroll)
+                    .h_flex()
+                    .gap_3()
+                    .w_full()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .pb(px(8.))
+                    .children(children),
+            )
+            .into_any_element()
+    }
+
+    fn open_preview(
+        &mut self,
+        paths: Vec<PathBuf>,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        self.preview_images = paths;
+        self.expanded_screenshot = Some(index.min(self.preview_images.len() - 1));
+        self.screenshot_index = self.expanded_screenshot.unwrap_or(0);
+        window.focus(&self.preview_focus, cx);
+        cx.notify();
+    }
+
+    fn close_preview(&mut self, cx: &mut Context<Self>) {
+        self.expanded_screenshot = None;
+        cx.notify();
+    }
+
+    fn step_preview(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(index) = self.expanded_screenshot else {
+            return;
+        };
+        let count = self.preview_images.len();
+        if count < 2 {
+            return;
+        }
+        let next = cycle_preview_index(index, count, step);
+        self.expanded_screenshot = Some(next);
+        self.screenshot_index = next;
+        self.gallery_scroll.scroll_to_item(next);
+        cx.notify();
+    }
+
+    pub(crate) fn is_installed(&self, app_id: &str) -> bool {
+        self.installed.iter().any(|app| app.app_id == app_id)
+    }
+
+    pub(crate) fn installed_for(&self, app_id: &str) -> Option<&InstalledApp> {
+        self.installed.iter().find(|app| app.app_id == app_id)
+    }
+
+    pub(crate) fn catalog_entry_for_installed(&self, installed: &InstalledApp) -> Option<AppEntry> {
+        let mut entries: Vec<&AppEntry> = self
+            .catalog_recent
+            .iter()
+            .chain(self.search_results.iter())
+            .chain(self.apt_results.iter())
+            .chain(self.category_entries.iter())
+            .collect();
+        entries.extend(self.flathub_trending.iter().map(|app| &app.entry));
+        entries.extend(self.flathub_popular.iter().map(|app| &app.entry));
+
+        entries
+            .iter()
+            .copied()
+            .find(|entry| entry.app_id == installed.app_id && entry.backend == installed.backend)
+            .or_else(|| {
+                entries
+                    .iter()
+                    .copied()
+                    .find(|entry| entry.app_id == installed.app_id)
+            })
+            .or_else(|| {
+                let installed_name = crate::services::identity_key(&installed.name);
+                entries.iter().copied().find(|entry| {
+                    entry.backend == installed.backend
+                        && crate::services::identity_key(&entry.name) == installed_name
+                })
+            })
+            .cloned()
+    }
+
+    /// Finds the installed package that corresponds to a GitHub repository.
+    ///
+    /// A project installed through Kelowa uses the derived `github.*` id, but
+    /// many upstream releases ship their own desktop id (MailCraft publishes
+    /// `io.github.billsecond.mailcraft`). Falling back to the normalised
+    /// repository name keeps the project page in sync with the system.
+    pub(crate) fn installed_for_repo(
+        &self,
+        repo: &str,
+        project_name: Option<&str>,
+    ) -> Option<&InstalledApp> {
+        let github_id = crate::services::github_app_id(repo);
+        if let Some(app) = self.installed_for(&github_id) {
+            return Some(app);
+        }
+        self.installed
+            .iter()
+            .find(|app| crate::services::github_repo_matches_installed(app, repo, project_name))
+    }
+
+    pub(crate) fn icon_for(&self, key: &str, icon: &IconRef) -> Option<PathBuf> {
+        if let Some(path) = self.icons.get(key) {
+            return Some(path.clone());
+        }
+        if let IconRef::Local(path) = icon {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    fn on_search_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_input.read(cx).value().to_string();
+        self.aur_results.clear();
+        self.aur_status = None;
+        self.search_query = query.clone();
+        let trimmed = query.trim().to_string();
+        if trimmed.chars().count() < 2 {
+            self.search_results.clear();
+            self.search_github_results.clear();
+            self.search_github_error = None;
+            self.search_github_loading = false;
+            self.apt_results.clear();
+            self.search_generation = 0;
+            if self.page == Page::Explore {
+                self.set_page(Page::Discover, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if self.page != Page::Explore {
+            self.switch_page(Page::Explore);
+        }
+        let generation = self.services.next_generation();
+        self.search_generation = generation;
+        self.search_github_results.clear();
+        self.search_github_error = None;
+        self.search_github_loading = self.settings.source_enabled(Backend::GitHub);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let _ = this.update(cx, |app, _| {
+                if app.search_generation == generation {
+                    app.services.search(trimmed, generation);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn run_github_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.github_query.read(cx).value().to_string();
+        let trimmed = query.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.github_loading = true;
+        self.github_error = None;
+        self.github_release = None;
+        self.github_repo = None;
+        self.github_release_expanded = false;
+        self.github_readme_expanded = false;
+        self.github_generation = self.github_generation.wrapping_add(1);
+        self.services.github_search(trimmed, self.github_generation);
+        cx.notify();
+    }
+
+    pub(crate) fn open_release(&mut self, repo: String, cx: &mut Context<Self>) {
+        if self.page != Page::Github {
+            self.github_origin = self.page;
+        }
+        self.switch_page(Page::Github);
+        self.github_loading = true;
+        self.github_error = None;
+        self.github_release = None;
+        self.github_selected_repo = self
+            .github_results
+            .iter()
+            .chain(self.search_github_results.iter())
+            .find(|item| item.full_name == repo)
+            .cloned();
+        self.github_repo = Some(repo.clone());
+        self.repo_screenshot_index = 0;
+        self.repo_gallery_scroll.set_offset(point(px(0.), px(0.)));
+        self.release_versions_open = false;
+        self.github_release_expanded = false;
+        self.github_readme_expanded = false;
+        self.request_readme(repo.clone());
+        if self.github_icons_pending.insert(repo.clone()) {
+            self.services.github_icon(repo.clone());
+        }
+        if self.github_screenshots_pending.insert(repo.clone()) {
+            self.services.github_screenshots(repo.clone());
+        }
+        self.github_generation = self.github_generation.wrapping_add(1);
+        self.services.github_release(repo, self.github_generation);
+        cx.notify();
+    }
+
+    fn request_readme(&mut self, repo: String) {
+        if !self.readmes.contains_key(&repo) && self.readme_pending.insert(repo.clone()) {
+            self.services.github_readme(repo);
+        }
+    }
+
+    pub(crate) fn ask_confirmation(
+        &mut self,
+        title: impl Into<String>,
+        detail: impl Into<String>,
+        action_label: impl Into<String>,
+        action: ConfirmAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirmation = Some(Confirmation {
+            title: title.into(),
+            detail: detail.into(),
+            action_label: action_label.into(),
+            action,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_remove(&mut self, item: InstalledApp, cx: &mut Context<Self>) {
+        self.ask_confirmation(
+            format!("Remove {}?", item.name),
+            format!("{} · {}", item.backend, item.package),
+            "Remove",
+            ConfirmAction::Remove(Box::new(item)),
+            cx,
+        );
+    }
+
+    fn resolve_confirmation(&mut self, confirmed: bool, cx: &mut Context<Self>) {
+        let Some(dialog) = self.confirmation.take() else {
+            return;
+        };
+        if confirmed {
+            match dialog.action {
+                ConfirmAction::Remove(item) => {
+                    self.services
+                        .uninstall_app(item.backend, item.app_id, item.package, item.name);
+                }
+                ConfirmAction::Install(entry) => {
+                    self.services.install_app(*entry);
+                }
+                ConfirmAction::Upgrade(backend) => {
+                    self.services.update_all(backend);
+                }
+                ConfirmAction::ReleaseAsset {
+                    repo,
+                    release,
+                    name,
+                } => {
+                    self.services.install_release_asset(repo, *release, name);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn launch_installed(&mut self, app: &InstalledApp, cx: &mut Context<Self>) {
+        if let Err(error) = kelowa_desktop::launch::launch_desktop(&app.app_id) {
+            self.push_toast(error.user_message(), false, cx);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Layout
+    // ------------------------------------------------------------------
+
+    fn title_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        TitleBar::new()
+            .bg(alpha(BG, 0.0))
+            .child(
+                div()
+                    .h_flex()
+                    .h_full()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        svg()
+                            .data(include_bytes!("../../../docs/kelowa.svg"))
+                            .text_color(color(ACCENT))
+                            .size(px(19.)),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(270.))
+                            .truncate()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(TEXT))
+                            .child("Kelowa"),
+                    )
+                    .child(
+                        div()
+                            .id("title-sidebar-toggle")
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(alpha(0xFFFFFF, 0.08)))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+                            .child(sonora_panel_icon(
+                                self.sidebar_collapsed,
+                                16.,
+                                color(TEXT_MUTED),
+                            )),
+                    )
+                    .when(
+                        self.page == Page::Details
+                            || (self.page == Page::Github && self.github_repo.is_some()),
+                        |row| {
+                            row.child(
+                                ui::icon_button("title-detail-back", IconName::ChevronLeft)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.page == Page::Github {
+                                            this.github_repo = None;
+                                            this.github_release = None;
+                                            let origin = if this.github_origin == Page::Explore
+                                                && this.search_query.trim().chars().count() < 2
+                                            {
+                                                Page::Discover
+                                            } else {
+                                                this.github_origin
+                                            };
+                                            this.set_page(origin, cx);
+                                        } else {
+                                            this.selected = None;
+                                            let origin = if this.detail_origin == Page::Explore
+                                                && this.search_query.trim().chars().count() < 2
+                                            {
+                                                Page::Discover
+                                            } else {
+                                                this.detail_origin
+                                            };
+                                            this.set_page(origin, cx);
+                                        }
+                                    })),
+                            )
+                        },
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let collapsed = self.sidebar_collapsed;
+        let width = if collapsed { 72.0 } else { self.sidebar_width };
+        let updates = self.updates.len();
+        let downloads_needing_attention = self
+            .downloads
+            .iter()
+            .filter(|row| matches!(row.status.as_str(), "downloading" | "installing" | "failed"))
+            .count();
+
+        let mut nav = div().v_flex().w_full().gap(px(2.)).mt(px(6.));
+        for page in Page::ALL {
+            let selected = self.page == page;
+            let hovered = self.hovered_nav == Some(page);
+            let badge = match page {
+                Page::Updates => updates,
+                Page::Downloads => downloads_needing_attention,
+                _ => 0,
+            };
+            nav = nav.child(
+                div()
+                    .id(("nav", page as usize))
+                    .relative()
+                    .h_flex()
+                    .w_full()
+                    .h(px(38.))
+                    .gap_3()
+                    .px(px(10.))
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .when(selected, |this| {
+                        this.bg(alpha(ACCENT, 0.13)).text_color(color(TEXT))
+                    })
+                    .when(!selected, |this| {
+                        this.text_color(color(TEXT_MUTED))
+                            .hover(|style| style.bg(alpha(0xFFFFFF, 0.05)))
+                    })
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        this.hovered_nav = hovered.then_some(page);
+                        cx.notify();
+                    }))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.navigate(page, window, cx)),
+                    )
+                    .child(
+                        div()
+                            .size(px(22.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(sonora_sidebar_icon(
+                                page,
+                                17.,
+                                if selected {
+                                    color(ACCENT)
+                                } else if hovered {
+                                    color(TEXT)
+                                } else {
+                                    color(TEXT_MUTED)
+                                },
+                            )),
+                    )
+                    .when(!collapsed, |this| {
+                        this.child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .font_weight(if selected {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .child(ui::tr(page.label())),
+                        )
+                    })
+                    .when(badge > 0 && !collapsed, |this| {
+                        this.child(
+                            div()
+                                .h(px(17.))
+                                .min_w(px(17.))
+                                .px(px(5.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(alpha(ACCENT, 0.18))
+                                .text_size(px(9.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(ACCENT))
+                                .child(badge.to_string()),
+                        )
+                    }),
+            );
+        }
+
+        let content = div()
+            .v_flex()
+            .h_full()
+            .p(px(10.))
+            .gap_1()
+            .child(nav)
+            .child(div().flex_1());
+
+        let base = div()
+            .v_flex()
+            .h_full()
+            .flex_shrink_0()
+            .overflow_hidden()
+            // The whole window shares one background and one opacity layer.
+            .border_r_1()
+            .border_color(kelowa_ui::theme::outline())
+            .child(content);
+
+        if self.settings.animations {
+            base.with_spring(
+                "sidebar-width",
+                SpringAnimation::new(SpringConfig::new(320., 32., 1.))
+                    .to(width)
+                    .from(if collapsed { self.sidebar_width } else { 72.0 }),
+                |element, width| element.w(px(width)),
+            )
+            .into_any_element()
+        } else {
+            base.w(px(width)).into_any_element()
+        }
+    }
+
+    fn header(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .h_flex()
+            .h(px(48.))
+            .flex_shrink_0()
+            .px(px(14.))
+            .gap_4()
+            .justify_between()
+            .border_b_1()
+            .border_color(kelowa_ui::theme::outline())
+            .when(self.page != Page::Details, |bar| {
+                bar.child(
+                    div().v_flex().gap(px(2.)).child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(TEXT))
+                            .child(ui::tr(self.page.label())),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .h_flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .justify_end()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .max_w(px(300.))
+                            .min_w(px(0.))
+                            .h(px(32.))
+                            .h_flex()
+                            .gap_2()
+                            .px(px(9.))
+                            .rounded(px(8.))
+                            .bg(alpha(0xFFFFFF, 0.05))
+                            .border_1()
+                            .border_color(kelowa_ui::theme::outline())
+                            .child(ui::icon(IconName::Search, 14., color(TEXT_MUTED)))
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.search_input)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .h(px(30.)),
+                                ),
+                            )
+                            .when(!self.search_query.is_empty(), |field| {
+                                field.child(
+                                    div()
+                                        .id("clear-search")
+                                        .size(px(24.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(alpha(0xFFFFFF, 0.12)))
+                                        .text_size(px(19.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(color(TEXT))
+                                        .child("×")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.search_input.update(cx, |input, cx| {
+                                                input.set_value("", window, cx)
+                                            });
+                                        })),
+                                )
+                            }),
+                    )
+                    .child(ui::icon_button("refresh-all", IconName::RotateCw).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.services.refresh_state_now();
+                            this.services.refresh_catalog();
+                            this.push_toast("Refreshing catalog and installed packages", true, cx);
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn toasts(&mut self, _cx: &mut Context<Self>) -> AnyElement {
+        let mut stack = div()
+            .v_flex()
+            .absolute()
+            .top(px(48.))
+            .right(px(16.))
+            .gap_2()
+            .w(px(340.));
+        for toast in &self.toasts {
+            let (tone, icon_name) = if toast.ok {
+                (SUCCESS, IconName::CircleCheck)
+            } else {
+                (ERROR, IconName::CircleAlert)
+            };
+            stack = stack.child(
+                div()
+                    .id(("toast", toast.id as usize))
+                    .h_flex()
+                    .gap_2()
+                    .items_start()
+                    .p(px(11.))
+                    .rounded(px(10.))
+                    .bg(alpha(ELEVATED, 0.97))
+                    .border_1()
+                    .border_color(alpha(tone, 0.3))
+                    .shadow_lg()
+                    .child(ui::icon(icon_name, 15., color(tone)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.5))
+                            .line_height(px(17.))
+                            .text_color(color(TEXT))
+                            .child(toast.message.clone()),
+                    ),
+            );
+        }
+        stack.into_any_element()
+    }
+
+    fn confirmation_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dialog = self.confirmation.as_ref()?;
+        let danger = matches!(dialog.action, ConfirmAction::Remove(_));
+        let title = dialog.title.clone();
+        let detail = dialog.detail.clone();
+        let action = dialog.action_label.clone();
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(kelowa_ui::theme::overlay_backdrop())
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_4()
+                        .w_full()
+                        .min_w(px(0.))
+                        .max_w(px(420.))
+                        .p(px(22.))
+                        .rounded(px(16.))
+                        .bg(kelowa_ui::theme::dialog_surface())
+                        .border_1()
+                        .border_color(kelowa_ui::theme::outline())
+                        .shadow_lg()
+                        .child(
+                            div()
+                                .h_flex()
+                                .w_full()
+                                .min_w(px(0.))
+                                .gap_3()
+                                .items_start()
+                                .child(ui::icon(
+                                    if danger {
+                                        IconName::CircleAlert
+                                    } else {
+                                        IconName::Info
+                                    },
+                                    21.,
+                                    color(if danger { ERROR } else { ACCENT }),
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .line_clamp(3)
+                                        .text_size(px(17.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color(TEXT))
+                                        .child(title),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.))
+                                .line_clamp(6)
+                                .text_size(px(12.))
+                                .line_height(px(19.))
+                                .text_color(color(TEXT_MUTED))
+                                .child(detail),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    ui::button(
+                                        "confirmation-cancel",
+                                        "Cancel",
+                                        ui::ButtonTone::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| this.resolve_confirmation(false, cx),
+                                    )),
+                                )
+                                .child(
+                                    ui::button(
+                                        "confirmation-accept",
+                                        action,
+                                        if danger {
+                                            ui::ButtonTone::Danger
+                                        } else {
+                                            ui::ButtonTone::Primary
+                                        },
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| this.resolve_confirmation(true, cx),
+                                    )),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn operation_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let operation = self.operation.as_ref()?;
+        let tone = if operation.finished {
+            if operation.ok { SUCCESS } else { ERROR }
+        } else {
+            ACCENT
+        };
+        let percent = operation
+            .fraction
+            .map(|fraction| format!("{:.0}%", fraction * 100.0))
+            .unwrap_or_else(|| "Preparing…".into());
+        let mut bar = div()
+            .v_flex()
+            .flex_shrink_0()
+            .w_full()
+            .px(px(22.))
+            .py(px(10.))
+            .gap(px(6.))
+            .bg(kelowa_ui::theme::bar_surface())
+            .border_t_1()
+            .border_color(kelowa_ui::theme::outline())
+            .child(
+                div()
+                    .h_flex()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .gap_2()
+                            .items_center()
+                            .when(!operation.finished, |this| {
+                                this.child(Spinner::new().color(color(tone)))
+                            })
+                            .when(operation.finished, |this| {
+                                this.child(ui::icon(
+                                    if operation.ok {
+                                        IconName::CircleCheck
+                                    } else {
+                                        IconName::CircleAlert
+                                    },
+                                    14.,
+                                    color(tone),
+                                ))
+                            })
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(color(TEXT))
+                                    .child(operation.label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .max_w(px(520.))
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(color(TEXT_MUTED))
+                                    .child(operation.message.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color(tone))
+                                    .child(percent),
+                            )
+                            .when(!operation.finished, |this| {
+                                this.child(
+                                    ui::button("cancel-operation", "Cancel", ui::ButtonTone::Ghost)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.services.cancel_operation();
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .when(operation.finished, |this| {
+                                this.child(
+                                    ui::button(
+                                        "dismiss-operation",
+                                        "Dismiss",
+                                        ui::ButtonTone::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.operation = None;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            }),
+                    ),
+            )
+            .child(kelowa_ui::progress_track(operation.fraction));
+        if !operation.logs.is_empty() {
+            bar = bar.child(
+                div()
+                    .max_h(px(16.))
+                    .overflow_hidden()
+                    .text_size(px(10.))
+                    .text_color(alpha(TEXT_MUTED, 0.7))
+                    .child(operation.logs.last().cloned().unwrap_or_default()),
+            );
+        }
+        Some(bar.into_any_element())
+    }
+
+    pub(crate) fn detail_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(entry) = self.selected.clone() else {
+            return kelowa_ui::empty_state(
+                IconName::Package,
+                "No application selected",
+                "Choose an application to view details.",
+            )
+            .into_any_element();
+        };
+        let installed = self.installed_for(&entry.app_id).cloned();
+        let icon = self.icon_for(&entry.key, &entry.icon);
+        let appimage_available = self
+            .system
+            .as_ref()
+            .and_then(|system| system.backend(Backend::AppImage))
+            .is_some_and(|backend| backend.available);
+        let can_manage = matches!(entry.backend, Backend::Flatpak | Backend::Apt)
+            || (entry.backend == Backend::AppImage && appimage_available);
+        let screenshots = self
+            .screenshots
+            .get(&entry.key)
+            .cloned()
+            .unwrap_or_default();
+
+        let mut actions = div().h_flex().gap_2().flex_wrap();
+        if let Some(item) = installed.clone() {
+            let launch = item.clone();
+            actions = actions.child(
+                ui::button("detail-open", "Open", ui::ButtonTone::Primary).on_click(
+                    cx.listener(move |this, _, _, cx| this.launch_installed(&launch, cx)),
+                ),
+            );
+            if matches!(
+                item.backend,
+                Backend::Flatpak | Backend::Apt | Backend::AppImage
+            ) {
+                actions = actions.child(
+                    ui::button("detail-remove", "Remove", ui::ButtonTone::Danger).on_click(
+                        cx.listener(move |this, _, _, cx| this.confirm_remove(item.clone(), cx)),
+                    ),
+                );
+            }
+        } else if can_manage {
+            if let Some(operation) = self.operation.as_ref().filter(|operation| {
+                !operation.finished && operation.label == format!("Installing {}", entry.name)
+            }) {
+                actions = actions.child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .w(px(220.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(ACCENT))
+                                .child(
+                                    operation
+                                        .fraction
+                                        .map(|value| format!("Installing · {:.0}%", value * 100.))
+                                        .unwrap_or_else(|| "Preparing installation…".into()),
+                                ),
+                        )
+                        .child(kelowa_ui::progress_track(operation.fraction)),
+                );
+            } else {
+                let install = entry.clone();
+                actions = actions.child(
+                    ui::button("detail-install", "Install", ui::ButtonTone::Primary).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if this.services.install_app(install.clone()).is_none() {
+                                this.push_toast(
+                                    "Installation is unavailable from this source",
+                                    false,
+                                    cx,
+                                );
+                            }
+                        }),
+                    ),
+                );
+            }
+        }
+        if let Some(homepage) = entry.homepage.clone() {
+            actions = actions.child(
+                ui::button(
+                    "detail-homepage",
+                    "Project website",
+                    ui::ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(error) = this.services.open_url(homepage.clone()) {
+                        this.push_toast(error.user_message(), false, cx);
+                    }
+                })),
+            );
+        }
+        if let Some(release_url) = entry.release_url.clone() {
+            actions = actions.child(
+                ui::button(
+                    "detail-release",
+                    "View GitHub release",
+                    ui::ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(error) = this.services.open_url(release_url.clone()) {
+                        this.push_toast(error.user_message(), false, cx);
+                    }
+                })),
+            );
+        }
+        let metric = |value: String, caption: &'static str| {
+            div()
+                .v_flex()
+                .min_w(px(120.))
+                .gap_1()
+                .items_center()
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(TEXT))
+                        .child(value),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(color(TEXT_MUTED))
+                        .child(ui::tr(caption)),
+                )
+        };
+        let (remote_size, remote_license) = self
+            .flatpak_metadata
+            .get(&entry.app_id)
+            .cloned()
+            .unwrap_or((None, None));
+        let display_size = remote_size.or(entry.size);
+        let display_license = remote_license
+            .filter(|license| !license.trim().is_empty())
+            .unwrap_or_else(|| entry.license.clone());
+        let mut metrics = div()
+            .h_flex()
+            .gap_4()
+            .flex_wrap()
+            .py(px(18.))
+            .justify_between()
+            .border_b_1()
+            .border_color(kelowa_ui::theme::outline())
+            .child(metric(
+                display_size
+                    .map(kelowa_core::util::human_bytes)
+                    .unwrap_or_else(|| "Not available".into()),
+                "Download size",
+            ))
+            .child(metric(friendly_license(&display_license), "License"))
+            .child(metric(
+                if entry.version.is_empty() {
+                    "Not published".into()
+                } else {
+                    entry.version.clone()
+                },
+                "Version",
+            ))
+            .child(metric(entry.backend.label().into(), "Source"));
+        if let Some(stars) = entry.stars {
+            metrics = metrics.child(metric(format_count(stars), "GitHub stars"));
+        }
+        if let Some(downloads) = entry.downloads {
+            metrics = metrics.child(metric(format_count(downloads), "GitHub downloads"));
+        }
+        if let Some(architecture) = entry.architecture.as_deref() {
+            metrics = metrics.child(metric(architecture.into(), "Architecture"));
+        }
+        if entry.backend == Backend::AppImage {
+            metrics = metrics.child(metric(
+                if entry.sha256.is_some() {
+                    "Available".into()
+                } else {
+                    "Not published".into()
+                },
+                "SHA-256 check",
+            ));
+            if let Some(requirement) = entry.origin.as_deref() {
+                metrics = metrics.child(metric(requirement.to_owned(), "Runtime requirement"));
+            }
+        }
+        if entry.backend == Backend::Flatpak
+            && entry.origin.as_deref() == Some("flathub")
+            && let Some(&total) = self.flathub_stats.get(&entry.app_id)
+        {
+            metrics = metrics.child(metric(format_count(total), "Flathub installs"));
+        }
+        let mut page = div()
+            .v_flex()
+            .w_full()
+            .min_w(px(0.))
+            .max_w(px(1080.))
+            .gap(px(22.))
+            .child(
+                div()
+                    .h_flex()
+                    .gap_4()
+                    .items_center()
+                    .child(kelowa_ui::app_icon(icon, &entry.name, 86.))
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(29.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(color(TEXT))
+                                    .child(entry.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(color(TEXT_MUTED))
+                                    .child(entry.developer.clone()),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .gap_2()
+                                    .child(ui::backend_tag(entry.backend))
+                                    .when(installed.is_some(), |row| {
+                                        row.child(ui::installed_tag())
+                                    }),
+                            ),
+                    ),
+            )
+            .child(actions)
+            .child(metrics);
+        if entry.backend == Backend::AppImage && !appimage_available {
+            page = page.child(kelowa_ui::notice(
+                if self.settings.language == "es" {
+                    "Para instalar AppImages, instala squashfs-tools y gtk-launch."
+                } else {
+                    "To install AppImages, install squashfs-tools and gtk-launch."
+                },
+                kelowa_ui::Tone::Warning,
+            ));
+        }
+        if !screenshots.is_empty() {
+            let previous_enabled = self.screenshot_index > 0;
+            let next_enabled = self.screenshot_index + 1 < screenshots.len();
+            page = page.child(
+                div()
+                    .v_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(ui::tr("Screenshots")),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .gap_2()
+                                    .when(previous_enabled, |row| {
+                                        row.child(
+                                            ui::icon_button(
+                                                "gallery-previous",
+                                                IconName::ChevronLeft,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.screenshot_index =
+                                                        this.screenshot_index.saturating_sub(1);
+                                                    this.gallery_scroll
+                                                        .scroll_to_item(this.screenshot_index);
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(color(TEXT_MUTED))
+                                            .child(format!(
+                                                "{} / {}",
+                                                self.screenshot_index + 1,
+                                                screenshots.len()
+                                            )),
+                                    )
+                                    .when(next_enabled, |row| {
+                                        row.child(
+                                            ui::icon_button("gallery-next", IconName::ChevronRight)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.screenshot_index += 1;
+                                                    this.gallery_scroll
+                                                        .scroll_to_item(this.screenshot_index);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("detail-gallery")
+                            .track_scroll(&self.gallery_scroll)
+                            .h_flex()
+                            .gap_3()
+                            .w_full()
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis()
+                            .pb(px(8.))
+                            .children(screenshots.iter().enumerate().map(|(number, path)| {
+                                let preview = screenshots.clone();
+                                div()
+                                    .id(("screenshot", number))
+                                    .v_flex()
+                                    .w(px(390.))
+                                    .flex_shrink_0()
+                                    .gap_1()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_preview(preview.clone(), number, window, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .w(px(390.))
+                                            .h(px(220.))
+                                            .overflow_hidden()
+                                            .rounded(px(10.))
+                                            .bg(alpha(SURFACE, 0.5))
+                                            .child(
+                                                img(path.clone())
+                                                    .size_full()
+                                                    .object_fit(ObjectFit::Contain),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(color(TEXT_MUTED))
+                                            .child(format!(
+                                                "{} / {}",
+                                                number + 1,
+                                                screenshots.len()
+                                            )),
+                                    )
+                            })),
+                    ),
+            );
+        } else if !entry.screenshots.is_empty() && !self.screenshots.contains_key(&entry.key) {
+            page = page.child(div().child(ui::tr("Loading project screenshots…")));
+        }
+        page = page
+            .child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(entry.summary.clone()),
+                    )
+                    .when(!entry.description.is_empty(), |section| {
+                        let long = entry.description.chars().count() > 360;
+                        let description = if long && !self.description_expanded {
+                            kelowa_core::util::truncate_chars(&entry.description, 360)
+                        } else {
+                            entry.description.clone()
+                        };
+                        section.child(
+                            div()
+                                .v_flex()
+                                .gap_3()
+                                .w_full()
+                                .p(px(18.))
+                                .rounded(px(12.))
+                                .border_1()
+                                .border_color(kelowa_ui::theme::outline())
+                                .child(TextView::markdown(
+                                    format!("app-description-{}", entry.key),
+                                    description.replace("• ", "- "),
+                                ))
+                                .when(long, |panel| {
+                                    panel.child(
+                                        ui::button(
+                                            "toggle-description",
+                                            if self.description_expanded {
+                                                "Show less"
+                                            } else {
+                                                "Read more"
+                                            },
+                                            ui::ButtonTone::Ghost,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.description_expanded =
+                                                    !this.description_expanded;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                }),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(ui::meta_row("Package", entry.package.clone()))
+                    .when(!display_license.is_empty(), |section| {
+                        section.child(ui::meta_row(
+                            "Declared license",
+                            friendly_license(&display_license),
+                        ))
+                    })
+                    .when_some(installed, |section, item| {
+                        section.child(ui::meta_row("Installed version", item.version))
+                    }),
+            );
+        if let Some(repo) = entry
+            .homepage
+            .as_deref()
+            .and_then(kelowa_backends::github::repo_from_url)
+        {
+            if let Some(images) = self.github_screenshots.get(&repo).cloned()
+                && !images.is_empty()
+            {
+                page = page.child(self.screenshot_gallery("detail-repo-screenshots", &images, cx));
+            }
+            if let Some(markdown) = self.readmes.get(&repo) {
+                page = page.child(
+                    div()
+                        .v_flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("README"),
+                        )
+                        .child(
+                            div()
+                                .p(px(18.))
+                                .rounded(px(12.))
+                                .border_1()
+                                .border_color(kelowa_ui::theme::outline())
+                                .child(TextView::markdown(
+                                    format!("app-readme-{}", entry.key),
+                                    markdown.clone(),
+                                )),
+                        ),
+                );
+            } else if self.readme_pending.contains(&repo) {
+                page = page.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(color(TEXT_MUTED))
+                        .child(ui::tr("Loading project README…")),
+                );
+            }
+        }
+        page.into_any_element()
+    }
+
+    pub(crate) fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        crate::pages::render_page(self, cx)
+    }
+}
+
+impl Render for KelowaApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::set_language(&self.settings.language);
+        let frosted_glass = self.settings.blur;
+        // Every platform gets Kelowa's translucent glass surfaces. When the
+        // compositor implements the protocol we additionally request a real
+        // blur of the desktop underneath; otherwise this remains an honest,
+        // readable transparent fallback rather than a disabled switch.
+        kelowa_ui::theme::set_glass(self.settings.window_opacity, frosted_glass);
+        let body = self.body(cx);
+        let show_scroll_top = self.page_scroll.offset().y < px(-80.);
+        let operation = self.operation_bar(cx);
+        let toasts = self.toasts(cx);
+        let confirmation = self.confirmation_dialog(cx);
+        let hovered_tooltip = if self.sidebar_collapsed {
+            self.hovered_nav.map(|page| {
+                let index = Page::ALL.iter().position(|p| *p == page).unwrap_or(0);
+                (page.label(), index)
+            })
+        } else {
+            None
+        };
+        let background = if frosted_glass && self.settings.window_opacity < 100 {
+            WindowBackgroundAppearance::Blurred
+        } else if self.settings.window_opacity < 100 {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        };
+        if self.applied_background != background {
+            window.set_background_appearance(background);
+            self.applied_background = background;
+        }
+
+        let mut root = div()
+            .id("kelowa-root")
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if !this.sidebar_resizing {
+                    return;
+                }
+                if event.pressed_button == Some(MouseButton::Left) {
+                    this.sidebar_width = event.position.x.as_f32().clamp(176., 380.);
+                    this.settings.sidebar_width = this.sidebar_width;
+                    cx.notify();
+                } else {
+                    this.set_sidebar_resizing(false, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.sidebar_resizing {
+                        this.set_sidebar_resizing(false, cx);
+                    }
+                }),
+            )
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.expanded_screenshot.is_none() {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" => this.close_preview(cx),
+                    "left" => this.step_preview(-1, cx),
+                    "right" => this.step_preview(1, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(color(BG))
+            .text_color(color(TEXT))
+            .font_family("Inter")
+            .child(
+                div().v_flex().size_full().child(self.title_bar(cx)).child(
+                    div()
+                        .h_flex()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .min_w(px(0.))
+                        .child(self.sidebar(cx))
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h_full()
+                                .child(self.header(cx))
+                                .child(
+                                    div()
+                                        .id("page-scroll")
+                                        .flex_1()
+                                        .min_h(px(0.))
+                                        .min_w(px(0.))
+                                        .track_scroll(&self.page_scroll)
+                                        .overflow_y_scroll()
+                                        .child(body),
+                                )
+                                .when_some(operation, |this, operation| this.child(operation)),
+                        ),
+                ),
+            );
+
+        if let Some((label, index)) = hovered_tooltip {
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(px(78.))
+                    .top(px(108. + index as f32 * 40.))
+                    .px(px(9.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .bg(alpha(ELEVATED, 0.98))
+                    .border_1()
+                    .border_color(kelowa_ui::theme::outline())
+                    .shadow_md()
+                    .text_size(px(11.))
+                    .text_color(color(TEXT))
+                    .child(ui::tr(label)),
+            );
+        }
+
+        root = root.child(toasts);
+        if show_scroll_top {
+            root = root.child(
+                div()
+                    .id("scroll-to-top")
+                    .absolute()
+                    .right(px(24.))
+                    .bottom(px(72.))
+                    .size(px(40.))
+                    .rounded_full()
+                    .bg(color(SURFACE))
+                    .border_1()
+                    .border_color(kelowa_ui::theme::outline())
+                    .shadow_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(color(ELEVATED)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.page_scroll.set_offset(point(px(0.), px(0.)));
+                        cx.notify();
+                    }))
+                    .child(ui::icon(IconName::ArrowUp, 17., color(TEXT))),
+            );
+        }
+        if !self.sidebar_collapsed {
+            root = root.child(
+                div()
+                    .id("sidebar-resize-handle")
+                    .absolute()
+                    .left(px(self.sidebar_width - 3.))
+                    .top(px(34.))
+                    .bottom_0()
+                    .w(px(7.))
+                    .cursor_col_resize()
+                    .hover(|style| style.bg(alpha(ACCENT, 0.38)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.set_sidebar_resizing(true, cx);
+                        }),
+                    ),
+            );
+        }
+        if let Some(confirmation) = confirmation {
+            root = root.child(confirmation);
+        }
+        if let Some(index) = self.expanded_screenshot
+            && let Some(path) = self.preview_images.get(index)
+        {
+            let count = self.preview_images.len();
+            root = root.child(
+                div()
+                    .id("screenshot-overlay")
+                    .track_focus(&self.preview_focus)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .v_flex()
+                    .gap_3()
+                    .p(px(28.))
+                    .bg(alpha(BG, 0.94))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_preview(cx)))
+                    .child(
+                        div()
+                            .h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(format!("Screenshot {} of {}", index + 1, count))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(color(TEXT_MUTED))
+                                            .child("← → to browse · Esc to close"),
+                                    ),
+                            )
+                            .child(
+                                ui::button("close-screenshot", "Close", ui::ButtonTone::Secondary)
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_preview(cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .w_full()
+                            .items_center()
+                            .gap_3()
+                            .when(count > 1, |row| {
+                                row.child(
+                                    ui::icon_button("preview-previous", IconName::ChevronLeft)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.step_preview(-1, cx);
+                                        })),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        img(path.clone())
+                                            .id("preview-image")
+                                            .max_w_full()
+                                            .max_h_full()
+                                            .object_fit(ObjectFit::Contain)
+                                            .on_click(|_, _, cx| cx.stop_propagation()),
+                                    ),
+                            )
+                            .when(count > 1, |row| {
+                                row.child(
+                                    ui::icon_button("preview-next", IconName::ChevronRight)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.step_preview(1, cx);
+                                        })),
+                                )
+                            }),
+                    ),
+            );
+        }
+        root
+    }
+}
+
+fn hsla_to_hex(color: Hsla) -> String {
+    // The settings schema stores an opaque #RRGGBB accent. The picker exposes
+    // an alpha slider, so ignore its alpha component rather than silently
+    // producing a value that would be rejected by Settings::sanitize.
+    let mut color = color;
+    color.a = 1.0;
+    let rgba = color.to_rgb();
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        (rgba.r * 255.0).round() as u8,
+        (rgba.g * 255.0).round() as u8,
+        (rgba.b * 255.0).round() as u8
+    )
+}
+
+pub(crate) fn apply_theme(window: &mut Window, cx: &mut App, settings: &Settings) {
+    let mode = match settings.theme {
+        ThemeChoice::Light => ThemeMode::Light,
+        ThemeChoice::Dark => ThemeMode::Dark,
+        ThemeChoice::System => ThemeMode::from(window.appearance()),
+    };
+    kelowa_ui::theme::set_glass(settings.window_opacity, settings.blur);
+    kelowa_ui::theme::install(cx, &settings.accent, mode);
+}
+
+pub(crate) fn format_count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut formatted = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            formatted.push(',');
+        }
+        formatted.push(digit);
+    }
+    formatted
+}
+
+fn friendly_license(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        return "Not listed".into();
+    }
+    if value
+        .to_ascii_lowercase()
+        .starts_with("licenseref-proprietary")
+    {
+        return "Proprietary".into();
+    }
+    kelowa_core::util::truncate_chars(value.split_once('=').map_or(value, |(label, _)| label), 34)
+}
+
+fn friendly_progress(message: &str) -> String {
+    let message = message.to_ascii_lowercase();
+    if message.contains("download") {
+        "Downloading package".into()
+    } else if message.contains("install") {
+        "Installing package".into()
+    } else if message.contains("update") {
+        "Updating package".into()
+    } else if message.contains("apply") {
+        "Applying changes".into()
+    } else if message.contains("deploy") {
+        "Preparing files".into()
+    } else {
+        "Working…".into()
+    }
+}
+
+fn cycle_preview_index(index: usize, count: usize, step: isize) -> usize {
+    (index as isize + step).rem_euclid(count as isize) as usize
+}
+
+fn cycle_carousel_index(index: usize, count: usize, forward: bool) -> usize {
+    if forward {
+        (index + 1) % count
+    } else {
+        (index + count - 1) % count
+    }
+}
+
+pub(crate) fn density_padding(settings: &Settings) -> f32 {
+    match settings.density {
+        Density::Comfortable => 26.0,
+        Density::Compact => 18.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Page, cycle_carousel_index, cycle_preview_index, flathub_trending_split, format_count,
+    };
+    #[test]
+    fn every_sidebar_destination_round_trips() {
+        assert_eq!(Page::ALL.len(), 8);
+        for page in Page::ALL {
+            assert_eq!(Page::from_id(page.id()), page);
+            assert!(!page.label().is_empty());
+        }
+        assert_eq!(Page::from_id("removed-page"), Page::Discover);
+    }
+
+    #[test]
+    fn screenshot_navigation_wraps_in_both_directions() {
+        assert_eq!(cycle_preview_index(0, 3, -1), 2);
+        assert_eq!(cycle_preview_index(2, 3, 1), 0);
+        assert_eq!(cycle_preview_index(1, 3, 1), 2);
+    }
+
+    #[test]
+    fn carousel_buttons_advance_and_reverse_from_the_current_index() {
+        assert_eq!(cycle_carousel_index(0, 4, true), 1);
+        assert_eq!(cycle_carousel_index(1, 4, true), 2);
+        assert_eq!(cycle_carousel_index(2, 4, false), 1);
+        assert_eq!(cycle_carousel_index(0, 4, false), 3);
+    }
+
+    #[test]
+    fn installation_counts_are_readable_without_losing_precision() {
+        assert_eq!(format_count(17701), "17,701");
+        assert_eq!(format_count(737219), "737,219");
+    }
+
+    #[test]
+    fn trending_and_spotlight_sections_partition_the_collection() {
+        for total in [0, 1, 5, 6, 12] {
+            let (spotlight, trending) = flathub_trending_split(total);
+            assert_eq!(spotlight, total.min(5));
+            assert_eq!(spotlight + trending, total);
+        }
+    }
+}

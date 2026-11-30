@@ -1,0 +1,11 @@
+[package]
+name = "kelowa-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kelowa-core.workspace = true
+gpui-kit = "=0.10.0"
+tracing.workspace = true
