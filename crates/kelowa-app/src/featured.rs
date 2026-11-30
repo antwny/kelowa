@@ -207,6 +207,30 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::useful_screenshot;
+
+    #[test]
+    fn screenshot_validation_accepts_only_usable_raster_dimensions() {
+        let directory = tempfile::tempdir().unwrap();
+        let valid = directory.path().join("valid.png");
+        let tiny = directory.path().join("tiny.png");
+        let panorama = directory.path().join("panorama.png");
+        let corrupt = directory.path().join("corrupt.png");
+        image::RgbImage::new(640, 360).save(&valid).unwrap();
+        image::RgbImage::new(32, 32).save(&tiny).unwrap();
+        image::RgbImage::new(1600, 240).save(&panorama).unwrap();
+        std::fs::write(&corrupt, b"not an image").unwrap();
+
+        assert!(useful_screenshot(&valid));
+        assert!(!useful_screenshot(&tiny));
+        assert!(!useful_screenshot(&panorama));
+        assert!(!useful_screenshot(&corrupt));
+        assert!(!useful_screenshot(&directory.path().join("missing.png")));
+    }
+}
+
 /// Extracts one dominant, non-neutral color from a cached raster or SVG.
 /// Decoding is intended for `spawn_blocking` and is limited to the selected
 /// hero assets, never the entire catalog.
@@ -237,6 +261,25 @@ pub fn dominant_color(path: &Path) -> Option<u32> {
     let g = ((key >> 4) & 0xf) as u32 * 17;
     let b = (key & 0xf) as u32 * 17;
     Some((r << 16) | (g << 8) | b)
+}
+
+/// Reject tiny, malformed, and unusually shaped screenshots before they reach
+/// GPUI's image element. Dimensions are read from the header off the UI thread.
+pub fn useful_screenshot(path: &Path) -> bool {
+    let Ok(reader) = image::ImageReader::open(path) else {
+        return false;
+    };
+    let Ok(reader) = reader.with_guessed_format() else {
+        return false;
+    };
+    let Ok((width, height)) = reader.into_dimensions() else {
+        return false;
+    };
+    if width < 480 || height < 270 || width > 12_000 || height > 12_000 {
+        return false;
+    }
+    let ratio = width as f32 / height as f32;
+    (0.55..=3.3).contains(&ratio)
 }
 
 fn dominant_svg_color(path: &Path) -> Option<u32> {

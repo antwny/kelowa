@@ -351,6 +351,9 @@ pub struct KelowaApp {
     pub(crate) featured_active_key: Option<String>,
     pub(crate) featured_generation: u64,
     pub(crate) featured_screenshots_requested: HashSet<String>,
+    pub(crate) featured_screenshot_validation_pending: HashSet<String>,
+    pub(crate) featured_screenshot_validation_done: HashSet<String>,
+    pub(crate) featured_screenshot_paths: HashMap<String, Option<PathBuf>>,
     pub(crate) featured_palette_pending: HashSet<String>,
     pub(crate) featured_palette_done: HashSet<String>,
     pub(crate) featured_palettes: HashMap<String, u32>,
@@ -603,6 +606,9 @@ impl KelowaApp {
             featured_active_key: None,
             featured_generation: 0,
             featured_screenshots_requested: HashSet::new(),
+            featured_screenshot_validation_pending: HashSet::new(),
+            featured_screenshot_validation_done: HashSet::new(),
+            featured_screenshot_paths: HashMap::new(),
             featured_palette_pending: HashSet::new(),
             featured_palette_done: HashSet::new(),
             featured_palettes: HashMap::new(),
@@ -955,6 +961,11 @@ impl KelowaApp {
                     self.featured_palettes.insert(key, color);
                 }
             }
+            AppEvent::FeaturedScreenshot { key, path } => {
+                self.featured_screenshot_validation_pending.remove(&key);
+                self.featured_screenshot_validation_done.insert(key.clone());
+                self.featured_screenshot_paths.insert(key, path);
+            }
             AppEvent::AppImageCatalog(result) => {
                 self.appimage_catalog_loading = false;
                 match result {
@@ -1085,6 +1096,16 @@ impl KelowaApp {
                     });
                 }
                 let palette_path = paths.first().cloned();
+                if self.featured_apps.iter().any(|entry| entry.key == key) {
+                    if paths.is_empty() {
+                        self.featured_screenshot_validation_done.insert(key.clone());
+                        self.featured_screenshot_paths.insert(key.clone(), None);
+                    } else if !self.featured_screenshot_validation_done.contains(&key)
+                        && self.featured_screenshot_validation_pending.insert(key.clone())
+                    {
+                        self.services.resolve_featured_screenshot(key.clone(), paths.clone());
+                    }
+                }
                 self.screenshots.insert(key.clone(), paths);
                 if self.featured_apps.iter().any(|entry| entry.key == key)
                     && let Some(path) = palette_path

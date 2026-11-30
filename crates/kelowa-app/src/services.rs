@@ -169,6 +169,7 @@ pub enum AppEvent {
         entries: Vec<AppEntry>,
     },
     FeaturedPalette { key: String, color: Option<u32> },
+    FeaturedScreenshot { key: String, path: Option<PathBuf> },
     AppImageCatalog(std::result::Result<Vec<AppEntry>, String>),
     GithubScreenshots {
         repo: String,
@@ -448,6 +449,21 @@ impl Services {
                 .ok()
                 .flatten();
             let _ = tx.send(AppEvent::FeaturedPalette { key, color }).await;
+        });
+    }
+
+    pub fn resolve_featured_screenshot(self: &Arc<Self>, key: String, paths: Vec<PathBuf>) {
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let path = tokio::task::spawn_blocking(move || {
+                paths
+                    .into_iter()
+                    .find(|path| crate::featured::useful_screenshot(path))
+            })
+            .await
+            .ok()
+            .flatten();
+            let _ = tx.send(AppEvent::FeaturedScreenshot { key, path }).await;
         });
     }
 
@@ -950,16 +966,18 @@ impl Services {
                 return;
             }
             let _ = tokio::task::spawn_blocking(move || {
+                let mut cached_paths = Vec::new();
                 for count in 1..=entry.screenshots.len().min(5) {
                     if let Ok(paths) =
                         kelowa_catalog::icons::cache_screenshots(&cache, &entry, count)
                     {
-                        let _ = tx.send_blocking(AppEvent::Screenshots {
-                            key: entry.key.clone(),
-                            paths,
-                        });
+                        cached_paths = paths;
                     }
                 }
+                let _ = tx.send_blocking(AppEvent::Screenshots {
+                    key: entry.key.clone(),
+                    paths: cached_paths,
+                });
             })
             .await;
         });
