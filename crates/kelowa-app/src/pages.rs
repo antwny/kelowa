@@ -81,9 +81,11 @@ fn card_grid(
         let installing = app.operation.as_ref().filter(|operation| {
             !operation.finished && operation.label == format!("Installing {}", entry.name)
         });
-        let queued = app.operation_queue.iter().position(|operation| {
-            operation.label == format!("Installing {}", entry.name)
-        }).map(|index| (index, &app.operation_queue[index]));
+        let queued = app
+            .operation_queue
+            .iter()
+            .position(|operation| operation.label == format!("Installing {}", entry.name))
+            .map(|index| (index, &app.operation_queue[index]));
         let action = if let Some(operation) = installing {
             Some(
                 div()
@@ -95,17 +97,17 @@ fn card_grid(
                             .text_size(px(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(kelowa_ui::ACCENT))
-                            .child(
-                                if app.settings.language == "es" {
-                                    operation.fraction
-                                        .map(|value| format!("Instalando · {:.0}%", value * 100.))
-                                        .unwrap_or_else(|| "Preparando instalación…".into())
-                                } else {
-                                    operation.fraction
-                                        .map(|value| format!("Installing · {:.0}%", value * 100.))
-                                        .unwrap_or_else(|| "Preparing installation…".into())
-                                },
-                            ),
+                            .child(if app.settings.language == "es" {
+                                operation
+                                    .fraction
+                                    .map(|value| format!("Instalando · {:.0}%", value * 100.))
+                                    .unwrap_or_else(|| "Preparando instalación…".into())
+                            } else {
+                                operation
+                                    .fraction
+                                    .map(|value| format!("Installing · {:.0}%", value * 100.))
+                                    .unwrap_or_else(|| "Preparing installation…".into())
+                            }),
                     )
                     .child(kelowa_ui::progress_track(operation.fraction))
                     .into_any_element(),

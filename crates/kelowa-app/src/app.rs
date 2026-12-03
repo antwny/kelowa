@@ -2571,9 +2571,11 @@ impl KelowaApp {
                                         },
                                         ui::ButtonTone::Secondary,
                                     )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.set_page(Page::Downloads, cx);
-                                    })),
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.set_page(Page::Downloads, cx);
+                                        },
+                                    )),
                                 )
                             })
                             .child(
@@ -2766,13 +2768,19 @@ impl KelowaApp {
                         .child(
                             ui::button(
                                 "detail-remove-queued",
-                                if self.settings.language == "es" { "Quitar" } else { "Remove" },
+                                if self.settings.language == "es" {
+                                    "Quitar"
+                                } else {
+                                    "Remove"
+                                },
                                 ui::ButtonTone::Ghost,
                             )
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.services.cancel_operation_by_id(id);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                 );
             } else {
