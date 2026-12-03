@@ -4,4 +4,7 @@
 *.db-wal
 *.log
 /dist
+/web/dist
+/web/node_modules
+/web/.astro
 /packaging/out

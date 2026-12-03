@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — 2026-12-03
+
+- Permite elegir un color de acento personalizado y lo aplica a la interfaz.
+- Evita que nombres largos de paquetes desborden las tarjetas y confirmaciones de instalación.
+- Añade cola, seguimiento e historial de operaciones, con opción para retirar o reintentar acciones.
+- Facilita preparar Flatpak y Flathub para el usuario cuando todavía no están configurados.
+- Publica el nuevo sitio de Kelowa en GitHub Pages.
+
 ## 0.2.0 — 2026-11-30
 
 - Añade una vitrina editorial dinámica para las destacadas de Flathub, con diversidad de categorías e historial local de exposición.

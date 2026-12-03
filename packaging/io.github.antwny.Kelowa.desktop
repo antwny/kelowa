@@ -3,6 +3,7 @@ Type=Application
 Name=Kelowa Store
 Comment=Discover and manage desktop applications
 Exec=kelowa
+TryExec=kelowa
 Icon=io.github.antwny.Kelowa
 Terminal=false
 Categories=System;PackageManager;

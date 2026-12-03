@@ -11,7 +11,7 @@ use kelowa_core::Result;
 use kelowa_core::model::{AppEntry, Backend, IconRef, InstalledApp, Update};
 use rusqlite::{Connection, OptionalExtension, params};
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 #[derive(Clone)]
 pub struct Database {
@@ -111,6 +111,18 @@ impl Database {
                 created_at INTEGER NOT NULL,
                 error      TEXT
             );
+            CREATE TABLE IF NOT EXISTS operations (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                label      TEXT NOT NULL,
+                status     TEXT NOT NULL,
+                message    TEXT NOT NULL DEFAULT '',
+                fraction   REAL,
+                error      TEXT,
+                owner_pid  INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_operations_status ON operations(status);
             "#,
         )
         .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
@@ -157,6 +169,10 @@ impl Database {
                  COMMIT;",
             )
             .map_err(db_err)?;
+        }
+        if version < 5 {
+            conn.pragma_update(None, "user_version", 5)
+                .map_err(db_err)?;
         }
         let interrupted = {
             let mut stmt = conn.prepare(
@@ -581,6 +597,81 @@ impl Database {
             .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
         Ok(())
     }
+
+    pub fn record_operation(&self, label: &str, status: &str, owner_pid: u32) -> Result<i64> {
+        let now = unix_now();
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO operations(label, status, owner_pid, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![label, status, owner_pid, now],
+        )
+        .map_err(db_err)?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn update_operation(
+        &self,
+        id: i64,
+        status: &str,
+        message: &str,
+        fraction: Option<f32>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE operations SET status = ?2, message = ?3, fraction = ?4,
+                 error = ?5, updated_at = ?6 WHERE id = ?1",
+                params![id, status, message, fraction, error, unix_now()],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Converts abandoned jobs from an earlier process into recoverable history.
+    pub fn recover_operations(&self, current_pid: u32) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE operations SET status = 'interrupted',
+                 message = 'Kelowa closed before this operation finished', updated_at = ?1
+                 WHERE status IN ('queued', 'running') AND owner_pid != ?2",
+                params![unix_now(), current_pid],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn operation_history(&self, limit: usize) -> Result<Vec<OperationRow>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, label, status, message, fraction, error, created_at
+                 FROM operations ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                Ok(OperationRow {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    status: row.get(2)?,
+                    message: row.get(3)?,
+                    fraction: row.get(4)?,
+                    error: row.get(5)?,
+                    created_at: row.get(6)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db_err)
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -595,6 +686,17 @@ pub struct DownloadRow {
     pub sha256: Option<String>,
     pub created_at: i64,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OperationRow {
+    pub id: i64,
+    pub label: String,
+    pub status: String,
+    pub message: String,
+    pub fraction: Option<f32>,
+    pub error: Option<String>,
+    pub created_at: i64,
 }
 
 fn db_err(error: rusqlite::Error) -> kelowa_core::Error {

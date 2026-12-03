@@ -25,7 +25,7 @@ use kelowa_core::config::{Density, ThemeChoice};
 use kelowa_core::model::{
     AppEntry, Backend, IconRef, InstalledApp, ProgressEvent, Release, Update,
 };
-use kelowa_database::DownloadRow;
+use kelowa_database::{DownloadRow, OperationRow};
 use kelowa_ui::{ACCENT, BG, ELEVATED, ERROR, SUCCESS, SURFACE, TEXT, TEXT_MUTED, alpha, color};
 
 use crate::services::{AppEvent, Services};
@@ -379,7 +379,10 @@ pub struct KelowaApp {
     pub(crate) downloads_sort: ListSort,
     pub(crate) system: Option<SystemInfo>,
     pub(crate) remotes: Vec<FlatpakRemote>,
+    pub(crate) remotes_loaded: bool,
     pub(crate) downloads: Vec<DownloadRow>,
+    pub(crate) operation_queue: Vec<OperationState>,
+    pub(crate) operation_history: Vec<OperationRow>,
 
     pub(crate) github_query: Entity<InputState>,
     pub(crate) github_results: Vec<Repo>,
@@ -646,7 +649,10 @@ impl KelowaApp {
             downloads_sort: ListSort::Recent,
             system: None,
             remotes: Vec::new(),
+            remotes_loaded: false,
             downloads: Vec::new(),
+            operation_queue: Vec::new(),
+            operation_history: Vec::new(),
             github_query,
             github_results: Vec::new(),
             github_selected_repo: None,
@@ -1096,6 +1102,7 @@ impl KelowaApp {
             }
             AppEvent::Remotes(list) => {
                 self.remotes = list;
+                self.remotes_loaded = true;
             }
             AppEvent::Icons(batch) => {
                 for (key, path) in batch {
@@ -1165,6 +1172,7 @@ impl KelowaApp {
                 }
             }
             AppEvent::OperationStarted { id, label } => {
+                self.operation_queue.retain(|operation| operation.id != id);
                 if label == "Updating Kelowa" {
                     self.about_update_status = Some((
                         if self.settings.language == "es" {
@@ -1179,6 +1187,21 @@ impl KelowaApp {
                     id,
                     label,
                     message: "Starting".into(),
+                    fraction: None,
+                    logs: Vec::new(),
+                    finished: false,
+                    ok: true,
+                });
+            }
+            AppEvent::OperationQueued { id, label } => {
+                self.operation_queue.push(OperationState {
+                    id,
+                    label,
+                    message: if self.settings.language == "es" {
+                        "En espera".into()
+                    } else {
+                        "Waiting".into()
+                    },
                     fraction: None,
                     logs: Vec::new(),
                     finished: false,
@@ -1285,6 +1308,9 @@ impl KelowaApp {
             }
             AppEvent::Downloads(list) => {
                 self.downloads = list;
+            }
+            AppEvent::OperationHistory(list) => {
+                self.operation_history = list;
             }
             AppEvent::GithubResults(generation, list) => {
                 if generation == self.github_generation {
@@ -1425,7 +1451,7 @@ impl KelowaApp {
             message: message.into(),
             ok,
         });
-        if self.toasts.len() > 4 {
+        if self.toasts.len() > 2 {
             self.toasts.remove(0);
         }
         cx.spawn(async move |this, cx| {
@@ -1449,6 +1475,7 @@ impl KelowaApp {
         }
         if page == Page::Downloads {
             self.services.load_downloads();
+            self.services.load_operation_history();
         }
         if page == Page::Installed && !self.system_packages_loaded && self.show_system_packages {
             self.services.load_system_packages();
@@ -1738,6 +1765,23 @@ impl KelowaApp {
 
     pub(crate) fn is_installed(&self, app_id: &str) -> bool {
         self.installed.iter().any(|app| app.app_id == app_id)
+    }
+
+    pub(crate) fn flatpak_remote_ready(&self, remote: Option<&str>) -> bool {
+        let Some(system) = self.system.as_ref() else {
+            return false;
+        };
+        if !system
+            .backend(Backend::Flatpak)
+            .is_some_and(|backend| backend.available)
+            || !self.remotes_loaded
+        {
+            return false;
+        }
+        let remote = remote.unwrap_or(&self.settings.flathub_remote);
+        self.remotes
+            .iter()
+            .any(|configured| configured.name == remote)
     }
 
     pub(crate) fn installed_for(&self, app_id: &str) -> Option<&InstalledApp> {
@@ -2277,7 +2321,7 @@ impl KelowaApp {
         let mut stack = div()
             .v_flex()
             .absolute()
-            .top(px(48.))
+            .bottom(px(84.))
             .right(px(16.))
             .gap_2()
             .w(px(320.))
@@ -2296,11 +2340,10 @@ impl KelowaApp {
                     .items_start()
                     .p(px(11.))
                     .rounded(px(10.))
-                    .bg(kelowa_ui::theme::card_surface())
+                    .bg(kelowa_ui::theme::overlay_surface())
                     .border_1()
                     .border_color(kelowa_ui::theme::outline())
                     .min_w(px(0.))
-                    .shadow_lg()
                     .child(ui::icon(icon_name, 15., color(tone)))
                     .child(
                         div()
@@ -2424,6 +2467,24 @@ impl KelowaApp {
 
     fn operation_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let operation = self.operation.as_ref()?;
+        let operation_entry = operation
+            .label
+            .strip_prefix("Installing ")
+            .and_then(|name| {
+                self.catalog_recent
+                    .iter()
+                    .chain(self.search_results.iter())
+                    .chain(self.apt_results.iter())
+                    .chain(self.category_entries.iter())
+                    .chain(self.appimage_catalog.iter())
+                    .chain(self.flathub_trending.iter().map(|item| &item.entry))
+                    .chain(self.flathub_popular.iter().map(|item| &item.entry))
+                    .find(|entry| entry.name == name)
+                    .cloned()
+            });
+        let operation_icon = operation_entry
+            .as_ref()
+            .and_then(|entry| self.icon_for(&entry.key, &entry.icon));
         let tone = if operation.finished {
             if operation.ok { SUCCESS } else { ERROR }
         } else {
@@ -2455,6 +2516,13 @@ impl KelowaApp {
                             .min_w(px(0.))
                             .gap_2()
                             .items_center()
+                            .when_some(operation_entry.as_ref(), |row, entry| {
+                                row.child(kelowa_ui::app_icon(
+                                    operation_icon.clone(),
+                                    &entry.name,
+                                    30.,
+                                ))
+                            })
                             .when(!operation.finished, |this| {
                                 this.child(Spinner::new().color(color(tone)))
                             })
@@ -2491,6 +2559,23 @@ impl KelowaApp {
                         div()
                             .h_flex()
                             .gap_2()
+                            .when(!self.operation_queue.is_empty(), |row| {
+                                let count = self.operation_queue.len();
+                                row.child(
+                                    ui::button(
+                                        "queued-operations",
+                                        if self.settings.language == "es" {
+                                            format!("{} en cola", count)
+                                        } else {
+                                            format!("{} queued", count)
+                                        },
+                                        ui::ButtonTone::Secondary,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_page(Page::Downloads, cx);
+                                    })),
+                                )
+                            })
                             .child(
                                 div()
                                     .text_size(px(14.))
@@ -2616,6 +2701,21 @@ impl KelowaApp {
                     ),
                 );
             }
+        } else if entry.backend == Backend::Flatpak
+            && self.system.is_some()
+            && !self.flatpak_remote_ready(entry.origin.as_deref())
+        {
+            actions = actions.child(
+                ui::button(
+                    "detail-setup-flathub",
+                    "Set up Flathub",
+                    ui::ButtonTone::Primary,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.services.setup_flatpak();
+                    cx.notify();
+                })),
+            );
         } else if can_manage {
             if let Some(operation) = self.operation.as_ref().filter(|operation| {
                 !operation.finished && operation.label == format!("Installing {}", entry.name)
@@ -2638,6 +2738,42 @@ impl KelowaApp {
                                 ),
                         )
                         .child(kelowa_ui::progress_track(operation.fraction)),
+                );
+            } else if let Some((position, operation)) = self
+                .operation_queue
+                .iter()
+                .enumerate()
+                .find(|(_, operation)| operation.label == format!("Installing {}", entry.name))
+            {
+                let id = operation.id;
+                actions = actions.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(ui::icon(IconName::Clock, 14., color(ACCENT)))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color(ACCENT))
+                                .child(if self.settings.language == "es" {
+                                    format!("En cola · posición {}", position + 1)
+                                } else {
+                                    format!("Queued · position {}", position + 1)
+                                }),
+                        )
+                        .child(
+                            ui::button(
+                                "detail-remove-queued",
+                                if self.settings.language == "es" { "Quitar" } else { "Remove" },
+                                ui::ButtonTone::Ghost,
+                            )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.services.cancel_operation_by_id(id);
+                                    cx.notify();
+                                })),
+                        ),
                 );
             } else {
                 let install = entry.clone();

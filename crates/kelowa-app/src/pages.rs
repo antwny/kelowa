@@ -81,6 +81,9 @@ fn card_grid(
         let installing = app.operation.as_ref().filter(|operation| {
             !operation.finished && operation.label == format!("Installing {}", entry.name)
         });
+        let queued = app.operation_queue.iter().position(|operation| {
+            operation.label == format!("Installing {}", entry.name)
+        }).map(|index| (index, &app.operation_queue[index]));
         let action = if let Some(operation) = installing {
             Some(
                 div()
@@ -93,13 +96,55 @@ fn card_grid(
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(kelowa_ui::ACCENT))
                             .child(
-                                operation
-                                    .fraction
-                                    .map(|value| format!("Installing · {:.0}%", value * 100.))
-                                    .unwrap_or_else(|| "Preparing installation…".into()),
+                                if app.settings.language == "es" {
+                                    operation.fraction
+                                        .map(|value| format!("Instalando · {:.0}%", value * 100.))
+                                        .unwrap_or_else(|| "Preparando instalación…".into())
+                                } else {
+                                    operation.fraction
+                                        .map(|value| format!("Installing · {:.0}%", value * 100.))
+                                        .unwrap_or_else(|| "Preparing installation…".into())
+                                },
                             ),
                     )
                     .child(kelowa_ui::progress_track(operation.fraction))
+                    .into_any_element(),
+            )
+        } else if let Some((position, operation)) = queued {
+            let id = operation.id;
+            let label = if app.settings.language == "es" {
+                format!("En cola · #{}", position + 1)
+            } else {
+                format!("Queued · #{}", position + 1)
+            };
+            Some(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .w_full()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(kelowa_ui::ACCENT))
+                            .child(ui::icon(IconName::Clock, 12., color(kelowa_ui::ACCENT)))
+                            .child(label),
+                    )
+                    .child(
+                        ui::icon_button(
+                            format!("remove-queued-install-{}", entry.key),
+                            IconName::X,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.services.cancel_operation_by_id(id);
+                            cx.notify();
+                        })),
+                    )
                     .into_any_element(),
             )
         } else if let Some(installed) = app.installed_for(&entry.app_id).cloned() {
@@ -110,6 +155,22 @@ fn card_grid(
                         app.launch_installed(&installed, cx);
                     }))
                     .into_any_element(),
+            )
+        } else if entry.backend == Backend::Flatpak
+            && app.system.is_some()
+            && !app.flatpak_remote_ready(entry.origin.as_deref())
+        {
+            Some(
+                ui::button(
+                    format!("setup-flatpak-{}", entry.key),
+                    "Set up Flathub",
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.services.setup_flatpak();
+                    cx.notify();
+                }))
+                .into_any_element(),
             )
         } else if app.settings.source_enabled(entry.backend)
             && app
@@ -293,6 +354,74 @@ fn github_trending_cards(
 
 fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let mut page = div().v_flex().gap(px(22.)).w_full().min_w(px(0.));
+
+    let flatpak_unavailable = app.system.as_ref().is_some_and(|system| {
+        system
+            .backend(Backend::Flatpak)
+            .is_none_or(|backend| !backend.available)
+    });
+    let flathub_remote_missing = app.remotes_loaded && !app.flatpak_remote_ready(Some("flathub"));
+    if app.settings.source_enabled(Backend::Flatpak)
+        && app.system.is_some()
+        && (flatpak_unavailable || flathub_remote_missing)
+    {
+        let spanish = app.settings.language == "es";
+        let busy = app.operation.as_ref().is_some_and(|operation| {
+            !operation.finished && operation.label == "Setting up Flathub"
+        });
+        page = page.child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_4()
+                .w_full()
+                .p(px(15.))
+                .rounded(px(11.))
+                .bg(kelowa_ui::theme::card_surface())
+                .border_1()
+                .border_color(kelowa_ui::theme::outline())
+                .child(
+                    div()
+                        .v_flex()
+                        .flex_1()
+                        .min_w(px(220.))
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(kelowa_ui::TEXT))
+                                .child(if spanish { "Prepara Flathub para instalar estas apps" } else { "Set up Flathub to install these apps" }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .line_height(px(17.))
+                                .text_color(color(kelowa_ui::TEXT_MUTED))
+                                .child(if flatpak_unavailable {
+                                    if spanish {
+                                        "Kelowa instalará Flatpak con el gestor de paquetes del sistema y añadirá Flathub para tu usuario. El sistema solicitará autenticación si hace falta."
+                                    } else {
+                                        "Kelowa will install Flatpak with your system package manager and add Flathub for your user. Your system will ask for authentication if needed."
+                                    }
+                                } else if spanish {
+                                    "Flatpak ya está instalado. Kelowa añadirá Flathub para tu usuario; este paso no necesita permisos de administrador."
+                                } else {
+                                    "Flatpak is already installed. Kelowa will add Flathub for your user; this step does not need administrator access."
+                                }),
+                        ),
+                )
+                .child(ui::button(
+                    "discover-setup-flathub",
+                    if busy { if spanish { "Preparando…" } else { "Setting up…" } } else if spanish { "Configurar Flathub" } else { "Set up Flathub" },
+                    ButtonTone::Primary,
+                ).on_click(cx.listener(|app, _, _, cx| {
+                    app.services.setup_flatpak();
+                    cx.notify();
+                }))),
+        );
+    }
 
     if let Some(status) = catalog_status(app) {
         page = page.child(status);
@@ -3201,6 +3330,10 @@ fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
 
 fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let mut page = div().v_flex().gap(px(18.)).w_full().min_w(px(0.));
+    let active_operation = app
+        .operation
+        .as_ref()
+        .filter(|operation| !operation.finished);
     let in_progress = app
         .downloads
         .iter()
@@ -3252,6 +3385,250 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 )
             }),
     );
+
+    if active_operation.is_some()
+        || !app.operation_queue.is_empty()
+        || !app.operation_history.is_empty()
+    {
+        let mut activity = div().v_flex().gap_2().w_full();
+        if let Some(operation) = active_operation {
+            let id = operation.id;
+            activity = activity.child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .w_full()
+                    .p(px(12.))
+                    .rounded(px(10.))
+                    .bg(alpha(kelowa_ui::ACCENT, 0.08))
+                    .border_1()
+                    .border_color(alpha(kelowa_ui::ACCENT, 0.25))
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_3()
+                            .child(ui::icon(IconName::Download, 15., color(kelowa_ui::ACCENT)))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(operation.label.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(color(kelowa_ui::TEXT_MUTED))
+                                            .child(operation.message.clone()),
+                                    ),
+                            )
+                            .when_some(operation.fraction, |row, fraction| {
+                                row.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .child(format!("{:.0}%", fraction * 100.)),
+                                )
+                            })
+                            .child(
+                                ui::button(
+                                    format!("cancel-operation-{id}"),
+                                    if app.settings.language == "es" {
+                                        "Cancelar"
+                                    } else {
+                                        "Cancel"
+                                    },
+                                    ButtonTone::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |app, _, _, cx| {
+                                        app.services.cancel_operation_by_id(id);
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    )
+                    .when_some(operation.fraction, |card, fraction| {
+                        card.child(kelowa_ui::progress_track(Some(fraction)))
+                    }),
+            );
+        }
+        for operation in &app.operation_queue {
+            let id = operation.id;
+            activity = activity.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(9.))
+                    .bg(kelowa_ui::theme::card_surface())
+                    .border_1()
+                    .border_color(kelowa_ui::theme::outline())
+                    .child(ui::icon(IconName::Clock, 14., color(kelowa_ui::TEXT_MUTED)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .child(operation.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(color(kelowa_ui::TEXT_MUTED))
+                            .child(if app.settings.language == "es" {
+                                "En espera"
+                            } else {
+                                "Queued"
+                            }),
+                    )
+                    .child(
+                        ui::button(
+                            format!("cancel-queued-operation-{id}"),
+                            "Remove from queue",
+                            ButtonTone::Ghost,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.services.cancel_operation_by_id(id);
+                            cx.notify();
+                        })),
+                    ),
+            );
+        }
+        let mut history_count = 0usize;
+        for operation in &app.operation_history {
+            if history_count >= 8
+                || active_operation.is_some_and(|active| active.id as i64 == operation.id)
+                || app
+                    .operation_queue
+                    .iter()
+                    .any(|queued| queued.id as i64 == operation.id)
+            {
+                continue;
+            }
+            history_count += 1;
+            let (icon, tint) = match operation.status.as_str() {
+                "completed" => (IconName::CircleCheck, kelowa_ui::SUCCESS),
+                "failed" | "interrupted" => (IconName::CircleAlert, kelowa_ui::ERROR),
+                _ => (IconName::CircleX, kelowa_ui::TEXT_MUTED),
+            };
+            let retry_entry = operation
+                .label
+                .strip_prefix("Installing ")
+                .and_then(|name| {
+                    app.catalog_recent
+                        .iter()
+                        .chain(app.search_results.iter())
+                        .chain(app.category_entries.iter())
+                        .chain(app.appimage_catalog.iter())
+                        .chain(app.flathub_trending.iter().map(|item| &item.entry))
+                        .chain(app.flathub_popular.iter().map(|item| &item.entry))
+                        .find(|entry| entry.name == name)
+                        .cloned()
+                });
+            let retry_setup = operation.label == "Setting up Flathub";
+            let retryable = matches!(operation.status.as_str(), "failed" | "interrupted");
+            let retry_service = retry_setup.then(|| app.services.clone());
+            let history_message = operation
+                .error
+                .clone()
+                .unwrap_or_else(|| operation.message.clone());
+            activity = activity.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .p(px(9.))
+                    .child(ui::icon(icon, 14., color(tint)))
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .child(operation.label.clone()),
+                            )
+                            .when(retryable && !history_message.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(10.))
+                                        .text_color(color(kelowa_ui::ERROR))
+                                        .child(history_message.clone()),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(color(kelowa_ui::TEXT_MUTED))
+                            .child(ui::tr(&operation.status)),
+                    )
+                    .when(retryable && (retry_entry.is_some() || retry_setup), |row| {
+                        if let Some(entry) = retry_entry {
+                            row.child(
+                                ui::button(
+                                    format!("retry-operation-{}", operation.id),
+                                    "Retry",
+                                    ButtonTone::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    move |app, _, _, cx| {
+                                        app.services.install_app(entry.clone());
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        } else if let Some(services) = retry_service {
+                            row.child(
+                                ui::button(
+                                    format!("retry-operation-{}", operation.id),
+                                    "Retry",
+                                    ButtonTone::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        services.setup_flatpak();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        } else {
+                            row
+                        }
+                    }),
+            );
+        }
+        page = page
+            .child(ui::section(
+                if app.settings.language == "es" {
+                    "Actividad"
+                } else {
+                    "Activity"
+                },
+                Some(
+                    if app.settings.language == "es" {
+                        "Instalaciones, actualizaciones y descargas"
+                    } else {
+                        "Installs, updates and downloads"
+                    }
+                    .to_string(),
+                ),
+                None,
+            ))
+            .child(activity);
+    }
 
     if !app.downloads.is_empty() {
         page = page.child(

@@ -206,7 +206,8 @@ install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.svg" "$ICON_DIR/io.git
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.metainfo.xml" "$META_DIR/io.github.antwny.Kelowa.metainfo.xml"
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.desktop" "$APP_DIR/io.github.antwny.Kelowa.desktop"
 DESKTOP_BIN=$(printf '%s' "$BIN_DIR/kelowa" | sed 's/[\\&|]/\\&/g')
-sed -i "s|^Exec=kelowa$|Exec=\"$DESKTOP_BIN\"|; s|^TryExec=kelowa$|TryExec=\"$DESKTOP_BIN\"|" \
+DESKTOP_ICON=$(printf '%s' "$ICON_DIR/io.github.antwny.Kelowa.svg" | sed 's/[\\&|]/\\&/g')
+sed -i "s|^Exec=kelowa$|Exec=\"$DESKTOP_BIN\"|; s|^TryExec=kelowa$|TryExec=\"$DESKTOP_BIN\"|; s|^Icon=io.github.antwny.Kelowa$|Icon=$DESKTOP_ICON|" \
     "$APP_DIR/io.github.antwny.Kelowa.desktop"
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true

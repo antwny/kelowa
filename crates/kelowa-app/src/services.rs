@@ -3,8 +3,10 @@
 //! Everything here runs on a dedicated Tokio runtime. The UI only sends
 //! requests and receives [`AppEvent`]s through a bounded channel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -195,6 +197,10 @@ pub enum AppEvent {
         id: u64,
         label: String,
     },
+    OperationQueued {
+        id: u64,
+        label: String,
+    },
     Operation {
         id: u64,
         event: ProgressEvent,
@@ -205,6 +211,7 @@ pub enum AppEvent {
         message: String,
     },
     Downloads(Vec<DownloadRow>),
+    OperationHistory(Vec<kelowa_database::OperationRow>),
     GithubResults(u64, Vec<Repo>),
     GithubTrending(std::result::Result<Vec<TrendingRepo>, String>),
     GithubMonthlyTrending(std::result::Result<Vec<TrendingRepo>, String>),
@@ -234,9 +241,18 @@ pub struct Services {
     pub github: GitHubClient,
     pub system: Mutex<Option<SystemInfo>>,
     active_cancel: Mutex<Option<(u64, CancelToken)>>,
+    active_label: Mutex<Option<(u64, String)>>,
+    operation_queue: Mutex<VecDeque<PendingOperation>>,
     next_op: AtomicU64,
     next_generation: AtomicU64,
     interrupted_install: Mutex<Option<String>>,
+}
+
+struct PendingOperation {
+    id: u64,
+    label: String,
+    cancel: CancelToken,
+    future: Pin<Box<dyn Future<Output = kelowa_core::Result<String>> + Send>>,
 }
 
 impl std::fmt::Debug for Services {
@@ -254,6 +270,7 @@ impl Services {
         tx: Sender<AppEvent>,
         github: GitHubClient,
     ) -> Self {
+        let _ = db.recover_operations(std::process::id());
         let interrupted_install = db.get_meta("active_install").ok().flatten();
         if interrupted_install.is_some() {
             let _ = db.set_meta("active_install", "");
@@ -288,6 +305,8 @@ impl Services {
             github,
             system: Mutex::new(None),
             active_cancel: Mutex::new(None),
+            active_label: Mutex::new(None),
+            operation_queue: Mutex::new(VecDeque::new()),
             next_op: AtomicU64::new(1),
             next_generation: AtomicU64::new(1),
             interrupted_install: Mutex::new(interrupted_install.filter(|label| !label.is_empty())),
@@ -350,6 +369,7 @@ impl Services {
             );
             services.load_remotes().await;
             services.load_downloads();
+            services.load_operation_history();
         });
     }
 
@@ -828,13 +848,15 @@ impl Services {
     }
 
     pub async fn load_remotes(self: &Arc<Self>) {
-        if !FlatpakBackend::available() {
-            return;
-        }
-        let backend = FlatpakBackend::new(self.remote_name());
-        if let Ok(remotes) = backend.remotes().await {
-            let _ = self.tx.send(AppEvent::Remotes(remotes)).await;
-        }
+        let remotes = if FlatpakBackend::available() {
+            FlatpakBackend::new(self.remote_name())
+                .remotes()
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let _ = self.tx.send(AppEvent::Remotes(remotes)).await;
     }
 
     pub fn load_downloads(self: &Arc<Self>) {
@@ -846,6 +868,19 @@ impl Services {
                 .unwrap_or(Ok(Vec::new()))
                 .unwrap_or_default();
             let _ = tx.send(AppEvent::Downloads(history)).await;
+        });
+    }
+
+    pub fn load_operation_history(self: &Arc<Self>) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let rows = tokio::task::spawn_blocking(move || db.operation_history(40))
+                .await
+                .ok()
+                .and_then(|result| result.ok())
+                .unwrap_or_default();
+            let _ = tx.send(AppEvent::OperationHistory(rows)).await;
         });
     }
 
@@ -1317,76 +1352,236 @@ impl Services {
         });
     }
 
-    /// Runs a package operation, reporting real progress and refreshing state
-    /// when it finishes.
+    /// Installs Flatpak through the detected native package manager (with its
+    /// normal authentication prompt) and adds Flathub to the user's scope.
+    pub fn setup_flatpak(self: &Arc<Self>) -> u64 {
+        let distro = self
+            .system
+            .lock()
+            .ok()
+            .and_then(|system| system.as_ref().map(|system| system.distro_id.clone()))
+            .unwrap_or_default();
+        let manager_order = if distro.contains("arch") || distro.contains("cachy") {
+            [Backend::Pacman, Backend::Dnf, Backend::Apt, Backend::Zypper]
+        } else if distro.contains("debian") || distro.contains("ubuntu") {
+            [Backend::Apt, Backend::Pacman, Backend::Dnf, Backend::Zypper]
+        } else if distro.contains("fedora") {
+            [Backend::Dnf, Backend::Pacman, Backend::Apt, Backend::Zypper]
+        } else if distro.contains("suse") || distro.contains("opensuse") {
+            [Backend::Zypper, Backend::Pacman, Backend::Dnf, Backend::Apt]
+        } else {
+            [Backend::Pacman, Backend::Apt, Backend::Dnf, Backend::Zypper]
+        };
+        let manager = manager_order
+            .into_iter()
+            .find(|source| native::adapter(*source).is_some_and(|adapter| adapter.available()));
+        let services = self.clone();
+        self.start_operation("Setting up Flathub", move |cancel, progress| async move {
+            if !FlatpakBackend::available() {
+                let Some(manager) = manager else {
+                    return Err(Error::Other(
+                        "No supported system package manager was detected. Install Flatpak with your distribution's software manager, then retry.".into(),
+                    ));
+                };
+                let adapter = native::adapter(manager)
+                    .ok_or_else(|| Error::Other("The detected package manager is unavailable".into()))?;
+                progress.emit(ProgressEvent::Stage(format!(
+                    "Installing Flatpak with {}",
+                    manager.label()
+                )));
+                adapter.change("flatpak", true, &cancel, progress.clone()).await?;
+            }
+            progress.emit(ProgressEvent::Stage(
+                "Adding Flathub to your user installation".into(),
+            ));
+            FlatpakBackend::new("flathub")
+                .ensure_flathub_user_remote()
+                .await?;
+            let system = detect::detect().await;
+            if let Ok(mut slot) = services.system.lock() {
+                *slot = Some(system.clone());
+            }
+            let _ = services.tx.send(AppEvent::System(Box::new(system))).await;
+            services.load_remotes().await;
+            services.maybe_refresh_catalog(true).await;
+            Ok("Flathub is ready for this user".into())
+        })
+    }
+
+    /// Queues package operations serially and persists their visible state.
     pub fn start_operation<F, Fut>(self: &Arc<Self>, label: impl Into<String>, task: F) -> u64
     where
         F: FnOnce(CancelToken, Progress) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<String>> + Send,
+        Fut: std::future::Future<Output = Result<String>> + Send + 'static,
     {
-        let id = self.next_op.fetch_add(1, Ordering::SeqCst);
         let label = label.into();
-        let is_install = label.starts_with("Installing ");
-        let cancel = CancelToken::new();
-        let spanish = self.settings().language == "es";
-        if let Ok(mut slot) = self.active_cancel.lock() {
-            if let Some((active, _)) = slot.as_ref() {
-                let _ = self.tx.try_send(AppEvent::Toast {
-                    ok: false,
-                    message: if spanish {
-                        "Hay otra operación en curso. Esta solicitud no se puso en cola; espera a que termine y vuelve a intentarlo.".into()
-                    } else {
-                        "Another operation is already running. This request was not queued; wait for it to finish, then try again.".into()
-                    },
-                });
-                return *active;
-            }
-            *slot = Some((id, cancel.clone()));
+        if let Ok(active) = self.active_label.lock()
+            && let Some((id, active_name)) = active.as_ref()
+            && active_name == &label
+        {
+            return *id;
         }
+        if let Ok(queue) = self.operation_queue.lock()
+            && let Some(existing) = queue.iter().find(|operation| operation.label == label)
+        {
+            return existing.id;
+        }
+        let id = self
+            .db
+            .record_operation(&label, "queued", std::process::id())
+            .map(|id| id as u64)
+            .unwrap_or_else(|_| self.next_op.fetch_add(1, Ordering::SeqCst));
+        let cancel = CancelToken::new();
+        let tx = self.tx.clone();
+        let progress_tx = tx.clone();
+        let db = self.db.clone();
+        let last_progress = Arc::new(Mutex::new(
+            std::time::Instant::now() - Duration::from_secs(1),
+        ));
+        let progress = Progress::new(move |event| {
+            let frequent = matches!(&event, ProgressEvent::Fraction(..) | ProgressEvent::Log(..));
+            if frequent && let Ok(mut last) = last_progress.lock() {
+                if last.elapsed() < Duration::from_millis(100) {
+                    return;
+                }
+                *last = std::time::Instant::now();
+            }
+            let (message, fraction) = match &event {
+                ProgressEvent::Stage(message)
+                | ProgressEvent::Done(message)
+                | ProgressEvent::Failed(message) => (message.clone(), None),
+                ProgressEvent::Fraction(fraction, message) => {
+                    (message.clone(), Some(fraction.clamp(0.0, 1.0)))
+                }
+                ProgressEvent::Log(message) => (message.clone(), None),
+            };
+            let _ = db.update_operation(id as i64, "running", &message, fraction, None);
+            let event = AppEvent::Operation { id, event };
+            if frequent {
+                let _ = progress_tx.try_send(event);
+            } else {
+                let _ = progress_tx.send_blocking(event);
+            }
+        });
+        let mut pending = Some(PendingOperation {
+            id,
+            label: label.clone(),
+            cancel: cancel.clone(),
+            future: Box::pin(task(cancel.clone(), progress)),
+        });
+
+        let mut start_now = false;
+        if let Ok(mut active) = self.active_cancel.lock() {
+            if active.is_none() {
+                *active = Some((id, cancel));
+                if let Ok(mut active_label) = self.active_label.lock() {
+                    *active_label = Some((id, label.clone()));
+                }
+                start_now = true;
+            } else if let Ok(mut queue) = self.operation_queue.lock()
+                && let Some(pending) = pending.take()
+            {
+                queue.push_back(pending);
+            }
+        }
+        if start_now {
+            if let Some(pending) = pending {
+                self.run_operation(pending);
+            }
+        } else {
+            let _ = self.tx.try_send(AppEvent::OperationQueued { id, label });
+            self.load_operation_history();
+        }
+        id
+    }
+
+    fn run_operation(self: &Arc<Self>, pending: PendingOperation) {
+        let id = pending.id;
+        let label = pending.label.clone();
+        let is_install = label.starts_with("Installing ");
+        let _ = self
+            .db
+            .update_operation(id as i64, "running", "Starting", None, None);
         if is_install {
             let _ = self.db.set_meta("active_install", &label);
         }
         let _ = self.tx.try_send(AppEvent::OperationStarted { id, label });
         let services = self.clone();
-        let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let progress_tx = tx.clone();
-            let last_progress = Arc::new(Mutex::new(
-                std::time::Instant::now() - Duration::from_secs(1),
-            ));
-            let progress = Progress::new(move |event| {
-                let frequent =
-                    matches!(&event, ProgressEvent::Fraction(..) | ProgressEvent::Log(..));
-                if frequent && let Ok(mut last) = last_progress.lock() {
-                    if last.elapsed() < Duration::from_millis(100) {
-                        return;
-                    }
-                    *last = std::time::Instant::now();
-                }
-                let message = AppEvent::Operation { id, event };
-                if frequent {
-                    let _ = progress_tx.try_send(message);
-                } else {
-                    let _ = progress_tx.send_blocking(message);
-                }
-            });
-            let result = task(cancel, progress).await;
+            let result = pending.future.await;
             if is_install {
                 let _ = services.db.set_meta("active_install", "");
             }
-            if let Ok(mut slot) = services.active_cancel.lock() {
-                slot.take();
-            }
-            let (ok, message) = match result {
-                Ok(message) => (true, message),
-                Err(Error::Cancelled) => (false, "Operation cancelled".to_string()),
-                Err(error) => (false, error.user_message()),
+            let (ok, status, message) = match result {
+                Ok(message) => (true, "completed", message),
+                Err(Error::Cancelled) => (false, "cancelled", "Operation cancelled".to_string()),
+                Err(error) => (false, "failed", error.user_message()),
             };
-            let _ = tx.send(AppEvent::OperationDone { id, ok, message }).await;
-            services.refresh_state().await;
-            services.load_downloads();
+            let error = (!ok).then_some(message.as_str());
+            let _ = services
+                .db
+                .update_operation(id as i64, status, &message, None, error);
+            let _ = services
+                .tx
+                .send(AppEvent::OperationDone { id, ok, message })
+                .await;
+            let refresh = services.clone();
+            services.runtime.spawn(async move {
+                refresh.refresh_state().await;
+                refresh.load_downloads();
+                refresh.load_operation_history();
+            });
+
+            let next = if let Ok(mut active) = services.active_cancel.lock() {
+                active.take();
+                if let Ok(mut active_label) = services.active_label.lock() {
+                    active_label.take();
+                }
+                if let Ok(mut queue) = services.operation_queue.lock() {
+                    let next = queue.pop_front();
+                    if let Some(next) = &next {
+                        *active = Some((next.id, next.cancel.clone()));
+                        if let Ok(mut active_label) = services.active_label.lock() {
+                            *active_label = Some((next.id, next.label.clone()));
+                        }
+                    }
+                    next
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(next) = next {
+                services.run_operation(next);
+            }
         });
-        id
+    }
+
+    pub fn cancel_operation_by_id(self: &Arc<Self>, id: u64) {
+        if let Ok(active) = self.active_cancel.lock()
+            && let Some((active_id, cancel)) = active.as_ref()
+            && *active_id == id
+        {
+            cancel.cancel();
+            return;
+        }
+        let removed = self.operation_queue.lock().ok().and_then(|mut queue| {
+            let index = queue.iter().position(|operation| operation.id == id)?;
+            queue.remove(index)
+        });
+        if removed.is_some() {
+            let message = "Operation cancelled";
+            let _ = self
+                .db
+                .update_operation(id as i64, "cancelled", message, None, None);
+            let _ = self.tx.try_send(AppEvent::OperationDone {
+                id,
+                ok: false,
+                message: message.into(),
+            });
+            self.load_operation_history();
+        }
     }
 
     pub fn install_app(self: &Arc<Self>, entry: AppEntry) -> Option<u64> {

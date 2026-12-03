@@ -177,6 +177,33 @@ impl FlatpakBackend {
         Ok(seen.into_values().collect())
     }
 
+    /// Adds the official Flathub remote to the current user's installation.
+    /// This does not require administrator privileges and is safe to repeat.
+    pub async fn ensure_flathub_user_remote(&self) -> Result<()> {
+        let existing = CommandSpec::new("flatpak")
+            .args(["remotes", "--user", "--columns=name"])
+            .timeout(Duration::from_secs(15))
+            .output()
+            .await?
+            .require_success("flatpak remotes")?;
+        if existing.stdout.lines().any(|name| name.trim() == "flathub") {
+            return Ok(());
+        }
+        CommandSpec::new("flatpak")
+            .args([
+                "remote-add",
+                "--user",
+                "--if-not-exists",
+                "flathub",
+                "https://dl.flathub.org/repo/flathub.flatpakrepo",
+            ])
+            .timeout(Duration::from_secs(60))
+            .output()
+            .await?
+            .require_success("flatpak remote-add")?;
+        Ok(())
+    }
+
     /// Installs an app from the configured remote. Flatpak itself requests
     /// authorization through Polkit when a system installation is used.
     pub async fn install(

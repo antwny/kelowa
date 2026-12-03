@@ -1,0 +1,264 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro';
+import MediaFrame from '../components/MediaFrame.astro';
+import { media } from '../config/media';
+const installCommand = 'curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh';
+const base = import.meta.env.BASE_URL;
+---
+
+<SiteLayout>
+  <div class="site-shell">
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="Kelowa home">
+        <img src={`${base}kelowa.svg`} alt="" width="31" height="31" />
+        <span>Kelowa</span>
+      </a>
+      <nav class="primary-nav" aria-label="Main navigation">
+        <a href="#features" data-t="navFeatures">Features</a>
+        <a href="#download" data-t="navDownload">Download</a>
+        <a href="https://github.com/antwny/kelowa" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+      <div class="site-controls">
+        <button class="language-toggle" type="button" aria-label="Change language" aria-pressed="false">
+          <span data-language-option="en">EN</span><i aria-hidden="true"></i><span data-language-option="es">ES</span>
+        </button>
+        <label class="theme-control">
+          <span class="visually-hidden" data-t="themeLabel">Color theme</span>
+          <select id="theme-select" aria-label="Color theme">
+            <option value="system" data-t="system">System</option>
+            <option value="light" data-t="light">Light</option>
+            <option value="dark" data-t="dark">Dark</option>
+          </select>
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 1.5v2m0 9v2m6.5-6.5h-2m-9 0h-2m11.1-4.6-1.4 1.4m-6.4 6.4-1.4 1.4m9.2 0-1.4-1.4M4.1 4.1 2.7 2.7M11.5 8A3.5 3.5 0 1 1 8 4.5 3.5 3.5 0 0 1 11.5 8Z"/></svg>
+        </label>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero section-wrap" id="top">
+        <div class="hero-copy">
+          <p class="kicker"><span class="kicker-mark" aria-hidden="true"></span><span data-t="heroKicker">A Linux app store</span></p>
+          <h1><span data-t="heroLine1">One store.</span><br /><span data-t="heroLine2">Beyond distributions.</span></h1>
+          <p class="hero-description" data-t="heroDescription">Discover, install and manage Linux apps in one place.</p>
+          <div class="hero-actions">
+            <a class="button button--orange" href="https://github.com/antwny/kelowa/releases/latest" target="_blank" rel="noreferrer"><span data-t="downloadLinux">Download for Linux</span><span aria-hidden="true">↗</span></a>
+            <a class="text-link" href="https://github.com/antwny/kelowa" target="_blank" rel="noreferrer"><span data-t="viewGithub">View on GitHub</span><span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <div class="hero-install">
+          <div class="install-heading"><span data-t="installInTerminal">Install in a terminal</span><span class="mono-note">01 / 01</span></div>
+          <div class="command-box">
+            <code id="install-command">{installCommand}</code>
+            <button class="copy-button" type="button" data-copy-command aria-label="Copy installation command">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.5"/><path d="M13 7V4.5A1.5 1.5 0 0 0 11.5 3h-7A1.5 1.5 0 0 0 3 4.5v8A1.5 1.5 0 0 0 4.5 14H7"/></svg>
+              <span data-t="copy">Copy</span>
+            </button>
+          </div>
+          <p class="copy-status" aria-live="polite" data-copy-status></p>
+          <p class="requirements"><span data-t="compatibility">Linux x86-64</span><span>Wayland / X11</span><span>Vulkan</span></p>
+          <a class="subtle-link" href="https://github.com/antwny/kelowa/blob/main/docs/INSTALL.md" target="_blank" rel="noreferrer"><span data-t="installationGuide">Installation guide</span><span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="hero-media-wrap">
+          <MediaFrame {...media.hero} eager class="hero-media" label="Screenshot" />
+          <div class="media-side-note"><span data-t="heroMediaNote">A store built around your Linux desktop.</span><span>1920 × 1080</span></div>
+        </div>
+      </section>
+
+      <section class="sources-section" aria-labelledby="sources-heading">
+        <div class="section-wrap">
+          <div class="sources-intro"><p class="kicker" data-t="sourcesKicker">One catalog, many origins</p><h2 id="sources-heading" data-t="sourcesHeading">All your sources.<br />One experience.</h2></div>
+          <div class="source-index" aria-label="Software sources">
+            <div class="source-entry"><span class="source-symbol source-symbol--flatpak">F</span><span>Flatpak</span><small>Flathub</small></div>
+            <div class="source-entry"><span class="source-symbol source-symbol--appimage">A</span><span>AppImage</span><small data-t="desktopIntegration">Desktop integration</small></div>
+            <div class="source-entry"><span class="source-symbol source-symbol--github">↗</span><span>GitHub</span><small>Releases</small></div>
+            <div class="source-entry source-entry--native"><span class="source-native-mark">$</span><span>APT</span></div>
+            <div class="source-entry source-entry--native"><span class="source-native-mark">⌘</span><span>Pacman</span></div>
+            <div class="source-entry source-entry--native"><span class="source-native-mark">›</span><span>DNF</span></div>
+            <div class="source-entry source-entry--native"><span class="source-native-mark">z</span><span>Zypper</span></div>
+            <div class="source-entry source-entry--native"><span class="source-native-mark">A</span><span>AUR</span></div>
+          </div>
+          <p class="source-note" data-t="sourceNote">What you can install depends on each source and your system.</p>
+        </div>
+      </section>
+
+      <section class="showcase section-wrap" id="features">
+        <div class="section-heading">
+          <div><p class="kicker" data-t="featuresKicker">A considered place for software</p><h2 data-t="featuresHeading">Find it. Know it.<br />Make it yours.</h2></div>
+          <p class="section-aside" data-t="featuresAside">From a first look to an installed app, each source keeps its own path clear.</p>
+        </div>
+
+        <article class="feature-row feature-row--discover">
+          <div class="feature-copy"><span class="feature-index">Discover</span><h3 data-t="discoverTitle">A better place to begin.</h3><p data-t="discoverCopy">Explore popular applications, trending projects and recent releases in one calm view.</p></div>
+          <MediaFrame {...media.discover} class="feature-media" />
+        </article>
+        <article class="feature-row feature-row--reverse">
+          <MediaFrame {...media.details} class="feature-media" />
+          <div class="feature-copy"><span class="feature-index">Explore · Install</span><h3 data-t="detailsTitle">Know what you’re installing.</h3><p data-t="detailsCopy">Browse compatible software, review its details, then install from the source that provides it.</p></div>
+        </article>
+        <article class="feature-row feature-row--releases">
+          <div class="feature-copy"><span class="feature-index">GitHub · AppImage</span><h3 data-t="releaseTitle">Go beyond the usual repos.</h3><p data-t="releaseCopy">Explore GitHub Releases and find AppImages with desktop integration. Discovery and installation follow each source’s capabilities.</p></div>
+          <div class="stacked-media">
+            <MediaFrame {...media.releases} class="feature-media feature-media--stacked" />
+            <MediaFrame {...media.appimage} class="feature-media feature-media--stacked feature-media--offset" />
+          </div>
+        </article>
+        <article class="feature-row feature-row--reverse feature-row--updates">
+          <MediaFrame {...media.updates} class="feature-media" />
+          <div class="feature-copy"><span class="feature-index">Manage</span><h3 data-t="updatesTitle">Updates, where supported.</h3><p data-t="updatesCopy">Review supported software updates in one place. Updates remain with the package source that manages them.</p></div>
+        </article>
+        <div class="promo-film"><div class="promo-film__copy"><p class="kicker" data-t="filmKicker">A closer look</p><h3 data-t="filmHeading">See Kelowa in motion.</h3></div><MediaFrame {...media.showcase} class="promo-film__media" label="Video" controls /></div>
+        <div class="native-note"><span class="native-note__symbol" aria-hidden="true">↳</span><p><strong data-t="nativeTitle">Native repositories stay native.</strong><br /><span data-t="nativeCopy">Browse packages from APT, Pacman, DNF, Zypper and AUR. Install actions depend on the backend and your distribution.</span></p></div>
+      </section>
+
+      <section class="customize-section" id="customize">
+        <div class="section-wrap customize-layout">
+          <div class="customize-copy"><p class="kicker" data-t="customizeKicker">Your desktop, your rules</p><h2 data-t="customizeHeading">Make it yours.</h2><p class="customize-intro" data-t="customizeIntro">A little room to make Kelowa feel at home on your desktop.</p>
+            <ul class="custom-options">
+              <li data-t="optionThemes">Light, dark and system themes</li><li data-t="optionAccent">Accent colors</li><li data-t="optionOpacity">Window opacity</li><li data-t="optionBlur">Background blur</li><li data-t="optionSidebar">Adjustable sidebar</li><li data-t="optionDensity">Interface density</li>
+            </ul>
+            <p class="compositor-note" data-t="compositorNote">Window effects depend on compositor support.</p>
+          </div>
+          <div class="theme-preview-area">
+            <div class="theme-tabs" role="group" aria-label="Kelowa theme preview">
+              <button class="theme-tab is-active" type="button" data-preview-theme="dark" aria-pressed="true" data-t="dark">Dark</button>
+              <button class="theme-tab" type="button" data-preview-theme="light" aria-pressed="false" data-t="light">Light</button>
+            </div>
+            <div class="theme-media theme-media--dark is-active" data-theme-preview="dark"><MediaFrame {...media.dark} class="theme-frame" /></div>
+            <div class="theme-media theme-media--light" data-theme-preview="light" hidden><MediaFrame {...media.light} class="theme-frame" /></div>
+            <div class="appearance-media"><MediaFrame {...media.appearance} class="appearance-frame" /></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="compat-section section-wrap" id="compatibility">
+        <div class="compat-heading"><p class="kicker" data-t="linuxKicker">Made for Linux</p><h2 data-t="linuxHeading">One home.<br />Many distributions.</h2></div>
+        <div class="distro-list" aria-label="Distribution families supported by available backends">
+          <div><span class="distro-mark distro-mark--arch">A</span><p><strong>Arch Linux</strong><span>CachyOS</span></p><small>Pacman · AUR</small></div>
+          <div><span class="distro-mark distro-mark--ubuntu">●</span><p><strong>Ubuntu</strong><span>Debian · Pop!_OS</span></p><small>APT</small></div>
+          <div><span class="distro-mark distro-mark--fedora">F</span><p><strong>Fedora</strong></p><small>DNF</small></div>
+          <div><span class="distro-mark distro-mark--suse">◆</span><p><strong>openSUSE</strong></p><small>Zypper</small></div>
+        </div>
+        <p class="early-note"><span aria-hidden="true">*</span><span data-t="earlyNote">Kelowa is in early development. Compatibility varies by distribution and desktop environment.</span></p>
+      </section>
+
+      <section class="download-section" id="download">
+        <div class="section-wrap download-layout">
+          <div class="download-copy"><p class="kicker" data-t="downloadKicker">Free · Open source · Linux</p><h2 data-t="downloadHeading">Your next favorite<br />app starts here.</h2><div class="download-actions"><a class="button button--orange" href="https://github.com/antwny/kelowa/releases/latest" target="_blank" rel="noreferrer"><span data-t="getFromReleases">Get it on GitHub Releases</span><span aria-hidden="true">↗</span></a><a class="text-link text-link--quiet" href="https://github.com/antwny/kelowa/blob/main/docs/INSTALL.md" target="_blank" rel="noreferrer"><span data-t="installationGuide">Installation guide</span><span aria-hidden="true">↗</span></a></div></div>
+          <div class="download-command"><span class="download-command__label" data-t="orInstallCommand">Or install with one command</span><div class="command-box"><code>{installCommand}</code><button class="copy-button" type="button" data-copy-command aria-label="Copy installation command"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.5"/><path d="M13 7V4.5A1.5 1.5 0 0 0 11.5 3h-7A1.5 1.5 0 0 0 3 4.5v8A1.5 1.5 0 0 0 4.5 14H7"/></svg><span data-t="copy">Copy</span></button></div><p class="copy-status" aria-live="polite" data-copy-status></p><p class="release-fallback"><span data-t="latestVersionNote">See the latest stable version on GitHub.</span> <a href="https://github.com/antwny/kelowa/releases/latest" target="_blank" rel="noreferrer">Releases ↗</a></p></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer section-wrap">
+      <div class="footer-main"><a class="brand footer-brand" href="#top"><img src={`${base}kelowa.svg`} alt="" width="34" height="34" /><span>Kelowa</span></a><p data-t="footerSlogan">One store. Beyond distributions.</p><div class="footer-social"><a href="https://www.youtube.com/@antwny" target="_blank" rel="noreferrer">YouTube ↗</a><a href="https://www.reddit.com/user/antw-ny/" target="_blank" rel="noreferrer">Reddit ↗</a><a href="https://www.paypal.com/donate/?business=antwnyab@gmail.com&amp;no_recurring=0&amp;currency_code=USD" target="_blank" rel="noreferrer">PayPal ↗</a></div></div>
+      <div class="footer-bottom"><p class="footer-signoff" data-t="footerSignoff">Made for Linux. Built for freedom.</p><span>Developed by <a href="https://github.com/antwny" target="_blank" rel="noreferrer">antwny</a></span><nav aria-label="Project links"><a href="https://github.com/antwny/kelowa/issues" target="_blank" rel="noreferrer">Issues</a><a href="https://github.com/antwny/kelowa/releases" target="_blank" rel="noreferrer">Releases</a><a href="https://github.com/antwny/kelowa/tree/main/docs" target="_blank" rel="noreferrer" data-t="documentation">Documentation</a><a href="https://github.com/antwny/kelowa/blob/main/LICENSE" target="_blank" rel="noreferrer" data-t="license">GPL-3.0-or-later</a></nav></div>
+    </footer>
+  </div>
+
+  <script>
+    const copyLabels = { en: 'Copied', es: 'Copiado' };
+    const copyError = { en: 'Could not copy. Select the command to copy it.', es: 'No se pudo copiar. Selecciona el comando para copiarlo.' };
+    const ariaLabels = {
+      language: { en: 'Change language', es: 'Cambiar idioma' },
+      theme: { en: 'Color theme', es: 'Tema de color' },
+      navigation: { en: 'Main navigation', es: 'Navegación principal' },
+      preview: { en: 'Kelowa theme preview', es: 'Vista previa del tema de Kelowa' },
+      copy: { en: 'Copy installation command', es: 'Copiar comando de instalación' },
+      screenshot: { en: 'Screenshot', es: 'Captura de pantalla' },
+      video: { en: 'Video', es: 'Vídeo' },
+    };
+    const translations: Record<string, Record<string, string>> = {
+      skip: { en: 'Skip to content', es: 'Saltar al contenido' }, navFeatures: { en: 'Features', es: 'Funciones' }, navDownload: { en: 'Download', es: 'Descargar' },
+      themeLabel: { en: 'Color theme', es: 'Tema de color' }, system: { en: 'System', es: 'Sistema' }, light: { en: 'Light', es: 'Claro' }, dark: { en: 'Dark', es: 'Oscuro' },
+      heroKicker: { en: 'A Linux app store', es: 'Una tienda de aplicaciones para Linux' }, heroLine1: { en: 'One store.', es: 'Una tienda.' }, heroLine2: { en: 'Beyond distributions.', es: 'Más allá de las distribuciones.' }, heroDescription: { en: 'Discover, install and manage Linux apps in one place.', es: 'Descubre, instala y gestiona aplicaciones Linux en un solo lugar.' },
+      downloadLinux: { en: 'Download for Linux', es: 'Descargar para Linux' }, viewGithub: { en: 'View on GitHub', es: 'Ver en GitHub' }, installInTerminal: { en: 'Install in a terminal', es: 'Instala desde la terminal' }, copy: { en: 'Copy', es: 'Copiar' }, compatibility: { en: 'Linux x86-64', es: 'Linux x86-64' }, installationGuide: { en: 'Installation guide', es: 'Guía de instalación' }, heroMediaNote: { en: 'A store built around your Linux desktop.', es: 'Una tienda pensada para tu escritorio Linux.' },
+      sourcesKicker: { en: 'One catalog, many origins', es: 'Un catálogo, muchos orígenes' }, sourcesHeading: { en: 'All your sources.<br />One experience.', es: 'Todas tus fuentes.<br />Una experiencia.' }, desktopIntegration: { en: 'Desktop integration', es: 'Integración de escritorio' }, sourceNote: { en: 'What you can install depends on each source and your system.', es: 'Las opciones de instalación dependen de cada fuente y de tu sistema.' },
+      featuresKicker: { en: 'A considered place for software', es: 'Un espacio pensado para el software' }, featuresHeading: { en: 'Find it. Know it.<br />Make it yours.', es: 'Encuéntrala. Conócela.<br />Hazla tuya.' }, featuresAside: { en: 'From a first look to an installed app, each source keeps its own path clear.', es: 'Desde el primer vistazo hasta la instalación, cada fuente mantiene claro su propio proceso.' }, discoverTitle: { en: 'A better place to begin.', es: 'Un mejor lugar para empezar.' }, discoverCopy: { en: 'Explore popular applications, trending projects and recent releases in one calm view.', es: 'Explora aplicaciones populares, proyectos en tendencia y lanzamientos recientes desde un solo lugar.' }, detailsTitle: { en: 'Know what you’re installing.', es: 'Conoce lo que vas a instalar.' }, detailsCopy: { en: 'Browse compatible software, review its details, then install from the source that provides it.', es: 'Explora software compatible, revisa sus detalles e instálalo desde la fuente que lo ofrece.' }, releaseTitle: { en: 'Go beyond the usual repos.', es: 'Ve más allá de los repositorios habituales.' }, releaseCopy: { en: 'Explore GitHub Releases and find AppImages with desktop integration. Discovery and installation follow each source’s capabilities.', es: 'Explora GitHub Releases y encuentra AppImages con integración de escritorio. El descubrimiento y la instalación dependen de cada fuente.' }, updatesTitle: { en: 'Updates, where supported.', es: 'Actualizaciones, cuando están disponibles.' }, updatesCopy: { en: 'Review supported software updates in one place. Updates remain with the package source that manages them.', es: 'Revisa las actualizaciones compatibles desde un solo lugar. Cada fuente sigue gestionando sus propios paquetes.' }, filmKicker: { en: 'A closer look', es: 'Más de cerca' }, filmHeading: { en: 'See Kelowa in motion.', es: 'Mira Kelowa en movimiento.' }, nativeTitle: { en: 'Native repositories stay native.', es: 'Los repositorios nativos siguen siendo nativos.' }, nativeCopy: { en: 'Browse packages from APT, Pacman, DNF, Zypper and AUR. Install actions depend on the backend and your distribution.', es: 'Explora paquetes de APT, Pacman, DNF, Zypper y AUR. La instalación depende del backend y de tu distribución.' },
+      customizeKicker: { en: 'Your desktop, your rules', es: 'Tu escritorio, tus reglas' }, customizeHeading: { en: 'Make it yours.', es: 'Hazla tuya.' }, customizeIntro: { en: 'A little room to make Kelowa feel at home on your desktop.', es: 'Personaliza Kelowa para que se sienta como en casa en tu escritorio.' }, optionThemes: { en: 'Light, dark and system themes', es: 'Temas claro, oscuro y del sistema' }, optionAccent: { en: 'Accent colors', es: 'Colores de acento' }, optionOpacity: { en: 'Window opacity', es: 'Opacidad de ventana' }, optionBlur: { en: 'Background blur', es: 'Desenfoque del fondo' }, optionSidebar: { en: 'Adjustable sidebar', es: 'Barra lateral ajustable' }, optionDensity: { en: 'Interface density', es: 'Densidad de interfaz' }, compositorNote: { en: 'Window effects depend on compositor support.', es: 'Los efectos de ventana dependen del compositor.' },
+      linuxKicker: { en: 'Made for Linux', es: 'Hecha para Linux' }, linuxHeading: { en: 'One home.<br />Many distributions.', es: 'Un hogar.<br />Muchas distribuciones.' }, earlyNote: { en: 'Kelowa is in early development. Compatibility varies by distribution and desktop environment.', es: 'Kelowa está en desarrollo temprano. La compatibilidad varía según la distribución y el entorno de escritorio.' },
+      downloadKicker: { en: 'Free · Open source · Linux', es: 'Gratis · Código abierto · Linux' }, downloadHeading: { en: 'Your next favorite<br />app starts here.', es: 'Tu próxima aplicación<br />favorita empieza aquí.' }, getFromReleases: { en: 'Get it on GitHub Releases', es: 'Descargar desde GitHub Releases' }, orInstallCommand: { en: 'Or install with one command', es: 'O instala con un solo comando' }, latestVersionNote: { en: 'See the latest stable version on GitHub.', es: 'Consulta la última versión estable en GitHub.' }, footerSlogan: { en: 'One store. Beyond distributions.', es: 'Una tienda. Más allá de las distribuciones.' }, footerSignoff: { en: 'Made for Linux. Built for freedom.', es: 'Hecha para Linux. Construida en libertad.' }, documentation: { en: 'Documentation', es: 'Documentación' }, license: { en: 'GPL-3.0-or-later', es: 'GPL-3.0-or-later' },
+    };
+
+    const root = document.documentElement;
+    const languageButton = document.querySelector<HTMLButtonElement>('.language-toggle');
+    const themeSelect = document.querySelector<HTMLSelectElement>('#theme-select');
+    const applyLanguage = (language: 'en' | 'es') => {
+      root.dataset.locale = language;
+      root.lang = language;
+      try { localStorage.setItem('kelowa-language', language); } catch {}
+      document.querySelectorAll<HTMLElement>('[data-t]').forEach((el) => {
+        const value = translations[el.dataset.t || '']?.[language];
+        if (value) el.innerHTML = value;
+      });
+      document.querySelectorAll<HTMLElement>('[data-media-frame]').forEach((frame) => {
+        const title = frame.querySelector<HTMLElement>('[data-media-title]');
+        const kind = frame.querySelector<HTMLElement>('[data-media-kind-label]');
+        if (title) title.textContent = frame.dataset[language === 'es' ? 'mediaTitleEs' : 'mediaTitleEn'] || '';
+        if (kind) kind.textContent = ariaLabels[frame.dataset.mediaKind === 'video' ? 'video' : 'screenshot'][language];
+      });
+      document.querySelector('.primary-nav')?.setAttribute('aria-label', ariaLabels.navigation[language]);
+      document.querySelector('.theme-preview-area [role="group"]')?.setAttribute('aria-label', ariaLabels.preview[language]);
+      themeSelect?.setAttribute('aria-label', ariaLabels.theme[language]);
+      document.querySelectorAll<HTMLButtonElement>('[data-copy-command]').forEach((button) => button.setAttribute('aria-label', ariaLabels.copy[language]));
+      languageButton?.setAttribute('aria-label', ariaLabels.language[language]);
+      languageButton?.setAttribute('aria-pressed', String(language === 'es'));
+      document.querySelectorAll('[data-language-option]').forEach((item) => item.classList.toggle('is-active', item.getAttribute('data-language-option') === language));
+      document.querySelectorAll<HTMLElement>('[data-copy-status]').forEach((status) => { status.textContent = ''; });
+    };
+    const applyTheme = (choice: string) => {
+      const mode = choice === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : choice;
+      root.dataset.theme = mode;
+      root.dataset.themeMode = choice;
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'light' ? '#FFFFFF' : '#111111');
+      try { localStorage.setItem('kelowa-theme', choice); } catch {}
+    };
+
+    applyLanguage(root.dataset.locale === 'es' ? 'es' : 'en');
+    if (themeSelect) {
+      themeSelect.value = root.dataset.themeMode || 'system';
+      themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
+    }
+    languageButton?.addEventListener('click', () => applyLanguage(root.dataset.locale === 'es' ? 'en' : 'es'));
+    matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+      if ((localStorage.getItem('kelowa-theme') || 'system') === 'system') applyTheme('system');
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-copy-command]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const command = button.closest('.command-box')?.querySelector('code')?.textContent?.trim();
+        const language = root.dataset.locale === 'es' ? 'es' : 'en';
+        const status = button.closest('.download-command, .hero-install')?.querySelector<HTMLElement>('[data-copy-status]');
+        if (!command || !status) return;
+        try {
+          await navigator.clipboard.writeText(command);
+          status.textContent = copyLabels[language];
+          button.classList.add('is-copied');
+          window.setTimeout(() => button.classList.remove('is-copied'), 1200);
+        } catch { status.textContent = copyError[language]; }
+      });
+    });
+
+    const previewButtons = document.querySelectorAll<HTMLButtonElement>('[data-preview-theme]');
+    previewButtons.forEach((button) => button.addEventListener('click', () => {
+      const selected = button.dataset.previewTheme;
+      previewButtons.forEach((control) => {
+        const active = control === button;
+        control.classList.toggle('is-active', active);
+        control.setAttribute('aria-pressed', String(active));
+      });
+      document.querySelectorAll<HTMLElement>('[data-theme-preview]').forEach((panel) => {
+        const active = panel.dataset.themePreview === selected;
+        panel.hidden = !active;
+        panel.classList.toggle('is-active', active);
+      });
+    }));
+
+    const revealItems = document.querySelectorAll<HTMLElement>('.feature-row, .native-note, .customize-layout, .compat-section, .download-layout');
+    if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const observer = new IntersectionObserver((entries) => entries.forEach((entry) => {
+        if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); }
+      }), { threshold: 0.12 });
+      revealItems.forEach((item) => { item.classList.add('will-reveal'); observer.observe(item); });
+    }
+  </script>
+</SiteLayout>
