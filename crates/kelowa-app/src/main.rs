@@ -12,17 +12,69 @@ mod ui;
 mod updater;
 
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Bounds, Styled, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, application, point, px, size,
+};
 use kelowa_backends::github::GitHubClient;
 use kelowa_core::{Paths, Settings};
 use kelowa_database::Database;
 
 use crate::app::KelowaApp;
-use crate::services::{Services, event_channel};
+use crate::services::{AppEvent, Services, event_channel};
+
+#[cfg(unix)]
+fn forward_local_files(socket: &Path, files: &[std::path::PathBuf]) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    for file in files {
+        let path = file.as_os_str().as_bytes();
+        if path.is_empty() || path.len() > 4096 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "file path is too long",
+            ));
+        }
+        let mut stream = std::os::unix::net::UnixStream::connect(socket)?;
+        stream.write_all(path)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn listen_for_local_files(socket: &Path, tx: async_channel::Sender<AppEvent>) -> io::Result<()> {
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    if let Ok(metadata) = std::fs::symlink_metadata(socket) {
+        if !metadata.file_type().is_socket() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "instance socket path is occupied",
+            ));
+        }
+        std::fs::remove_file(socket)?;
+    }
+    let listener = std::os::unix::net::UnixListener::bind(socket)?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(stream) = connection else { continue };
+            let mut bytes = Vec::new();
+            if stream.take(4097).read_to_end(&mut bytes).is_err()
+                || bytes.is_empty()
+                || bytes.len() > 4096
+            {
+                continue;
+            }
+            let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes));
+            let _ = tx.send_blocking(AppEvent::OpenLocalFile(path));
+        }
+    });
+    Ok(())
+}
 
 /// The Tokio runtime lives for the whole process. It owns its own worker
 /// threads, so blocking package-manager calls never touch the UI thread.
@@ -101,8 +153,10 @@ fn existing_instance_running(_executable: &Path) -> bool {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    let mut local_files = Vec::new();
+    match first.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("--version" | "-V") => {
             println!("Kelowa {}", env!("CARGO_PKG_VERSION"));
             return;
@@ -126,15 +180,39 @@ fn main() {
         }
         Some("--help" | "-h") => {
             println!(
-                "Kelowa Store\n\nUsage: kelowa [--version | --update | --uninstall]\n\n--version    Print the installed version\n--update     Download and safely install the latest stable GitHub release\n--uninstall  Remove this user installation (keeps settings and application data)"
+                "Kelowa Store\n\nUsage: kelowa [--version | --update | --uninstall | --install-file FILE...]\n\n--install-file  Review and install local AppImage, Flatpak, DEB, RPM or Pacman files\n--version       Print the installed version\n--update        Download and safely install the latest stable GitHub release\n--uninstall     Remove this user installation (keeps settings and application data)"
             );
             return;
+        }
+        Some("--install-file") => local_files.extend(args.map(std::path::PathBuf::from)),
+        Some(other) if !other.starts_with('-') => {
+            local_files.push(std::path::PathBuf::from(other));
+            local_files.extend(args.map(std::path::PathBuf::from));
         }
         Some(other) => {
             eprintln!("kelowa: unknown option {other}; use --help");
             std::process::exit(2);
         }
+        None if first.is_some() => {
+            local_files.push(std::path::PathBuf::from(first.clone().unwrap()));
+            local_files.extend(args.map(std::path::PathBuf::from));
+        }
         None => {}
+    }
+    if first.as_deref().and_then(std::ffi::OsStr::to_str) == Some("--install-file")
+        && local_files.is_empty()
+    {
+        eprintln!("kelowa: --install-file needs a file path");
+        std::process::exit(2);
+    }
+    for file in &mut local_files {
+        *file = match file.canonicalize() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("kelowa: {}: {error}", file.display());
+                std::process::exit(2);
+            }
+        };
     }
     #[cfg(unix)]
     if rustix::process::geteuid().is_root() {
@@ -154,10 +232,19 @@ fn main() {
         eprintln!("kelowa: could not create application directories: {error}");
         std::process::exit(1);
     }
+    let socket_path = paths.app_config_dir().join("instance.sock");
     let _instance_lock =
         match acquire_single_instance(&paths.app_config_dir().join("instance.lock")) {
             Ok(Some(lock)) => lock,
             Ok(None) => {
+                #[cfg(unix)]
+                if !local_files.is_empty() {
+                    if let Err(error) = forward_local_files(&socket_path, &local_files) {
+                        eprintln!("kelowa: could not send file to the open window: {error}");
+                        std::process::exit(1);
+                    }
+                    return;
+                }
                 eprintln!("kelowa: another window is already running for this user");
                 return;
             }
@@ -185,6 +272,14 @@ fn main() {
     };
 
     let (events_tx, events_rx) = event_channel();
+    #[cfg(unix)]
+    if let Err(error) = listen_for_local_files(&socket_path, events_tx.clone()) {
+        eprintln!("kelowa: could not open file handoff socket: {error}");
+        std::process::exit(1);
+    }
+    for file in local_files {
+        let _ = events_tx.try_send(AppEvent::OpenLocalFile(file));
+    }
     let services = Arc::new(Services::new(
         paths.clone(),
         database,
@@ -253,4 +348,23 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forwards_a_file_to_the_running_instance() {
+        let temp = tempfile::tempdir().unwrap();
+        let socket = temp.path().join("instance.sock");
+        let (tx, rx) = async_channel::bounded(2);
+        listen_for_local_files(&socket, tx).unwrap();
+        let path = temp.path().join("My App.AppImage");
+        forward_local_files(&socket, std::slice::from_ref(&path)).unwrap();
+        match rx.recv_blocking().unwrap() {
+            AppEvent::OpenLocalFile(received) => assert_eq!(received, path),
+            _ => panic!("unexpected handoff event"),
+        }
+    }
 }

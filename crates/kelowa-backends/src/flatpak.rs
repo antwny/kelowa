@@ -88,12 +88,15 @@ impl FlatpakBackend {
                 continue;
             }
             let app_id = columns[0].to_string();
+            let scope = columns.get(5).copied().unwrap_or("system").trim();
+            let scope = if scope.is_empty() { "system" } else { scope };
             apps.push(InstalledApp {
-                key: format!("flatpak:{app_id}"),
+                key: format!("flatpak:{scope}:{app_id}"),
                 app_id: app_id.clone(),
                 name: columns.get(1).unwrap_or(&"").to_string(),
                 version: columns.get(2).unwrap_or(&"").to_string(),
                 backend: Backend::Flatpak,
+                scope: Some(scope.to_string()),
                 package: app_id,
                 size: columns.get(6).and_then(|s| parse_flatpak_size(s)),
                 icon: IconRef::None,
@@ -105,50 +108,55 @@ impl FlatpakBackend {
     }
 
     pub async fn updates(&self) -> Result<Vec<Update>> {
-        let installed = self.installed().await.unwrap_or_default();
-        let by_id: HashMap<String, InstalledApp> = installed
-            .into_iter()
-            .map(|app| (app.app_id.clone(), app))
-            .collect();
-        let output = CommandSpec::new("flatpak")
-            .args([
-                "remote-ls",
-                "--updates",
-                "--app",
-                "--columns=application,version,branch,origin,size",
-            ])
-            .timeout(Duration::from_secs(60))
-            .output()
-            .await?;
-        if !output.success() {
-            // An empty or failing update check is not fatal; report nothing.
-            return Ok(Vec::new());
+        let installed = self.installed().await?;
+        let mut by_scope: HashMap<String, HashMap<String, InstalledApp>> = HashMap::new();
+        for app in installed {
+            let scope = app.scope.clone().unwrap_or_else(|| "system".into());
+            by_scope
+                .entry(scope)
+                .or_default()
+                .insert(app.app_id.clone(), app);
         }
         let mut updates = Vec::new();
-        for line in output.stdout.lines() {
-            let columns: Vec<&str> = line.split('\t').collect();
-            if columns.len() < 2 || columns[0].is_empty() {
-                continue;
+        for (scope, apps) in by_scope {
+            let output = CommandSpec::new("flatpak")
+                .args([
+                    "remote-ls",
+                    &scope_arg(&scope)?,
+                    "--updates",
+                    "--app",
+                    "--columns=application,version,branch,origin,download-size",
+                ])
+                .timeout(Duration::from_secs(60))
+                .output()
+                .await?
+                .require_success("flatpak remote-ls --updates")?;
+            for line in output.stdout.lines() {
+                let columns: Vec<&str> = line.split('\t').collect();
+                if columns.len() < 2 || columns[0].is_empty() {
+                    continue;
+                }
+                let app_id = columns[0].to_string();
+                let Some(current) = apps.get(&app_id) else {
+                    continue;
+                };
+                let new_version = columns[1].to_string();
+                if current.version == new_version {
+                    continue;
+                }
+                updates.push(Update {
+                    key: format!("flatpak:{scope}:{app_id}"),
+                    app_id: app_id.clone(),
+                    name: current.name.clone(),
+                    backend: Backend::Flatpak,
+                    scope: Some(scope.clone()),
+                    package: app_id.clone(),
+                    current_version: current.version.clone(),
+                    new_version: new_version.clone(),
+                    size: columns.get(4).and_then(|value| parse_flatpak_size(value)),
+                    icon: IconRef::None,
+                });
             }
-            let app_id = columns[0].to_string();
-            let new_version = columns[1].to_string();
-            let current = by_id.get(&app_id);
-            if current.map(|c| c.version == new_version).unwrap_or(false) {
-                continue;
-            }
-            updates.push(Update {
-                key: format!("flatpak:{app_id}"),
-                app_id: app_id.clone(),
-                name: current
-                    .map(|c| c.name.clone())
-                    .unwrap_or_else(|| app_id.clone()),
-                backend: Backend::Flatpak,
-                package: app_id,
-                current_version: current.map(|c| c.version.clone()).unwrap_or_default(),
-                new_version,
-                size: columns.get(4).and_then(|s| parse_flatpak_size(s)),
-                icon: IconRef::None,
-            });
         }
         Ok(updates)
     }
@@ -290,13 +298,19 @@ impl FlatpakBackend {
     pub async fn uninstall(
         &self,
         app_id: &str,
+        scope: Option<&str>,
         cancel: &CancelToken,
         mut progress: impl FnMut(ProgressEvent) + Send,
     ) -> Result<()> {
         validate_id(app_id)?;
+        let scope = scope.map(scope_arg).transpose()?;
         progress(ProgressEvent::Stage(format!("Removing {app_id}")));
-        let output = CommandSpec::new("flatpak")
-            .args(["uninstall", "--noninteractive", "-y", app_id])
+        let mut command = CommandSpec::new("flatpak").arg("uninstall");
+        if let Some(scope) = scope {
+            command = command.arg(scope);
+        }
+        let output = command
+            .args(["--noninteractive", "-y", app_id])
             .timeout(Duration::from_secs(60 * 10))
             .stream(cancel, |line| {
                 progress(ProgressEvent::Log(line.trim().to_string()));
@@ -310,13 +324,19 @@ impl FlatpakBackend {
     pub async fn update(
         &self,
         app_id: &str,
+        scope: Option<&str>,
         cancel: &CancelToken,
         mut progress: impl FnMut(ProgressEvent) + Send,
     ) -> Result<()> {
         validate_id(app_id)?;
+        let scope = scope.map(scope_arg).transpose()?;
         progress(ProgressEvent::Stage(format!("Updating {app_id}")));
-        let output = CommandSpec::new("flatpak")
-            .args(["update", "--noninteractive", "-y", app_id])
+        let mut command = CommandSpec::new("flatpak").arg("update");
+        if let Some(scope) = scope {
+            command = command.arg(scope);
+        }
+        let output = command
+            .args(["--noninteractive", "-y", app_id])
             .timeout(Duration::from_secs(60 * 30))
             .stream(cancel, |line| {
                 if let Some(fraction) = parse_percent(line) {
@@ -367,6 +387,22 @@ fn validate_id(id: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::InvalidId(id.to_string()))
+    }
+}
+
+fn scope_arg(scope: &str) -> Result<String> {
+    match scope {
+        "user" => Ok("--user".into()),
+        "system" => Ok("--system".into()),
+        name if !name.is_empty()
+            && name.len() <= 100
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')) =>
+        {
+            Ok(format!("--installation={name}"))
+        }
+        _ => Err(Error::InvalidId(scope.into())),
     }
 }
 

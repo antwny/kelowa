@@ -7,8 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 kelowa-core.workspace = true
-kelowa-database.workspace = true
-anyhow.workspace = true
 flate2.workspace = true
 quick-xml.workspace = true
 serde.workspace = true

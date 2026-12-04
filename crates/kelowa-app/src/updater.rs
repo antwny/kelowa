@@ -349,6 +349,7 @@ fn validate_archive(archive: &Path) -> Result<(), String> {
         "io.github.antwny.Kelowa.svg",
         "io.github.antwny.Kelowa.desktop",
         "io.github.antwny.Kelowa.metainfo.xml",
+        "io.github.antwny.Kelowa.xml",
     ];
     let names = String::from_utf8_lossy(&listing.stdout);
     let mut found_binary = false;
@@ -562,6 +563,7 @@ fn uninstall_files(binary: &Path) -> Result<(), String> {
         data_home.join("applications/io.github.antwny.Kelowa.desktop"),
         data_home.join("icons/hicolor/scalable/apps/io.github.antwny.Kelowa.svg"),
         data_home.join("metainfo/io.github.antwny.Kelowa.metainfo.xml"),
+        data_home.join("mime/packages/io.github.antwny.Kelowa.xml"),
     ];
     for path in files {
         match fs::remove_file(&path) {

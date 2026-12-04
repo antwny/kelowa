@@ -1,0 +1,173 @@
+//! Installed application and update refresh by source.
+
+use super::*;
+
+impl Services {
+    /// Rebuilds the installed and updates lists from every available source.
+    pub async fn refresh_state(self: &Arc<Self>) {
+        let installed = self.collect_installed().await;
+        if let Err(error) = self.db.replace_installed(&installed) {
+            tracing::warn!(%error, "cannot persist installed applications");
+            let _ = self
+                .tx
+                .send(AppEvent::Toast {
+                    ok: false,
+                    message: error.user_message(),
+                })
+                .await;
+        }
+        let _ = self.tx.send(AppEvent::Installed(installed.clone())).await;
+        let updates = self.collect_updates(&installed).await;
+        if let Err(error) = self.db.replace_updates(&updates) {
+            tracing::warn!(%error, "cannot persist available updates");
+            let _ = self
+                .tx
+                .send(AppEvent::Toast {
+                    ok: false,
+                    message: error.user_message(),
+                })
+                .await;
+        }
+        let _ = self.tx.send(AppEvent::Updates(updates)).await;
+    }
+
+    async fn collect_installed(&self) -> Vec<InstalledApp> {
+        let mut map: HashMap<String, InstalledApp> = HashMap::new();
+        let mut flatpak_launchers: HashMap<String, InstalledApp> = HashMap::new();
+        for entry in kelowa_desktop::scan_desktop_entries()
+            .into_iter()
+            .filter(|entry| entry.is_visible())
+        {
+            let mut app = entry.to_installed();
+            app.icon = icon_for_desktop_entry(&entry);
+            app.summary = entry.comment.clone();
+            if app.backend == Backend::Flatpak {
+                flatpak_launchers.insert(app.app_id.clone(), app);
+            } else {
+                map.insert(app.key.clone(), app);
+            }
+        }
+
+        let flatpak = FlatpakBackend::new(self.remote_name());
+        if FlatpakBackend::available() {
+            match flatpak.installed().await {
+                Ok(apps) => {
+                    for mut app in apps {
+                        if let Some(launcher) = flatpak_launchers.get(&app.app_id) {
+                            app.summary = launcher.summary.clone();
+                            app.icon = launcher.icon.clone();
+                        } else {
+                            app.icon = kelowa_catalog::icons::system_icon(&app.app_id)
+                                .map(|p| IconRef::Local(p.to_string_lossy().into_owned()))
+                                .unwrap_or(IconRef::None);
+                        }
+                        map.insert(app.key.clone(), app);
+                    }
+                    flatpak_launchers.retain(|app_id, _| {
+                        !map.values()
+                            .any(|app| app.backend == Backend::Flatpak && app.app_id == *app_id)
+                    });
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "cannot list installed Flatpaks");
+                    if let Ok(previous) = self.db.installed() {
+                        for app in previous
+                            .into_iter()
+                            .filter(|app| app.backend == Backend::Flatpak)
+                        {
+                            map.insert(app.key.clone(), app);
+                        }
+                    }
+                    let _ = self
+                        .tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: error.user_message(),
+                        })
+                        .await;
+                }
+            }
+        }
+        for launcher in flatpak_launchers.into_values() {
+            map.insert(launcher.key.clone(), launcher);
+        }
+
+        let mut out: Vec<InstalledApp> = map.into_values().collect();
+        out.sort_by_key(|a| a.name.to_lowercase());
+        out
+    }
+
+    async fn collect_updates(&self, installed: &[InstalledApp]) -> Vec<Update> {
+        let previous = self.db.updates().unwrap_or_default();
+        let preferred_native = self
+            .system
+            .lock()
+            .ok()
+            .and_then(|system| system.as_ref().and_then(SystemInfo::native_backend));
+        let mut jobs = tokio::task::JoinSet::new();
+        let settings = self.settings();
+        if settings.source_enabled(Backend::Flatpak) && FlatpakBackend::available() {
+            let backend = FlatpakBackend::new(self.remote_name());
+            jobs.spawn(async move {
+                (
+                    Backend::Flatpak,
+                    tokio::time::timeout(Duration::from_secs(65), backend.updates()).await,
+                )
+            });
+        }
+        for adapter in native::ADAPTERS.into_iter().filter(|adapter| {
+            Some(adapter.source()) == preferred_native
+                && settings.source_enabled(adapter.source())
+                && adapter.available()
+        }) {
+            jobs.spawn(async move {
+                (
+                    adapter.source(),
+                    tokio::time::timeout(Duration::from_secs(65), adapter.updates()).await,
+                )
+            });
+        }
+        let mut updates = Vec::new();
+        while let Some(result) = jobs.join_next().await {
+            match result {
+                Ok((source, Ok(Ok(mut list)))) => {
+                    if source == Backend::Flatpak {
+                        for update in &mut list {
+                            if let Some(app) = installed.iter().find(|app| {
+                                app.backend == Backend::Flatpak
+                                    && app.app_id == update.app_id
+                                    && app.scope == update.scope
+                            }) {
+                                update.name = app.name.clone();
+                                update.icon = app.icon.clone();
+                            }
+                        }
+                    }
+                    updates.extend(list);
+                }
+                result => {
+                    if let Ok((source, _)) = &result {
+                        updates.extend(
+                            previous
+                                .iter()
+                                .filter(|update| update.backend == *source)
+                                .cloned(),
+                        );
+                    }
+                    let message = match result {
+                        Ok((source, Ok(Err(error)))) => {
+                            format!("{source}: {}", error.user_message())
+                        }
+                        Ok((source, Err(_))) => format!("{source}: update check timed out"),
+                        Err(error) => format!("Update check task failed: {error}"),
+                        _ => unreachable!(),
+                    };
+                    tracing::warn!(%message, "cannot collect updates");
+                    let _ = self.tx.send(AppEvent::Toast { ok: false, message }).await;
+                }
+            }
+        }
+        updates.sort_by_key(|a| a.name.to_lowercase());
+        updates
+    }
+}

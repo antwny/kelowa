@@ -2,7 +2,7 @@
 
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use kelowa_desktop::effects::{Capabilities, Target};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,6 +47,26 @@ pub enum Page {
     /// A full application page opened from any catalogue card. It is not a
     /// sidebar destination because it always has an application context.
     Details,
+}
+
+#[derive(Clone)]
+struct NavigationState {
+    page: Page,
+    selected: Option<AppEntry>,
+    github_repo: Option<String>,
+    category: Option<String>,
+    search_query: String,
+}
+
+impl NavigationState {
+    fn same_place(&self, other: &Self) -> bool {
+        self.page == other.page
+            && self.selected.as_ref().map(|entry| &entry.key)
+                == other.selected.as_ref().map(|entry| &entry.key)
+            && self.github_repo == other.github_repo
+            && self.category == other.category
+            && self.search_query == other.search_query
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +232,7 @@ fn sonora_panel_icon(open: bool, size: f32, tint: Hsla) -> Icon {
 
 pub struct OperationState {
     pub id: u64,
+    pub key: String,
     pub label: String,
     pub message: String,
     pub fraction: Option<f32>,
@@ -311,6 +332,8 @@ pub(crate) enum ConfirmAction {
         release: Box<Release>,
         name: String,
     },
+    LocalFile(PathBuf),
+    DeleteDownloads,
     CloseAfterOperation,
 }
 
@@ -323,6 +346,10 @@ pub(crate) struct Confirmation {
 
 pub struct KelowaApp {
     pub(crate) services: Arc<Services>,
+    navigation_back: Vec<NavigationState>,
+    navigation_forward: Vec<NavigationState>,
+    history_restoring: bool,
+    pending_local_files: VecDeque<PathBuf>,
     pub(crate) settings: Settings,
     pub(crate) settings_appearance: bool,
     pub(crate) page: Page,
@@ -407,6 +434,7 @@ pub struct KelowaApp {
     pub(crate) search_input: Entity<InputState>,
     pub(crate) search_query: String,
     pub(crate) search_results: Vec<AppEntry>,
+    pub(crate) search_local_error: Option<String>,
     pub(crate) search_github_results: Vec<Repo>,
     pub(crate) search_github_error: Option<String>,
     pub(crate) search_github_loading: bool,
@@ -420,6 +448,8 @@ pub struct KelowaApp {
     pub(crate) category_entries: Vec<AppEntry>,
     pub(crate) category_sort: CategorySort,
     pub(crate) category_loading: bool,
+    pub(crate) category_generation: u64,
+    pub(crate) category_error: Option<String>,
     pub(crate) icons: HashMap<String, PathBuf>,
     pub(crate) screenshots: HashMap<String, Vec<PathBuf>>,
     flathub_stats: HashMap<String, u64>,
@@ -584,6 +614,10 @@ impl KelowaApp {
 
         let mut app = Self {
             services,
+            navigation_back: Vec::new(),
+            navigation_forward: Vec::new(),
+            history_restoring: false,
+            pending_local_files: VecDeque::new(),
             settings,
             settings_appearance: false,
             page,
@@ -675,6 +709,7 @@ impl KelowaApp {
             search_input,
             search_query: String::new(),
             search_results: Vec::new(),
+            search_local_error: None,
             search_github_results: Vec::new(),
             search_github_error: None,
             search_github_loading: false,
@@ -687,6 +722,8 @@ impl KelowaApp {
             category_entries: Vec::new(),
             category_sort: CategorySort::Name,
             category_loading: false,
+            category_generation: 0,
+            category_error: None,
             icons: HashMap::new(),
             screenshots: HashMap::new(),
             flathub_stats: HashMap::new(),
@@ -907,6 +944,7 @@ impl KelowaApp {
 
     pub(crate) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         match event {
+            AppEvent::OpenLocalFile(path) => self.enqueue_local_file(path, cx),
             AppEvent::WindowEffects(caps) => self.capabilities = caps,
             AppEvent::CatalogProgress(message) => {
                 self.catalog_loading = Some(message);
@@ -1023,14 +1061,16 @@ impl KelowaApp {
                 results,
             } => {
                 if generation == self.search_generation {
-                    self.search_results = results;
-                    // Catalogue cards render their icon from the local cache.
-                    // Without this warm-up every result fell back to a
-                    // monogram because only the "recently updated" list was
-                    // ever prefetched.
-                    let visible: Vec<AppEntry> =
-                        self.search_results.iter().take(48).cloned().collect();
-                    self.services.fetch_icons(visible);
+                    match results {
+                        Ok(results) => {
+                            self.search_local_error = None;
+                            self.search_results = results;
+                            let visible: Vec<AppEntry> =
+                                self.search_results.iter().take(48).cloned().collect();
+                            self.services.fetch_icons(visible);
+                        }
+                        Err(error) => self.search_local_error = Some(error),
+                    }
                 }
             }
             AppEvent::GithubSearch {
@@ -1058,13 +1098,25 @@ impl KelowaApp {
                     }
                 }
             }
-            AppEvent::Category { name, entries } => {
-                if self.category.as_deref() == Some(name.as_str()) {
-                    self.category_entries = entries;
+            AppEvent::Category {
+                generation,
+                name,
+                result,
+            } => {
+                if generation == self.category_generation
+                    && self.category.as_deref() == Some(name.as_str())
+                {
                     self.category_loading = false;
-                    let visible: Vec<AppEntry> =
-                        self.category_entries.iter().take(48).cloned().collect();
-                    self.services.fetch_icons(visible);
+                    match result {
+                        Ok(entries) => {
+                            self.category_error = None;
+                            self.category_entries = entries;
+                            let visible: Vec<AppEntry> =
+                                self.category_entries.iter().take(48).cloned().collect();
+                            self.services.fetch_icons(visible);
+                        }
+                        Err(error) => self.category_error = Some(error),
+                    }
                 }
             }
             AppEvent::AurSearch(generation, result) => {
@@ -1171,7 +1223,7 @@ impl KelowaApp {
                     self.github_icons.insert(repo, path);
                 }
             }
-            AppEvent::OperationStarted { id, label } => {
+            AppEvent::OperationStarted { id, key, label } => {
                 self.operation_queue.retain(|operation| operation.id != id);
                 if label == "Updating Kelowa" {
                     self.about_update_status = Some((
@@ -1185,6 +1237,7 @@ impl KelowaApp {
                 }
                 self.operation = Some(OperationState {
                     id,
+                    key,
                     label,
                     message: "Starting".into(),
                     fraction: None,
@@ -1193,9 +1246,10 @@ impl KelowaApp {
                     ok: true,
                 });
             }
-            AppEvent::OperationQueued { id, label } => {
+            AppEvent::OperationQueued { id, key, label } => {
                 self.operation_queue.push(OperationState {
                     id,
+                    key,
                     label,
                     message: if self.settings.language == "es" {
                         "En espera".into()
@@ -1483,11 +1537,108 @@ impl KelowaApp {
         cx.notify();
     }
 
+    fn navigation_state(&self) -> NavigationState {
+        NavigationState {
+            page: self.page,
+            selected: self.selected.clone(),
+            github_repo: self.github_repo.clone(),
+            category: self.category.clone(),
+            search_query: self.search_query.clone(),
+        }
+    }
+
+    pub(crate) fn remember_navigation(&mut self) {
+        if self.history_restoring {
+            return;
+        }
+        let current = self.navigation_state();
+        if self
+            .navigation_back
+            .last()
+            .is_none_or(|previous| !previous.same_place(&current))
+        {
+            self.navigation_back.push(current);
+            if self.navigation_back.len() > 100 {
+                self.navigation_back.remove(0);
+            }
+        }
+        self.navigation_forward.clear();
+    }
+
+    fn restore_navigation(
+        &mut self,
+        state: NavigationState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.history_restoring = true;
+        self.selected = state.selected;
+        self.github_repo = state.github_repo.clone();
+        self.category = state.category;
+        self.search_query = state.search_query.clone();
+        self.search_input.update(cx, |input, cx| {
+            input.set_value(&state.search_query, window, cx)
+        });
+        self.switch_page_raw(state.page);
+        self.history_restoring = false;
+        if state.page == Page::Explore && state.search_query.chars().count() >= 2 {
+            let generation = self.services.next_generation();
+            self.search_generation = generation;
+            self.services.search(state.search_query, generation);
+        }
+        if state.page == Page::Github
+            && let Some(repo) = state.github_repo
+        {
+            self.github_loading = true;
+            self.github_generation = self.github_generation.wrapping_add(1);
+            self.services
+                .github_release(repo.clone(), self.github_generation);
+            self.request_readme(repo);
+        }
+        if state.page == Page::Downloads {
+            self.services.load_downloads();
+            self.services.load_operation_history();
+        }
+        if state.page == Page::Categories
+            && let Some(category) = self.category.clone()
+        {
+            self.category_loading = true;
+            self.category_error = None;
+            self.category_generation = self.services.next_generation();
+            self.services
+                .load_category(category, self.category_generation);
+        }
+        if state.page != Page::Details && state.page != Page::Explore {
+            self.settings.last_page = state.page.id().to_string();
+            self.save_preferences();
+        }
+        cx.notify();
+    }
+
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self.navigation_back.pop() {
+            self.navigation_forward.push(self.navigation_state());
+            self.restore_navigation(previous, window, cx);
+        }
+    }
+
+    fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next) = self.navigation_forward.pop() {
+            self.navigation_back.push(self.navigation_state());
+            self.restore_navigation(next, window, cx);
+        }
+    }
+
     fn switch_page(&mut self, page: Page) {
         if self.page != page {
-            self.page_scroll.set_offset(point(px(0.), px(0.)));
-            self.page = page;
+            self.remember_navigation();
+            self.switch_page_raw(page);
         }
+    }
+
+    fn switch_page_raw(&mut self, page: Page) {
+        self.page_scroll.set_offset(point(px(0.), px(0.)));
+        self.page = page;
     }
 
     fn align_discover_carousels(&mut self, pause: bool) {
@@ -1518,10 +1669,10 @@ impl KelowaApp {
     }
 
     pub(crate) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_page(page, cx);
         self.search_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.search_query.clear();
-        self.set_page(page, cx);
     }
 
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1571,6 +1722,7 @@ impl KelowaApp {
     }
 
     pub(crate) fn select(&mut self, entry: AppEntry, cx: &mut Context<Self>) {
+        self.remember_navigation();
         if self.page != Page::Details {
             self.detail_origin = self.page;
         }
@@ -1614,7 +1766,7 @@ impl KelowaApp {
         self.expanded_screenshot = None;
         self.preview_images.clear();
         self.description_expanded = false;
-        self.switch_page(Page::Details);
+        self.switch_page_raw(Page::Details);
         cx.notify();
     }
 
@@ -1763,10 +1915,6 @@ impl KelowaApp {
         cx.notify();
     }
 
-    pub(crate) fn is_installed(&self, app_id: &str) -> bool {
-        self.installed.iter().any(|app| app.app_id == app_id)
-    }
-
     pub(crate) fn flatpak_remote_ready(&self, remote: Option<&str>) -> bool {
         let Some(system) = self.system.as_ref() else {
             return false;
@@ -1786,6 +1934,18 @@ impl KelowaApp {
 
     pub(crate) fn installed_for(&self, app_id: &str) -> Option<&InstalledApp> {
         self.installed.iter().find(|app| app.app_id == app_id)
+    }
+
+    pub(crate) fn installed_for_entry(&self, entry: &AppEntry) -> Option<&InstalledApp> {
+        self.installed
+            .iter()
+            .filter(|app| app.app_id == entry.app_id && app.backend == entry.backend)
+            .filter(|app| {
+                entry.backend == Backend::Flatpak
+                    || entry.backend == Backend::AppImage
+                    || app.package == entry.package
+            })
+            .min_by_key(|app| app.scope.as_deref() != Some("user"))
     }
 
     pub(crate) fn catalog_entry_for_installed(&self, installed: &InstalledApp) -> Option<AppEntry> {
@@ -1854,19 +2014,26 @@ impl KelowaApp {
 
     fn on_search_changed(&mut self, cx: &mut Context<Self>) {
         let query = self.search_input.read(cx).value().to_string();
+        if query == self.search_query {
+            return;
+        }
+        let previous_query = self.search_query.clone();
         self.aur_results.clear();
         self.aur_status = None;
         self.search_query = query.clone();
         let trimmed = query.trim().to_string();
         if trimmed.chars().count() < 2 {
             self.search_results.clear();
+            self.search_local_error = None;
             self.search_github_results.clear();
             self.search_github_error = None;
             self.search_github_loading = false;
             self.apt_results.clear();
             self.search_generation = 0;
             if self.page == Page::Explore {
+                self.search_query = previous_query;
                 self.set_page(Page::Discover, cx);
+                self.search_query = query;
             }
             cx.notify();
             return;
@@ -1877,6 +2044,7 @@ impl KelowaApp {
         let generation = self.services.next_generation();
         self.search_generation = generation;
         self.search_github_results.clear();
+        self.search_local_error = None;
         self.search_github_error = None;
         self.search_github_loading = self.settings.source_enabled(Backend::GitHub);
         cx.spawn(async move |this, cx| {
@@ -1899,6 +2067,9 @@ impl KelowaApp {
         if trimmed.is_empty() {
             return;
         }
+        if self.github_repo.is_some() {
+            self.remember_navigation();
+        }
         self.github_loading = true;
         self.github_error = None;
         self.github_release = None;
@@ -1911,10 +2082,11 @@ impl KelowaApp {
     }
 
     pub(crate) fn open_release(&mut self, repo: String, cx: &mut Context<Self>) {
+        self.remember_navigation();
         if self.page != Page::Github {
             self.github_origin = self.page;
         }
-        self.switch_page(Page::Github);
+        self.switch_page_raw(Page::Github);
         self.github_loading = true;
         self.github_error = None;
         self.github_release = None;
@@ -1965,6 +2137,127 @@ impl KelowaApp {
         cx.notify();
     }
 
+    pub(crate) fn enqueue_local_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.pending_local_files.push_back(path);
+        self.show_next_local_file(cx);
+    }
+
+    fn show_next_local_file(&mut self, cx: &mut Context<Self>) {
+        if self.confirmation.is_some() {
+            return;
+        }
+        while let Some(path) = self.pending_local_files.pop_front() {
+            match self.services.inspect_local_file(&path) {
+                Ok((path, kind, size)) => {
+                    let name = path
+                        .file_name()
+                        .map(|part| part.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let title = if self.settings.language == "es" {
+                        format!("¿Instalar {name}?")
+                    } else {
+                        format!("Install {name}?")
+                    };
+                    let detail = if self.settings.language == "es" {
+                        format!(
+                            "Archivo local · {} · {}\n{}\nEl archivo original permanecerá en su carpeta.",
+                            kind.label(),
+                            kelowa_core::util::human_bytes(size),
+                            path.display()
+                        )
+                    } else {
+                        format!(
+                            "Local file · {} · {}\n{}\nThe original file will stay in its folder.",
+                            kind.label(),
+                            kelowa_core::util::human_bytes(size),
+                            path.display()
+                        )
+                    };
+                    self.ask_confirmation(
+                        title,
+                        detail,
+                        if self.settings.language == "es" {
+                            "Instalar"
+                        } else {
+                            "Install"
+                        },
+                        ConfirmAction::LocalFile(path),
+                        cx,
+                    );
+                    break;
+                }
+                Err(error) => {
+                    let message = if self.settings.language == "es" {
+                        match &error {
+                            kelowa_core::Error::Unsupported(_) => {
+                                if let Some(kind) =
+                                    crate::services::LocalPackageKind::from_path(&path)
+                                {
+                                    format!(
+                                        "No hay un gestor de {} disponible en este sistema.",
+                                        kind.label()
+                                    )
+                                } else {
+                                    "Formato de paquete local no compatible.".into()
+                                }
+                            }
+                            kelowa_core::Error::Verification(_) => {
+                                "El paquete local está vacío o supera el límite de tamaño.".into()
+                            }
+                            kelowa_core::Error::Io { .. } => {
+                                format!("No se pudo abrir {}.", path.display())
+                            }
+                            _ => error.user_message(),
+                        }
+                    } else {
+                        error.user_message()
+                    };
+                    self.push_toast(message, false, cx);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_local_file_picker(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(ui::tr("Choose packages").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    for path in paths {
+                        this.enqueue_local_file(path, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => this.push_toast(error.to_string(), false, cx),
+                Err(error) => this.push_toast(error.to_string(), false, cx),
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn confirm_delete_downloads(&mut self, cx: &mut Context<Self>) {
+        let count = self
+            .downloads
+            .iter()
+            .filter(|row| !matches!(row.status.as_str(), "installing" | "downloading"))
+            .count();
+        if count == 0 {
+            return;
+        }
+        self.ask_confirmation(
+            if self.settings.language == "es" { "¿Borrar las descargas?" } else { "Delete downloads?" },
+            if self.settings.language == "es" { "Se borrarán los archivos guardados por Kelowa y sus registros. Las aplicaciones instaladas y los archivos externos se conservarán." } else { "Kelowa's saved files and records will be deleted. Installed applications and external files will stay." },
+            if self.settings.language == "es" { "Borrar" } else { "Delete" },
+            ConfirmAction::DeleteDownloads, cx,
+        );
+    }
+
     pub(crate) fn confirm_remove(&mut self, item: InstalledApp, cx: &mut Context<Self>) {
         self.ask_confirmation(
             format!("Remove {}?", item.name),
@@ -1982,8 +2275,13 @@ impl KelowaApp {
         if confirmed {
             match dialog.action {
                 ConfirmAction::Remove(item) => {
-                    self.services
-                        .uninstall_app(item.backend, item.app_id, item.package, item.name);
+                    self.services.uninstall_app(
+                        item.backend,
+                        item.app_id,
+                        item.package,
+                        item.name,
+                        item.scope,
+                    );
                 }
                 ConfirmAction::Install(entry) => {
                     self.services.install_app(*entry);
@@ -1996,7 +2294,15 @@ impl KelowaApp {
                     release,
                     name,
                 } => {
-                    self.services.install_release_asset(repo, *release, name);
+                    let icon_hint = self.github_icons.get(&repo).cloned();
+                    self.services
+                        .install_release_asset(repo, *release, name, icon_hint);
+                }
+                ConfirmAction::LocalFile(path) => {
+                    self.services.install_local_file(path);
+                }
+                ConfirmAction::DeleteDownloads => {
+                    self.services.clear_downloads();
                 }
                 ConfirmAction::CloseAfterOperation => {
                     self.close_when_operation_finishes = true;
@@ -2012,11 +2318,27 @@ impl KelowaApp {
                 }
             }
         }
+        self.show_next_local_file(cx);
         cx.notify();
     }
 
     pub(crate) fn launch_installed(&mut self, app: &InstalledApp, cx: &mut Context<Self>) {
-        if let Err(error) = kelowa_desktop::launch::launch_desktop(&app.app_id) {
+        let result = if app.backend == Backend::AppImage {
+            let binary = self.services.paths.local_bin_dir().join(format!(
+                "{}.AppImage",
+                kelowa_core::util::safe_file_name(&app.app_id)
+            ));
+            kelowa_desktop::launch::launch_managed_appimage(&app.app_id, &binary)
+        } else if app.backend == Backend::Flatpak {
+            if let Some(scope) = app.scope.as_deref() {
+                kelowa_desktop::launch::launch_flatpak(&app.app_id, scope)
+            } else {
+                kelowa_desktop::launch::launch_desktop(&app.app_id)
+            }
+        } else {
+            kelowa_desktop::launch::launch_desktop(&app.app_id)
+        };
+        if let Err(error) = result {
             self.push_toast(error.user_message(), false, cx);
         }
     }
@@ -2066,38 +2388,25 @@ impl KelowaApp {
                                 color(TEXT_MUTED),
                             )),
                     )
-                    .when(
-                        self.page == Page::Details
-                            || (self.page == Page::Github && self.github_repo.is_some()),
-                        |row| {
-                            row.child(
-                                ui::icon_button("title-detail-back", IconName::ChevronLeft)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.page == Page::Github {
-                                            this.github_repo = None;
-                                            this.github_release = None;
-                                            let origin = if this.github_origin == Page::Explore
-                                                && this.search_query.trim().chars().count() < 2
-                                            {
-                                                Page::Discover
-                                            } else {
-                                                this.github_origin
-                                            };
-                                            this.set_page(origin, cx);
-                                        } else {
-                                            this.selected = None;
-                                            let origin = if this.detail_origin == Page::Explore
-                                                && this.search_query.trim().chars().count() < 2
-                                            {
-                                                Page::Discover
-                                            } else {
-                                                this.detail_origin
-                                            };
-                                            this.set_page(origin, cx);
-                                        }
-                                    })),
-                            )
-                        },
+                    .child(
+                        ui::icon_button("title-back", IconName::ChevronLeft)
+                            .opacity(if self.navigation_back.is_empty() {
+                                0.35
+                            } else {
+                                1.0
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+                    )
+                    .child(
+                        ui::icon_button("title-forward", IconName::ChevronRight)
+                            .opacity(if self.navigation_forward.is_empty() {
+                                0.35
+                            } else {
+                                1.0
+                            })
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.go_forward(window, cx)),
+                            ),
                     ),
             )
             .into_any_element()
@@ -2328,7 +2637,7 @@ impl KelowaApp {
             .max_w(px(320.));
         for toast in &self.toasts {
             let (tone, icon_name) = if toast.ok {
-                (SUCCESS, IconName::CircleCheck)
+                (ACCENT, IconName::Check)
             } else {
                 (ERROR, IconName::CircleAlert)
             };
@@ -2529,7 +2838,7 @@ impl KelowaApp {
                             .when(operation.finished, |this| {
                                 this.child(ui::icon(
                                     if operation.ok {
-                                        IconName::CircleCheck
+                                        IconName::Check
                                     } else {
                                         IconName::CircleAlert
                                     },
@@ -2670,7 +2979,7 @@ impl KelowaApp {
             )
             .into_any_element();
         };
-        let installed = self.installed_for(&entry.app_id).cloned();
+        let installed = self.installed_for_entry(&entry).cloned();
         let icon = self.icon_for(&entry.key, &entry.icon);
         let appimage_available = self
             .system
@@ -2720,7 +3029,8 @@ impl KelowaApp {
             );
         } else if can_manage {
             if let Some(operation) = self.operation.as_ref().filter(|operation| {
-                !operation.finished && operation.label == format!("Installing {}", entry.name)
+                !operation.finished
+                    && operation.key == crate::services::install_operation_key(&entry)
             }) {
                 actions = actions.child(
                     div()
@@ -2745,7 +3055,9 @@ impl KelowaApp {
                 .operation_queue
                 .iter()
                 .enumerate()
-                .find(|(_, operation)| operation.label == format!("Installing {}", entry.name))
+                .find(|(_, operation)| {
+                    operation.key == crate::services::install_operation_key(&entry)
+                })
             {
                 let id = operation.id;
                 actions = actions.child(
@@ -2954,16 +3266,6 @@ impl KelowaApp {
             )
             .child(actions)
             .child(metrics);
-        if entry.backend == Backend::AppImage && !appimage_available {
-            page = page.child(kelowa_ui::notice(
-                if self.settings.language == "es" {
-                    "Para instalar AppImages, instala squashfs-tools y gtk-launch."
-                } else {
-                    "To install AppImages, install squashfs-tools and gtk-launch."
-                },
-                kelowa_ui::Tone::Warning,
-            ));
-        }
         if !screenshots.is_empty() {
             let previous_enabled = self.screenshot_index > 0;
             let next_enabled = self.screenshot_index + 1 < screenshots.len();
@@ -3252,8 +3554,16 @@ impl Render for KelowaApp {
                     }
                 }),
             )
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.expanded_screenshot.is_none() {
+                    if event.keystroke.modifiers.alt {
+                        match event.keystroke.key.as_str() {
+                            "left" => this.go_back(window, cx),
+                            "right" => this.go_forward(window, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 match event.keystroke.key.as_str() {

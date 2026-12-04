@@ -70,7 +70,7 @@ fn card_grid(
         grid()
     };
     for entry in entries {
-        let installed = app.is_installed(&entry.app_id);
+        let installed = app.installed_for_entry(entry).is_some();
         let selected = app
             .selected
             .as_ref()
@@ -78,13 +78,15 @@ fn card_grid(
             .unwrap_or(false);
         let icon = app.icon_for(&entry.key, &entry.icon);
         let entry_for_click = entry.clone();
-        let installing = app.operation.as_ref().filter(|operation| {
-            !operation.finished && operation.label == format!("Installing {}", entry.name)
-        });
+        let operation_key = crate::services::install_operation_key(entry);
+        let installing = app
+            .operation
+            .as_ref()
+            .filter(|operation| !operation.finished && operation.key == operation_key);
         let queued = app
             .operation_queue
             .iter()
-            .position(|operation| operation.label == format!("Installing {}", entry.name))
+            .position(|operation| operation.key == operation_key)
             .map(|index| (index, &app.operation_queue[index]));
         let action = if let Some(operation) = installing {
             Some(
@@ -149,7 +151,7 @@ fn card_grid(
                     )
                     .into_any_element(),
             )
-        } else if let Some(installed) = app.installed_for(&entry.app_id).cloned() {
+        } else if let Some(installed) = app.installed_for_entry(entry).cloned() {
             Some(
                 ui::button(format!("open-{}", entry.key), "Open", ButtonTone::Secondary)
                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -265,13 +267,12 @@ fn carousel_controls(key: DiscoverCarousel, title: &str, cx: &mut Context<Kelowa
 fn carousel_section(
     app: &KelowaApp,
     title: &str,
-    subtitle: Option<String>,
     key: DiscoverCarousel,
     cx: &mut Context<KelowaApp>,
 ) -> Div {
     let controls = (app.discover_carousel_count(key) > 1)
         .then(|| carousel_controls(key, &ui::tr(title), cx).into_any_element());
-    ui::section(title, subtitle, controls)
+    ui::section(title, None, controls)
 }
 
 fn catalog_status(app: &KelowaApp) -> Option<Div> {
@@ -432,21 +433,11 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     if !app.featured_apps.is_empty() {
         page = page.child(featured_showcase(app, cx));
     } else if app.flathub_trending_loading && app.settings.source_enabled(Backend::Flatpak) {
-        page = page
-            .child(ui::section(
-                if app.settings.language == "es" {
-                    "Destacadas en Flathub"
-                } else {
-                    "Featured on Flathub"
-                },
-                Some(ui::tr("A rotating editorial selection from Flathub")),
-                None,
-            ))
-            .child(ui::loading(if app.settings.language == "es" {
-                "Preparando destacadas"
-            } else {
-                "Preparing featured apps"
-            }));
+        page = page.child(ui::loading(if app.settings.language == "es" {
+            "Preparando destacadas"
+        } else {
+            "Preparing featured apps"
+        }));
     }
 
     if app.settings.source_enabled(Backend::Flatpak) && !app.flathub_popular.is_empty() {
@@ -457,11 +448,6 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             } else {
                 "Essential apps"
             },
-            Some(if app.settings.language == "es" {
-                "Aplicaciones populares de Flathub, actualizadas con su catálogo.".into()
-            } else {
-                "Popular Flathub apps, refreshed with its collection.".into()
-            }),
             DiscoverCarousel::Essential,
             cx,
         ));
@@ -490,11 +476,6 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             } else {
                 "More trending on Flathub"
             },
-            Some(if app.settings.language == "es" {
-                "Aplicaciones que están ganando interés en Flathub.".into()
-            } else {
-                "Apps gaining interest on Flathub.".into()
-            }),
             DiscoverCarousel::Trending,
             cx,
         ));
@@ -530,7 +511,6 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     page = page.child(carousel_section(
         app,
         &ui::tr("Recently updated"),
-        Some(ui::tr("Fresh releases and improvements")),
         DiscoverCarousel::RecentlyUpdated,
         cx,
     ));
@@ -574,12 +554,6 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             } else {
                 "Popular AppImages"
             },
-            Some(if app.settings.language == "es" {
-                "Proyectos AppImage del catálogo de AppImage Vault, ordenados por estrellas en GitHub."
-                    .into()
-            } else {
-                "Projects from the AppImage Vault catalog, ranked by GitHub stars.".into()
-            }),
             DiscoverCarousel::AppImagePopular,
             cx,
         ));
@@ -615,11 +589,6 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 } else {
                     "Recently updated AppImages"
                 },
-                Some(if app.settings.language == "es" {
-                    "Lanzamientos recientes encontrados en GitHub.".into()
-                } else {
-                    "Recent releases found on GitHub.".into()
-                }),
                 DiscoverCarousel::AppImageRecent,
                 cx,
             ));
@@ -640,11 +609,6 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             } else {
                 "Trending on GitHub this month"
             },
-            Some(if app.settings.language == "es" {
-                "Repositorios con mayor aumento de estrellas este mes.".into()
-            } else {
-                "Repositories gaining the most stars this month.".into()
-            }),
             DiscoverCarousel::GitHubMonthly,
             cx,
         ));
@@ -676,11 +640,6 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             } else {
                 "Trending on GitHub this week"
             },
-            Some(if app.settings.language == "es" {
-                "Repositorios con mayor aumento de estrellas esta semana.".into()
-            } else {
-                "Repositories gaining the most stars this week.".into()
-            }),
             DiscoverCarousel::GitHub,
             cx,
         ));
@@ -707,14 +666,9 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     }
 
     if !app.catalog_categories.is_empty() {
-        let count = app.catalog_categories.len();
         page = page.child(ui::section(
             ui::tr("Browse by category"),
-            Some(if app.settings.language == "es" {
-                format!("{count} categorías de Flathub")
-            } else {
-                format!("{count} Flathub categories")
-            }),
+            None,
             Some(
                 ui::button(
                     "discover-all-categories",
@@ -1074,32 +1028,6 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         .gap_3()
         .w_full()
         .min_w(px(0.))
-        .child(
-            div()
-                .v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(px(19.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(kelowa_ui::TEXT))
-                        .child(if spanish {
-                            "Destacadas en Flathub"
-                        } else {
-                            "Featured on Flathub"
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(color(kelowa_ui::TEXT_MUTED))
-                        .child(if spanish {
-                            "Apps elegidas por su popularidad, novedad y calidad visual."
-                        } else {
-                            "A changing edit shaped by popularity, freshness and visual detail."
-                        }),
-                ),
-        )
         .child(hero)
         .child(secondary)
         .into_any_element()
@@ -1258,7 +1186,9 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         Some(format!("{} applications", app.search_results.len())),
         None,
     ));
-    if app.search_results.is_empty() {
+    if let Some(error) = &app.search_local_error {
+        page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Danger));
+    } else if app.search_results.is_empty() {
         page = page.child(
             div()
                 .text_size(px(12.))
@@ -1346,7 +1276,7 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         ));
         let mut rows = div().v_flex().gap_2().w_full();
         for entry in app.apt_results.clone() {
-            let installed = app.installed_for(&entry.app_id).cloned();
+            let installed = app.installed_for_entry(&entry).cloned();
             let entry_for_install = entry.clone();
             let action = if installed.is_some() {
                 div()
@@ -1497,6 +1427,7 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 .child(
                     ui::button("category-back", "All categories", ButtonTone::Ghost).on_click(
                         cx.listener(|app, _, _, cx| {
+                            app.remember_navigation();
                             app.category = None;
                             app.category_entries.clear();
                             app.category_loading = false;
@@ -1533,7 +1464,9 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 ),
         );
         page = page.child(ui::section(label, None, None));
-        if app.category_loading {
+        if let Some(error) = &app.category_error {
+            page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Danger));
+        } else if app.category_loading {
             page = page.child(ui::loading("Loading applications in this category"));
         } else if app.category_entries.is_empty() {
             page = page.child(kelowa_ui::empty_state(
@@ -1593,10 +1526,14 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 .cursor_pointer()
                 .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
                 .on_click(cx.listener(move |app, _, _, cx| {
+                    app.remember_navigation();
                     app.category = Some(id_for_click.clone());
                     app.category_entries.clear();
                     app.category_loading = true;
-                    app.services.load_category(id_for_click.clone());
+                    app.category_error = None;
+                    app.category_generation = app.services.next_generation();
+                    app.services
+                        .load_category(id_for_click.clone(), app.category_generation);
                     cx.notify();
                 }))
                 .child(
@@ -1924,8 +1861,7 @@ fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     );
 
     if app.updates.is_empty() {
-        page = page.child(kelowa_ui::empty_state(
-            IconName::CircleCheck,
+        page = page.child(kelowa_ui::empty_state_plain(
             ui::tr("No updates listed"),
             ui::tr("Refresh to check enabled package managers for available updates."),
         ));
@@ -1934,7 +1870,10 @@ fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         for update in app.updates.clone() {
             let icon = app.icon_for(&update.key, &update.icon);
             let update_for_click = update.clone();
-            let action = if matches!(update.backend, Backend::Flatpak | Backend::Apt) {
+            let action = if matches!(
+                update.backend,
+                Backend::Flatpak | Backend::Apt | Backend::Dnf | Backend::Zypper
+            ) {
                 ui::button(
                     format!("update-{}", update.key),
                     "Update",
@@ -2146,11 +2085,7 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                     .bg(alpha(kelowa_ui::SUCCESS, 0.08))
                     .border_1()
                     .border_color(alpha(kelowa_ui::SUCCESS, 0.18))
-                    .child(ui::icon(
-                        IconName::CircleCheck,
-                        16.,
-                        color(kelowa_ui::SUCCESS),
-                    ))
+                    .child(ui::icon(IconName::Package, 16., color(kelowa_ui::SUCCESS)))
                     .child(
                         div()
                             .text_size(px(12.))
@@ -3351,7 +3286,6 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         .iter()
         .filter(|row| row.status == "failed")
         .count();
-    let has_active_download = in_progress > 0;
     page = page.child(
         div()
             .h_flex()
@@ -3376,16 +3310,39 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         )
                     }),
             )
-            .when(!app.downloads.is_empty() && !has_active_download, |row| {
-                row.child(
-                    ui::button("clear-downloads", "Clear history", ButtonTone::Ghost).on_click(
-                        cx.listener(|app, _, _, cx| {
-                            app.services.clear_downloads();
-                            cx.notify();
-                        }),
-                    ),
+            .child(
+                ui::button(
+                    "choose-local-package",
+                    "Install local file",
+                    ButtonTone::Primary,
                 )
-            }),
+                .on_click(cx.listener(|app, _, _, cx| app.open_local_file_picker(cx))),
+            )
+            .child(
+                ui::button(
+                    "open-downloads",
+                    "Open downloads folder",
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Err(error) = app.services.open_downloads_directory() {
+                        app.push_toast(error.user_message(), false, cx);
+                    }
+                })),
+            )
+            .when(
+                app.downloads
+                    .iter()
+                    .any(|item| !matches!(item.status.as_str(), "downloading" | "installing")),
+                |row| {
+                    row.child(
+                        ui::button("clear-downloads", "Delete all downloads", ButtonTone::Ghost)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.confirm_delete_downloads(cx);
+                            })),
+                    )
+                },
+            ),
     );
 
     if active_operation.is_some()
@@ -3517,7 +3474,7 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             }
             history_count += 1;
             let (icon, tint) = match operation.status.as_str() {
-                "completed" => (IconName::CircleCheck, kelowa_ui::SUCCESS),
+                "completed" => (IconName::Package, kelowa_ui::TEXT_MUTED),
                 "failed" | "interrupted" => (IconName::CircleAlert, kelowa_ui::ERROR),
                 _ => (IconName::CircleX, kelowa_ui::TEXT_MUTED),
             };
@@ -3661,33 +3618,34 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         );
     }
 
-    page = page.child(
-        div().h_flex().justify_end().child(
-            ui::button(
-                "downloads-sort",
-                format!(
-                    "{}: {}",
-                    if app.settings.language == "es" {
-                        "Ordenar"
-                    } else {
-                        "Sort"
-                    },
-                    app.downloads_sort.label(app.settings.language == "es")
-                ),
-                ButtonTone::Secondary,
-            )
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.downloads_sort = app.downloads_sort.next();
-                cx.notify();
-            })),
-        ),
-    );
+    if app.downloads.len() > 1 {
+        page = page.child(
+            div().h_flex().justify_end().child(
+                ui::button(
+                    "downloads-sort",
+                    format!(
+                        "{}: {}",
+                        if app.settings.language == "es" {
+                            "Ordenar"
+                        } else {
+                            "Sort"
+                        },
+                        app.downloads_sort.label(app.settings.language == "es")
+                    ),
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.downloads_sort = app.downloads_sort.next();
+                    cx.notify();
+                })),
+            ),
+        );
+    }
 
     if app.downloads.is_empty() {
-        page = page.child(kelowa_ui::empty_state(
-            IconName::Download,
+        page = page.child(kelowa_ui::empty_state_plain(
             ui::tr("No downloads yet"),
-            ui::tr("Release assets and AppImages downloaded by Kelowa are recorded here with their checksum and status."),
+            ui::tr("Install a local package or download a release to see it here."),
         ));
     } else {
         let mut rows = div().v_flex().gap_2().w_full();
@@ -3702,8 +3660,21 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             }
         }
         for row in downloads {
-            let ok = matches!(row.status.as_str(), "verified" | "downloaded" | "installed");
             let pending = matches!(row.status.as_str(), "downloading" | "installing");
+            let row_id = row.id;
+            let row_path = PathBuf::from(&row.path);
+            let can_install = !pending
+                && matches!(row.status.as_str(), "downloaded" | "verified" | "failed")
+                && app.services.inspect_local_file(&row_path).is_ok();
+            let owns_file =
+                row_path.starts_with(app.services.paths.downloads_dir()) && row_path.is_file();
+            let managed_appimage = app.services.paths.local_bin_dir().join(format!(
+                "{}.AppImage",
+                kelowa_core::util::safe_file_name(&row.app_id)
+            ));
+            let can_open_app = row.status == "installed"
+                && managed_appimage.is_file()
+                && (row.app_id.starts_with("github.") || row.app_id.starts_with("local."));
             rows = rows.child(
                 div()
                     .id(format!("download-{}", row.id))
@@ -3720,23 +3691,6 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                             .h_flex()
                             .flex_wrap()
                             .gap_3()
-                            .child(ui::icon(
-                                if ok {
-                                    IconName::CircleCheck
-                                } else if pending {
-                                    IconName::Download
-                                } else {
-                                    IconName::CircleAlert
-                                },
-                                15.,
-                                color(if ok {
-                                    kelowa_ui::SUCCESS
-                                } else if pending {
-                                    kelowa_ui::ACCENT
-                                } else {
-                                    kelowa_ui::ERROR
-                                }),
-                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -3759,6 +3713,85 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                         .text_size(px(10.5))
                                         .text_color(color(kelowa_ui::TEXT_MUTED))
                                         .child(human_bytes(size)),
+                                )
+                            })
+                            .when(can_install, |this| {
+                                let path = row_path.clone();
+                                this.child(
+                                    ui::button(
+                                        format!("install-download-{row_id}"),
+                                        "Install",
+                                        ButtonTone::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |app, _, _, cx| {
+                                            app.enqueue_local_file(path.clone(), cx)
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(can_open_app, |this| {
+                                let path = managed_appimage.clone();
+                                let app_id = row.app_id.clone();
+                                this.child(
+                                    ui::button(
+                                        format!("open-installed-{row_id}"),
+                                        "Open",
+                                        ButtonTone::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |app, _, _, cx| {
+                                            if let Err(error) =
+                                                kelowa_desktop::launch::launch_managed_appimage(
+                                                    &app_id, &path,
+                                                )
+                                            {
+                                                app.push_toast(error.user_message(), false, cx);
+                                            }
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(
+                                !row.path.is_empty()
+                                    && row_path.parent().is_some_and(|parent| parent.is_dir()),
+                                |this| {
+                                    let path = row_path.clone();
+                                    this.child(
+                                        ui::button(
+                                            format!("show-download-{row_id}"),
+                                            "Show in folder",
+                                            ButtonTone::Ghost,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |app, _, _, cx| {
+                                                if let Err(error) =
+                                                    app.services.open_file_location(&path)
+                                                {
+                                                    app.push_toast(error.user_message(), false, cx);
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                },
+                            )
+                            .when(!pending, |this| {
+                                this.child(
+                                    ui::button(
+                                        format!("delete-download-{row_id}"),
+                                        if owns_file {
+                                            "Delete file"
+                                        } else {
+                                            "Remove record"
+                                        },
+                                        ButtonTone::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |app, _, _, cx| {
+                                            app.services.delete_download(row_id);
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
                             }),
                     )
@@ -4156,12 +4189,10 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             )
             .when(!app.downloads.is_empty(), |row| {
                 row.child(
-                    ui::button("clear-history", "Clear downloads", ButtonTone::Ghost).on_click(
-                        cx.listener(|app, _, _, cx| {
-                            app.services.clear_downloads();
-                            app.push_toast("Download history cleared", true, cx);
-                        }),
-                    ),
+                    ui::button("clear-history", "Delete all downloads", ButtonTone::Ghost)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.confirm_delete_downloads(cx);
+                        })),
                 )
             }),
     );
@@ -4307,7 +4338,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         .border_1()
                         .border_color(kelowa_ui::theme::outline())
                         .child(ui::icon(
-                            if *ok { IconName::CircleCheck } else { IconName::Info },
+                            if *ok { IconName::Check } else { IconName::Info },
                             15.,
                             color(if *ok { kelowa_ui::SUCCESS } else { kelowa_ui::WARNING }),
                         ))

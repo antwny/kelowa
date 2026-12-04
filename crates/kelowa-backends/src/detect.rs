@@ -5,6 +5,7 @@ use kelowa_core::model::Backend;
 #[derive(Debug, Clone, Default)]
 pub struct SystemInfo {
     pub distro_id: String,
+    pub distro_like: String,
     pub distro_name: String,
     pub version_id: String,
     pub session: String,
@@ -17,6 +18,35 @@ pub struct SystemInfo {
 }
 
 impl SystemInfo {
+    pub fn native_backend(&self) -> Option<Backend> {
+        let family = format!("{} {}", self.distro_id, self.distro_like);
+        let words: Vec<&str> = family.split_whitespace().collect();
+        if words
+            .iter()
+            .any(|word| matches!(*word, "arch" | "cachyos" | "manjaro" | "endeavouros"))
+        {
+            Some(Backend::Pacman)
+        } else if words.iter().any(|word| {
+            matches!(
+                *word,
+                "debian" | "ubuntu" | "pop" | "linuxmint" | "elementary"
+            )
+        }) {
+            Some(Backend::Apt)
+        } else if words
+            .iter()
+            .any(|word| matches!(*word, "fedora" | "rhel" | "centos" | "rocky" | "almalinux"))
+        {
+            Some(Backend::Dnf)
+        } else if words
+            .iter()
+            .any(|word| word.starts_with("opensuse") || matches!(*word, "sles" | "sled" | "suse"))
+        {
+            Some(Backend::Zypper)
+        } else {
+            None
+        }
+    }
     pub fn backend(&self, backend: Backend) -> Option<&BackendStatus> {
         self.backends
             .iter()
@@ -144,20 +174,11 @@ pub async fn detect() -> SystemInfo {
         unavailable(Backend::Zypper, "zypper is not installed")
     };
 
-    let appimage_ready =
-        crate::runner::command_exists("unsquashfs") && crate::runner::command_exists("gtk-launch");
-    let appimage = if appimage_ready {
-        BackendStatus {
-            backend: Backend::AppImage,
-            available: true,
-            version: None,
-            detail: "Downloads are verified and integrated through XDG".into(),
-        }
-    } else {
-        unavailable(
-            Backend::AppImage,
-            "needs unsquashfs (squashfs-tools) and gtk-launch",
-        )
+    let appimage = BackendStatus {
+        backend: Backend::AppImage,
+        available: true,
+        version: None,
+        detail: "AppImages are integrated through XDG".into(),
     };
 
     let github = BackendStatus {
@@ -169,6 +190,7 @@ pub async fn detect() -> SystemInfo {
 
     SystemInfo {
         version_id: os_release.get("VERSION_ID").cloned().unwrap_or_default(),
+        distro_like: os_release.get("ID_LIKE").cloned().unwrap_or_default(),
         session: std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into()),
         distro_id,
         distro_name,

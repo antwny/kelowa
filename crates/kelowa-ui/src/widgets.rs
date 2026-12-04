@@ -203,6 +203,19 @@ pub fn empty_state(
     title: impl Into<SharedString>,
     body: impl Into<SharedString>,
 ) -> Div {
+    empty_state_content(Some(icon_name), title, body)
+}
+
+/// Empty state without a decorative icon panel.
+pub fn empty_state_plain(title: impl Into<SharedString>, body: impl Into<SharedString>) -> Div {
+    empty_state_content(None, title, body)
+}
+
+fn empty_state_content(
+    icon_name: Option<IconName>,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+) -> Div {
     div()
         .v_flex()
         .items_center()
@@ -210,18 +223,20 @@ pub fn empty_state(
         .gap_3()
         .w_full()
         .py(px(64.))
-        .child(
-            div()
-                .size(px(52.))
-                .rounded(px(16.))
-                .bg(alpha(0xFFFFFF, 0.04))
-                .border_1()
-                .border_color(outline())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon_muted(icon_name, 24.)),
-        )
+        .when_some(icon_name, |panel, icon_name| {
+            panel.child(
+                div()
+                    .size(px(52.))
+                    .rounded(px(16.))
+                    .bg(alpha(0xFFFFFF, 0.04))
+                    .border_1()
+                    .border_color(outline())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon_muted(icon_name, 24.)),
+            )
+        })
         .child(
             div()
                 .text_size(px(15.))

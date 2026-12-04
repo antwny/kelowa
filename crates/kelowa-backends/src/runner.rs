@@ -181,25 +181,29 @@ impl CommandSpec {
         let timeout = self.timeout;
         let mut command = self.build();
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let child = command.spawn().map_err(|e| spawn_error(&program, e))?;
-        let waited = tokio::time::timeout(timeout, child.wait_with_output()).await;
-        match waited {
-            Ok(Ok(output)) => {
-                if output.stdout.len() > MAX_CAPTURE_BYTES
-                    || output.stderr.len() > MAX_CAPTURE_BYTES
-                {
-                    return Err(Error::Other(format!(
-                        "`{program}` produced more output than expected"
-                    )));
+        let mut child = command.spawn().map_err(|e| spawn_error(&program, e))?;
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let capture = async {
+            tokio::try_join!(read_bounded(stdout), read_bounded(stderr), async {
+                child.wait().await.map_err(|e| Error::io(&program, e))
+            })
+        };
+        match tokio::time::timeout(timeout, capture).await {
+            Ok(Ok((stdout, stderr, status))) => Ok(CommandOutput {
+                status,
+                stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            }),
+            result => {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                match result {
+                    Ok(Err(error)) => Err(error),
+                    Err(_) => Err(Error::Timeout(timeout)),
+                    Ok(Ok(_)) => unreachable!(),
                 }
-                Ok(CommandOutput {
-                    status: output.status,
-                    stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-                })
             }
-            Ok(Err(error)) => Err(Error::io(&program, error)),
-            Err(_) => Err(Error::Timeout(timeout)),
         }
     }
 
@@ -284,6 +288,21 @@ impl CommandSpec {
             stderr,
         })
     }
+}
+
+async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(reader: R) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_CAPTURE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|error| Error::Other(format!("cannot read command output: {error}")))?;
+    if bytes.len() > MAX_CAPTURE_BYTES {
+        return Err(Error::Other(
+            "command output exceeded the capture limit".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 fn spawn_reader<R>(
@@ -408,6 +427,16 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, Error::CommandMissing(_)));
+    }
+
+    #[tokio::test]
+    async fn stops_capturing_after_limit() {
+        let error = CommandSpec::new("head")
+            .args(["-c", "8388609", "/dev/zero"])
+            .output()
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("capture limit"));
     }
 
     #[test]

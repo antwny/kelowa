@@ -8,6 +8,12 @@
   <developer id="io.github.antwny"><name>antwny</name></developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.0" date="2026-12-04">
+      <description>
+        <p>Improve operation identity, Flatpak installation scopes and AppImage rollback.</p>
+        <p>Bound external data reads and show catalog errors more clearly.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-03">
       <description>
         <p>Customize the interface accent color, keep long package names readable, and track installs in a queue with persistent activity history.</p>

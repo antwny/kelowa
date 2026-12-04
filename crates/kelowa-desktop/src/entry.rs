@@ -41,18 +41,46 @@ pub fn install_icon(app_id: &str, source: &Path) -> Result<Option<PathBuf>> {
     }
     let dir = icons_dir();
     std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+    let dest = icon_install_target(app_id, source);
+    let extension = dest
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("png");
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| Error::io(&dir, e))?;
+    if extension == "svg"
+        || source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        let mut file = std::fs::File::open(source).map_err(|e| Error::io(source, e))?;
+        std::io::copy(&mut file, &mut tmp).map_err(|e| Error::io(&dest, e))?;
+    } else {
+        let image = image::ImageReader::open(source)
+            .map_err(|e| Error::io(source, e))?
+            .with_guessed_format()
+            .map_err(|e| Error::io(source, e))?
+            .decode()
+            .map_err(|e| Error::Verification(format!("Invalid application icon: {e}")))?;
+        let image = image.thumbnail(512, 512);
+        image
+            .write_to(tmp.as_file_mut(), image::ImageFormat::Png)
+            .map_err(|e| Error::Verification(format!("Could not convert application icon: {e}")))?;
+    }
+    tmp.persist(&dest).map_err(|e| Error::io(&dest, e.error))?;
+    Ok(Some(dest))
+}
+
+/// Destination used by `install_icon`, exposed so a caller can back up an
+/// existing icon before publishing a related desktop entry.
+pub fn icon_install_target(app_id: &str, source: &Path) -> PathBuf {
     let extension = source
         .extension()
-        .and_then(|e| e.to_str())
+        .and_then(|value| value.to_str())
         .unwrap_or("png")
         .to_ascii_lowercase();
     let extension = if extension == "svg" { "svg" } else { "png" };
-    let dest = dir.join(format!("{}.{extension}", safe_file_name(app_id)));
-    let mut file = std::fs::File::open(source).map_err(|e| Error::io(source, e))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| Error::io(&dir, e))?;
-    std::io::copy(&mut file, &mut tmp).map_err(|e| Error::io(&dest, e))?;
-    tmp.persist(&dest).map_err(|e| Error::io(&dest, e.error))?;
-    Ok(Some(dest))
+    icons_dir().join(format!("{}.{extension}", safe_file_name(app_id)))
 }
 
 /// Writes the entry atomically and refreshes the desktop database.
@@ -69,6 +97,16 @@ pub fn write_desktop_entry(spec: &DesktopEntrySpec) -> Result<PathBuf> {
         return Err(Error::UnsafePath(spec.exec.display().to_string()));
     }
     let path = dir.join(spec.desktop_id());
+    if path.exists() {
+        let existing = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
+        if !existing.lines().any(|line| line == "X-Kelowa-Managed=true")
+            || !existing
+                .lines()
+                .any(|line| line == format!("X-Kelowa-AppId={}", spec.app_id))
+        {
+            return Err(Error::UnsafePath(path.display().to_string()));
+        }
+    }
     let mut text = String::new();
     text.push_str("[Desktop Entry]\n");
     text.push_str("Type=Application\n");
@@ -76,7 +114,19 @@ pub fn write_desktop_entry(spec: &DesktopEntrySpec) -> Result<PathBuf> {
     if !spec.comment.is_empty() {
         text.push_str(&format!("Comment={}\n", escape_value(&spec.comment)));
     }
-    text.push_str(&format!("Exec={}\n", escape_exec(&spec.exec)));
+    if spec
+        .exec
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("AppImage"))
+    {
+        text.push_str(&format!(
+            "Exec=env APPIMAGE_EXTRACT_AND_RUN=1 {}\n",
+            escape_exec(&spec.exec)
+        ));
+    } else {
+        text.push_str(&format!("Exec={}\n", escape_exec(&spec.exec)));
+    }
     if let Some(icon) = &spec.icon {
         text.push_str(&format!("Icon={}\n", escape_value(&icon.to_string_lossy())));
     } else {
@@ -106,8 +156,7 @@ pub fn write_desktop_entry(spec: &DesktopEntrySpec) -> Result<PathBuf> {
     let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| Error::io(&dir, e))?;
     tmp.write_all(text.as_bytes())
         .map_err(|e| Error::io(&path, e))?;
-    tmp.persist_noclobber(&path)
-        .map_err(|e| Error::io(&path, e.error))?;
+    tmp.persist(&path).map_err(|e| Error::io(&path, e.error))?;
     refresh_caches();
     Ok(path)
 }
@@ -239,6 +288,14 @@ mod integration {
             std::fs::read_to_string(&path)
                 .unwrap()
                 .contains("X-Kelowa-Version=1.2")
+        );
+        let mut updated = spec.clone();
+        updated.version = "1.3".into();
+        write_desktop_entry(&updated).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("X-Kelowa-Version=1.3")
         );
         assert!(remove_desktop_entry(&spec.app_id).unwrap());
         std::fs::write(&path, "[Desktop Entry]\nName=User entry\n").unwrap();

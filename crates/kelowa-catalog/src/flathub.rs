@@ -248,7 +248,30 @@ pub fn fetch_flathub(cache_file: &Path, max_age: Duration) -> Result<PathBuf> {
 /// Parses a gzip-compressed Flathub catalog.
 pub fn parse_flathub<R: Read>(reader: R) -> Result<Vec<AppEntry>> {
     let gz = GzDecoder::new(reader);
-    parse_reader(BufReader::new(gz))
+    parse_reader(BufReader::new(LimitedReader::new(gz, 256 * 1024 * 1024)))
+}
+
+struct LimitedReader<R> {
+    inner: R,
+    remaining: usize,
+}
+
+impl<R> LimitedReader<R> {
+    fn new(inner: R, remaining: usize) -> Self {
+        Self { inner, remaining }
+    }
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.remaining == 0 {
+            return Err(std::io::Error::other("AppStream XML exceeds 256 MiB"));
+        }
+        let length = buffer.len().min(self.remaining);
+        let count = self.inner.read(&mut buffer[..length])?;
+        self.remaining -= count;
+        Ok(count)
+    }
 }
 
 fn parse_reader<R: BufRead>(reader: R) -> Result<Vec<AppEntry>> {
@@ -343,6 +366,11 @@ fn parse_reader<R: BufRead>(reader: R) -> Result<Vec<AppEntry>> {
                     && let Some(entry) = builder.build()
                 {
                     out.push(entry);
+                    if out.len() > 100_000 {
+                        return Err(Error::Verification(
+                            "AppStream catalog has too many applications".into(),
+                        ));
+                    }
                 }
             }
             Ok(Event::Eof) => break,

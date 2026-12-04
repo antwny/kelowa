@@ -31,4 +31,5 @@ make install DESTDIR="%{buildroot}" PREFIX="%{_prefix}"
 %{_datadir}/applications/io.github.antwny.Kelowa.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.antwny.Kelowa.svg
 %{_datadir}/metainfo/io.github.antwny.Kelowa.metainfo.xml
+%{_datadir}/mime/packages/io.github.antwny.Kelowa.xml
 %license %{_datadir}/licenses/kelowa/COPYING

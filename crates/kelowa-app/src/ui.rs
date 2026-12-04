@@ -29,6 +29,9 @@ pub fn tr(text: &str) -> String {
         "Restore defaults" => "Restaurar valores", "Collapse the sidebar" => "Contraer barra lateral",
         "Show pre-releases" => "Mostrar versiones preliminares", "Catalog refresh" => "Actualización del catálogo",
         "Refresh catalog" => "Actualizar catálogo", "Clear downloads" => "Borrar descargas",
+        "Open downloads folder" => "Abrir carpeta de descargas", "Delete all downloads" => "Borrar todas las descargas", "Delete" => "Borrar", "Remove record" => "Quitar registro",
+        "Install local file" => "Instalar archivo local", "Choose packages" => "Elegir paquetes", "Show in folder" => "Mostrar en carpeta", "Delete file" => "Borrar archivo",
+        "Install a local package or download a release to see it here." => "Instala un paquete local o descarga una versión para verla aquí.",
         "Recently updated" => "Actualizadas recientemente", "Discover on GitHub" => "Descubrir en GitHub",
         "Browse by category" => "Explorar por categoría", "Screenshots" => "Capturas",
         "Explore all categories" => "Ver todas las categorías",
@@ -57,7 +60,7 @@ pub fn tr(text: &str) -> String {
         "Remove" => "Eliminar", "Download" => "Descargar", "Search" => "Buscar",
         "installed" => "Instalada", "downloaded" => "Descargada",
         "installing" => "Instalando", "downloading" => "Descargando",
-        "failed" => "Fallida", "cancelled" => "Cancelada",
+        "failed" => "Fallida", "cancelled" => "Cancelada", "verified" => "Verificada",
         "License" => "Licencia", "Version" => "Versión", "Source" => "Origen",
         "Download size" => "Tamaño de descarga", "GitHub stars" => "Estrellas de GitHub",
         "Flathub installs" => "Instalaciones de Flathub", "Project website" => "Sitio del proyecto",
@@ -119,7 +122,7 @@ pub fn tr(text: &str) -> String {
         "needs pacman, git and makepkg (Arch Linux only)" => "Requiere pacman, git y makepkg (solo Arch Linux).",
         "dnf is not installed" => "DNF no está instalado.",
         "zypper is not installed" => "Zypper no está instalado.",
-        "needs unsquashfs (squashfs-tools) and gtk-launch" => "Requiere unsquashfs (squashfs-tools) y gtk-launch.",
+        "AppImages are integrated through XDG" => "Las AppImage se integran mediante XDG.",
         "Kelowa never runs downloaded scripts. Flatpak and system packages are installed by their own package managers through Polkit; AppImages are inspected without execution and integrated with a desktop entry." => "Kelowa nunca ejecuta scripts descargados. Flatpak y los paquetes del sistema se instalan con sus propios gestores mediante Polkit; las AppImage se inspeccionan sin ejecutarlas y se integran en el escritorio.",
         "No downloads yet" => "Aún no hay descargas",
         "Release assets and AppImages downloaded by Kelowa are recorded here with their checksum and status." => "Aquí aparecen los archivos de versiones y las AppImage descargadas con su suma de verificación y estado.",
@@ -482,6 +485,14 @@ pub fn app_row(
                 .gap_2()
                 .flex_shrink_0()
                 .child(backend_tag(entry.backend))
+                .when_some(entry.scope.as_ref(), |row, scope| {
+                    row.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(color(TEXT_MUTED))
+                            .child(tr(scope)),
+                    )
+                })
                 .child(actions),
         )
 }
@@ -543,6 +554,14 @@ pub fn update_row(
                 .gap_2()
                 .flex_shrink_0()
                 .child(backend_tag(update.backend))
+                .when_some(update.scope.as_ref(), |row, scope| {
+                    row.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(color(TEXT_MUTED))
+                            .child(tr(scope)),
+                    )
+                })
                 .child(action),
         )
 }

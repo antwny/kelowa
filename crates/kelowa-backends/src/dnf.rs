@@ -81,6 +81,7 @@ impl DnfBackend {
                 name: name.to_string(),
                 version,
                 backend: Backend::Dnf,
+                scope: None,
                 package: name.to_string(),
                 size: None,
                 icon: IconRef::None,
@@ -128,6 +129,7 @@ impl DnfBackend {
                 app_id: name.to_string(),
                 name: name.to_string(),
                 backend: Backend::Dnf,
+                scope: None,
                 package: name.to_string(),
                 current_version: String::new(), // filled in by the UI from installed list
                 new_version,

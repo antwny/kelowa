@@ -49,6 +49,7 @@ and download pages.
 - **Discover** — Explore popular apps, trending projects and recent releases.
 - **Flatpak** — Discover, install and update apps from Flathub.
 - **AppImage** — Discover and install apps with desktop integration.
+- **Local packages** — Open AppImage, Flatpak, DEB, RPM and Pacman files from your file manager or choose them in Downloads. Kelowa confirms the file and installs it with the appropriate backend.
 - **GitHub Releases** — Find, download and install compatible release assets.
 - **Native packages** — Support for APT, Pacman, DNF and Zypper.
 - **AUR** — Explore community packages and inspect build files.

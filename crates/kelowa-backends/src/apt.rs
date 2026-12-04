@@ -46,6 +46,7 @@ impl AptBackend {
                 name: package.clone(),
                 version: columns[1].to_string(),
                 backend: Backend::Apt,
+                scope: None,
                 package,
                 size: (size_kib > 0).then_some(size_kib * 1024),
                 icon: IconRef::None,
@@ -94,6 +95,7 @@ impl AptBackend {
                 app_id: package.to_string(),
                 name: package.to_string(),
                 backend: Backend::Apt,
+                scope: None,
                 package: package.to_string(),
                 current_version,
                 new_version,
@@ -283,7 +285,7 @@ impl AptBackend {
         mut progress: impl FnMut(ProgressEvent) + Send,
     ) -> Result<()> {
         let text = path.to_string_lossy().to_string();
-        if !path.is_absolute() || !text.ends_with(".deb") || !path.is_file() {
+        if !path.is_absolute() || !text.to_ascii_lowercase().ends_with(".deb") || !path.is_file() {
             return Err(Error::UnsafePath(text));
         }
         let architecture = CommandSpec::new("dpkg-deb")

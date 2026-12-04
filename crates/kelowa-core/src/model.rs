@@ -268,6 +268,8 @@ pub struct InstalledApp {
     pub name: String,
     pub version: String,
     pub backend: Backend,
+    #[serde(default)]
+    pub scope: Option<String>,
     pub package: String,
     #[serde(default)]
     pub size: Option<u64>,
@@ -285,6 +287,8 @@ pub struct Update {
     pub app_id: String,
     pub name: String,
     pub backend: Backend,
+    #[serde(default)]
+    pub scope: Option<String>,
     pub package: String,
     pub current_version: String,
     pub new_version: String,

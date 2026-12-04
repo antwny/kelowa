@@ -52,13 +52,12 @@ pub fn cache_icon(cache_dir: &Path, entry: &AppEntry) -> Result<PathBuf> {
         .build()
         .call()
         .map_err(|e| Error::Network(e.to_string()))?;
-    let mut body = response.into_body();
-    let bytes = body
+    let bytes = response
+        .into_body()
+        .with_config()
+        .limit(4 * 1024 * 1024)
         .read_to_vec()
         .map_err(|e| Error::Network(e.to_string()))?;
-    if bytes.len() > 4 * 1024 * 1024 {
-        return Err(Error::Verification("icon is larger than 4 MB".into()));
-    }
     if bytes.len() < 8 || !looks_like_image(&bytes) {
         return Err(Error::Verification("icon is not a valid image".into()));
     }
@@ -102,8 +101,13 @@ pub fn cache_screenshots(cache_dir: &Path, entry: &AppEntry, limit: usize) -> Re
             Ok(response) => response,
             Err(_) => continue,
         };
-        let bytes = match response.into_body().read_to_vec() {
-            Ok(bytes) if bytes.len() <= 12 * 1024 * 1024 => bytes,
+        let bytes = match response
+            .into_body()
+            .with_config()
+            .limit(12 * 1024 * 1024)
+            .read_to_vec()
+        {
+            Ok(bytes) => bytes,
             _ => continue,
         };
         let Some(extension) = image_extension(&bytes) else {

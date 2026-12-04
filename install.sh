@@ -164,7 +164,7 @@ esac
 ENTRIES=$(tar -tzf "$STAGE/$ARCHIVE" 2>/dev/null) || fail "$MSG_ARCHIVE"
 printf '%s\n' "$ENTRIES" | while IFS= read -r entry; do
     case "$entry" in
-        kelowa|VERSION|io.github.antwny.Kelowa.svg|io.github.antwny.Kelowa.desktop|io.github.antwny.Kelowa.metainfo.xml) ;;
+        kelowa|VERSION|io.github.antwny.Kelowa.svg|io.github.antwny.Kelowa.desktop|io.github.antwny.Kelowa.metainfo.xml|io.github.antwny.Kelowa.xml) ;;
         *) say "$MSG_ERROR: $MSG_MEMBER $entry" >&2; exit 1 ;;
     esac
 done || fail "$MSG_EXTRACT"
@@ -204,13 +204,17 @@ APP_DIR="$DATA_HOME/applications"
 META_DIR="$DATA_HOME/metainfo"
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.svg" "$ICON_DIR/io.github.antwny.Kelowa.svg"
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.metainfo.xml" "$META_DIR/io.github.antwny.Kelowa.metainfo.xml"
+install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.xml" "$DATA_HOME/mime/packages/io.github.antwny.Kelowa.xml"
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.desktop" "$APP_DIR/io.github.antwny.Kelowa.desktop"
 DESKTOP_BIN=$(printf '%s' "$BIN_DIR/kelowa" | sed 's/[\\&|]/\\&/g')
 DESKTOP_ICON=$(printf '%s' "$ICON_DIR/io.github.antwny.Kelowa.svg" | sed 's/[\\&|]/\\&/g')
-sed -i "s|^Exec=kelowa$|Exec=\"$DESKTOP_BIN\"|; s|^TryExec=kelowa$|TryExec=\"$DESKTOP_BIN\"|; s|^Icon=io.github.antwny.Kelowa$|Icon=$DESKTOP_ICON|" \
+sed -i "s|^Exec=kelowa %F$|Exec=\"$DESKTOP_BIN\" %F|; s|^TryExec=kelowa$|TryExec=$DESKTOP_BIN|; s|^Icon=io.github.antwny.Kelowa$|Icon=$DESKTOP_ICON|" \
     "$APP_DIR/io.github.antwny.Kelowa.desktop"
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+fi
+if command -v update-mime-database >/dev/null 2>&1; then
+    update-mime-database "$DATA_HOME/mime" >/dev/null 2>&1 || true
 fi
 
 say "$MSG_INSTALLED $BIN_DIR/kelowa (v$VERSION). $MSG_NO_ROOT"

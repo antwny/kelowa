@@ -1,8 +1,7 @@
 //! AppImage installation with verification and desktop integration.
 //!
-//! Kelowa never executes a downloaded AppImage. The payload is inspected with
-//! `unsquashfs` (after locating the embedded SquashFS), the icon and desktop
-//! metadata are extracted, and only then is the file marked executable.
+//! Kelowa never executes an AppImage during installation. The embedded
+//! SquashFS is read as data to recover its desktop entry and icon.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -12,7 +11,7 @@ use kelowa_core::model::{Backend, IconRef, InstalledApp, ProgressEvent};
 use kelowa_core::util::safe_file_name;
 use kelowa_core::{Error, Result};
 
-use crate::download::{DownloadRequest, download};
+use crate::download::{DownloadReport, DownloadRequest, download};
 use crate::runner::{CancelToken, command_exists};
 
 type ProgressCallback = Box<dyn FnMut(ProgressEvent) + Send>;
@@ -48,6 +47,7 @@ pub struct AppImageRequest {
     pub summary: String,
     pub categories: Vec<String>,
     pub expected_sha256: Option<String>,
+    pub icon_hint: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +57,7 @@ pub struct AppImageOutcome {
     /// user that the file was not verified.
     pub verified: bool,
     pub path: PathBuf,
+    pub sha256: String,
 }
 
 pub async fn install(
@@ -109,6 +110,105 @@ pub async fn install(
     )
     .await?;
 
+    integrate(request, paths, cancel, progress, download_path, report).await
+}
+
+/// Integrates a file selected by the user without moving or changing the
+/// original. The managed copy is validated before it becomes executable.
+pub async fn install_local(
+    source: &Path,
+    request: AppImageRequest,
+    paths: &kelowa_core::paths::Paths,
+    cancel: CancelToken,
+    progress: Progress,
+) -> Result<AppImageOutcome> {
+    let source = source.canonicalize().map_err(|e| Error::io(source, e))?;
+    if !source.is_file()
+        || !source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".appimage"))
+    {
+        return Err(Error::UnsafePath(source.display().to_string()));
+    }
+    let size = source.metadata().map_err(|e| Error::io(&source, e))?.len();
+    if size == 0 || size > crate::download::DEFAULT_MAX_SIZE {
+        return Err(Error::Verification("AppImage has an invalid size".into()));
+    }
+    let bin_dir = paths.local_bin_dir();
+    std::fs::create_dir_all(&bin_dir).map_err(|e| Error::io(&bin_dir, e))?;
+    let staging = tempfile::tempdir_in(&bin_dir).map_err(|e| Error::io(&bin_dir, e))?;
+    let staged = staging
+        .path()
+        .join(format!("{}.AppImage", safe_file_name(&request.app_id)));
+    progress.emit(ProgressEvent::Stage(format!(
+        "Copying {}",
+        source.display()
+    )));
+    let destination = staged.clone();
+    let copy_cancel = cancel.clone();
+    let copy_progress = progress.clone();
+    let copied = tokio::task::spawn_blocking(move || -> Result<DownloadReport> {
+        use sha2::{Digest, Sha256};
+        let mut input = std::fs::File::open(&source).map_err(|e| Error::io(&source, e))?;
+        let mut output =
+            std::fs::File::create(&destination).map_err(|e| Error::io(&destination, e))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 64 * 1024];
+        let mut bytes = 0u64;
+        loop {
+            if copy_cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let count = input.read(&mut buffer).map_err(|e| Error::io(&source, e))?;
+            if count == 0 {
+                break;
+            }
+            bytes += count as u64;
+            if bytes > crate::download::DEFAULT_MAX_SIZE {
+                return Err(Error::Verification("AppImage exceeds size limit".into()));
+            }
+            output
+                .write_all(&buffer[..count])
+                .map_err(|e| Error::io(&destination, e))?;
+            hasher.update(&buffer[..count]);
+            copy_progress.emit(ProgressEvent::Fraction(
+                (bytes as f32 / size as f32).clamp(0.0, 1.0),
+                format!(
+                    "{} of {}",
+                    kelowa_core::util::human_bytes(bytes),
+                    kelowa_core::util::human_bytes(size)
+                ),
+            ));
+        }
+        output.sync_all().map_err(|e| Error::io(&destination, e))?;
+        Ok(DownloadReport {
+            path: destination,
+            bytes,
+            sha256: hex::encode(hasher.finalize()),
+            verified: false,
+        })
+    })
+    .await
+    .map_err(|e| Error::Other(format!("AppImage copy failed: {e}")))??;
+    integrate(request, paths, cancel, progress, staged, copied).await
+}
+
+async fn integrate(
+    request: AppImageRequest,
+    paths: &kelowa_core::paths::Paths,
+    cancel: CancelToken,
+    progress: Progress,
+    download_path: PathBuf,
+    report: DownloadReport,
+) -> Result<AppImageOutcome> {
+    if request.app_id != safe_file_name(&request.app_id)
+        || !kelowa_core::util::is_safe_token(&request.app_id)
+    {
+        return Err(Error::InvalidId(request.app_id));
+    }
+    let file_name = format!("{}.AppImage", request.app_id);
+    let bin_dir = paths.local_bin_dir();
     if cancel.is_cancelled() {
         let _ = std::fs::remove_file(&download_path);
         return Err(Error::Cancelled);
@@ -121,12 +221,34 @@ pub async fn install(
         let path = download_path.clone();
         let app_id = request.app_id.clone();
         let icon_cache = icon_cache.clone();
-        tokio::task::spawn_blocking(move || extract_metadata(&path, &app_id, &icon_cache))
-            .await
-            .map_err(|e| Error::Other(format!("AppImage inspection failed: {e}")))??
+        tokio::task::spawn_blocking(move || {
+            payload_offset(&path)?;
+            extract_metadata_rust(&path, &app_id, &icon_cache).or_else(|_| {
+                if command_exists("unsquashfs") {
+                    extract_metadata(&path, &app_id, &icon_cache)
+                } else {
+                    Ok(ExtractedMetadata::default())
+                }
+            })
+        })
+        .await
+        .map_err(|e| Error::Other(format!("AppImage inspection failed: {e}")))??
     };
 
     let binary_path = bin_dir.join(&file_name);
+    if binary_path.exists() || binary_path.is_symlink() {
+        let entry = paths
+            .applications_dir()
+            .join(format!("{}.desktop", request.app_id));
+        let content = std::fs::read_to_string(&entry).unwrap_or_default();
+        if !content.lines().any(|line| line == "X-Kelowa-Managed=true")
+            || !content
+                .lines()
+                .any(|line| line == format!("X-Kelowa-AppId={}", request.app_id))
+        {
+            return Err(Error::UnsafePath(binary_path.display().to_string()));
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -136,17 +258,23 @@ pub async fn install(
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    // Publish only a complete binary. A pre-existing installation is preserved.
-    std::fs::hard_link(&download_path, &binary_path).map_err(|e| Error::io(&binary_path, e))?;
-
     progress.emit(ProgressEvent::Stage("Integrating with the desktop".into()));
-    let icon_path = metadata.icon.as_ref().and_then(|icon| {
-        kelowa_desktop::entry::install_icon(&request.app_id, icon)
-            .ok()
-            .flatten()
-    });
-    let name = if request.name.is_empty() {
+    let icon_source = metadata.icon.as_ref().or(request.icon_hint.as_ref());
+    let (icon_path, icon_backup) = if let Some(icon) = icon_source {
+        match IconBackup::prepare(&request.app_id, icon) {
+            Ok(backup) => match kelowa_desktop::entry::install_icon(&request.app_id, icon) {
+                Ok(path) => (path, Some(backup)),
+                Err(_) => (None, None),
+            },
+            Err(_) => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let name = if !metadata.name.is_empty() && (request.name.is_empty() || request.url.is_empty()) {
         metadata.name.clone()
+    } else if request.name.is_empty() {
+        request.app_id.clone()
     } else {
         request.name.clone()
     };
@@ -165,8 +293,16 @@ pub async fn install(
         terminal: false,
         version: request.version.clone(),
     };
-    if let Err(error) = kelowa_desktop::write_desktop_entry(&spec) {
-        let _ = std::fs::remove_file(&binary_path);
+    if let Err(error) = publish_binary_and_entry(&download_path, &binary_path, || {
+        kelowa_desktop::write_desktop_entry(&spec).map(|_| ())
+    }) {
+        if let Some(backup) = icon_backup {
+            backup.rollback().map_err(|restore| {
+                Error::Other(format!(
+                    "AppImage publication failed ({error}); icon rollback failed ({restore})"
+                ))
+            })?;
+        }
         return Err(error);
     }
 
@@ -176,6 +312,7 @@ pub async fn install(
         name,
         version: request.version,
         backend: Backend::AppImage,
+        scope: None,
         package: binary_path.to_string_lossy().into_owned(),
         size: Some(report.bytes),
         icon: icon_path
@@ -202,7 +339,102 @@ pub async fn install(
         installed,
         verified: report.verified,
         path: binary_path,
+        sha256: report.sha256,
     })
+}
+
+/// Preserve the current icon while publishing its executable and desktop entry.
+struct IconBackup {
+    target: PathBuf,
+    previous: Option<PathBuf>,
+    _directory: tempfile::TempDir,
+}
+
+impl IconBackup {
+    fn prepare(app_id: &str, source: &Path) -> Result<Self> {
+        if !source.is_file() {
+            return Err(Error::UnsafePath(source.display().to_string()));
+        }
+        let target = kelowa_desktop::entry::icon_install_target(app_id, source);
+        Self::for_target(target)
+    }
+
+    fn for_target(target: PathBuf) -> Result<Self> {
+        let parent = target
+            .parent()
+            .ok_or_else(|| Error::UnsafePath(target.display().to_string()))?;
+        std::fs::create_dir_all(parent).map_err(|error| Error::io(parent, error))?;
+        let directory = tempfile::tempdir_in(parent).map_err(|error| Error::io(parent, error))?;
+        let previous = if target.exists() || target.is_symlink() {
+            if target.is_symlink() {
+                return Err(Error::UnsafePath(target.display().to_string()));
+            }
+            let backup = directory.path().join("previous-icon");
+            std::fs::copy(&target, &backup).map_err(|error| Error::io(&target, error))?;
+            Some(backup)
+        } else {
+            None
+        };
+        Ok(Self {
+            target,
+            previous,
+            _directory: directory,
+        })
+    }
+
+    fn rollback(self) -> Result<()> {
+        if let Some(previous) = self.previous.as_ref() {
+            std::fs::rename(previous, &self.target)
+                .map_err(|error| Error::io(&self.target, error))?;
+        } else if self.target.exists() {
+            std::fs::remove_file(&self.target).map_err(|error| Error::io(&self.target, error))?;
+        }
+        Ok(())
+    }
+}
+
+/// Keep the previous executable available until the desktop entry is published.
+/// Both executable paths share a filesystem.
+fn publish_binary_and_entry(
+    staged: &Path,
+    target: &Path,
+    write_entry: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| Error::UnsafePath(target.display().to_string()))?;
+    let rollback_dir = tempfile::tempdir_in(parent).map_err(|error| Error::io(parent, error))?;
+    let previous = rollback_dir.path().join("previous.AppImage");
+    let had_previous = target.exists() || target.is_symlink();
+    if had_previous {
+        std::fs::rename(target, &previous).map_err(|error| Error::io(target, error))?;
+    }
+    if let Err(error) = std::fs::rename(staged, target) {
+        if had_previous {
+            std::fs::rename(&previous, target).map_err(|restore| {
+                Error::Other(format!(
+                    "cannot install AppImage ({error}) or restore previous executable: {restore}"
+                ))
+            })?;
+        }
+        return Err(Error::io(target, error));
+    }
+    if let Err(error) = write_entry() {
+        std::fs::remove_file(target).map_err(|remove| {
+            Error::Other(format!(
+                "desktop entry failed ({error}); cannot remove new executable: {remove}"
+            ))
+        })?;
+        if had_previous {
+            std::fs::rename(&previous, target).map_err(|restore| {
+                Error::Other(format!(
+                    "desktop entry failed ({error}); cannot restore previous executable: {restore}"
+                ))
+            })?;
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Removes the binary and the desktop entry Kelowa created.
@@ -227,6 +459,97 @@ struct ExtractedMetadata {
     name: String,
     categories: Vec<String>,
     icon: Option<PathBuf>,
+}
+
+fn extract_metadata_rust(
+    appimage: &Path,
+    app_id: &str,
+    icon_cache: &Path,
+) -> Result<ExtractedMetadata> {
+    use backhand::{FilesystemReader, InnerNode};
+    let offset = payload_offset(appimage)?;
+    let mut file = std::fs::File::open(appimage).map_err(|e| Error::io(appimage, e))?;
+    file.seek(SeekFrom::Start(offset + 4))
+        .map_err(|e| Error::io(appimage, e))?;
+    let mut count = [0u8; 4];
+    file.read_exact(&mut count)
+        .map_err(|e| Error::io(appimage, e))?;
+    if u32::from_le_bytes(count) > 100_000 {
+        return Err(Error::Verification(
+            "AppImage contains too many files".into(),
+        ));
+    }
+    let filesystem =
+        FilesystemReader::from_reader_with_offset(std::io::BufReader::new(file), offset)
+            .map_err(|e| Error::Verification(format!("Invalid AppImage filesystem: {e}")))?;
+    let files: Vec<_> = filesystem
+        .files()
+        .filter_map(|node| {
+            let path = node.fullpath.strip_prefix("/").ok()?.to_str()?;
+            if path
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+            {
+                Some((path.to_owned(), node))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let read = |name: &str, limit: u64| -> Result<Vec<u8>> {
+        let node = files
+            .iter()
+            .find(|(path, _)| path == name)
+            .ok_or_else(|| Error::Verification("AppImage metadata is missing".into()))?
+            .1;
+        let InnerNode::File(file) = &node.inner else {
+            return Err(Error::Verification(
+                "AppImage metadata is not a regular file".into(),
+            ));
+        };
+        let mut bytes = Vec::new();
+        filesystem
+            .file(file)
+            .reader_checked()
+            .map_err(|e| Error::Verification(e.to_string()))?
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| Error::Verification(e.to_string()))?;
+        if bytes.len() as u64 > limit {
+            return Err(Error::Verification("AppImage metadata is too large".into()));
+        }
+        Ok(bytes)
+    };
+    let mut metadata = ExtractedMetadata::default();
+    let mut declared_icon = None;
+    if let Some((desktop, _)) = files
+        .iter()
+        .find(|(path, _)| !path.contains('/') && path.ends_with(".desktop"))
+        && let Ok(bytes) = read(desktop, 256 * 1024)
+    {
+        let text = String::from_utf8_lossy(&bytes);
+        metadata.name = desktop_value(&text, "Name").unwrap_or_default();
+        declared_icon = desktop_value(&text, "Icon");
+        metadata.categories = desktop_value(&text, "Categories")
+            .unwrap_or_default()
+            .split(';')
+            .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+            .map(str::to_owned)
+            .collect();
+    }
+    let names: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
+    if let Some(icon) = pick_icon(&names, declared_icon.as_deref())
+        && let Ok(bytes) = read(&icon, 4 * 1024 * 1024)
+        && let Some(extension) = valid_icon_extension(&icon, &bytes)
+    {
+        let dest = icon_cache.join(format!("{app_id}-appimage.{extension}"));
+        let mut tmp =
+            tempfile::NamedTempFile::new_in(icon_cache).map_err(|e| Error::io(icon_cache, e))?;
+        tmp.write_all(&bytes).map_err(|e| Error::io(&dest, e))?;
+        tmp.persist(&dest).map_err(|e| Error::io(&dest, e.error))?;
+        metadata.icon = Some(dest);
+    }
+    Ok(metadata)
 }
 
 fn extract_metadata(appimage: &Path, app_id: &str, icon_cache: &Path) -> Result<ExtractedMetadata> {
@@ -278,6 +601,7 @@ fn extract_metadata(appimage: &Path, app_id: &str, icon_cache: &Path) -> Result<
         .map(str::to_owned)
         .collect();
     let mut metadata = ExtractedMetadata::default();
+    let mut declared_icon = None;
     if let Some(file) = files
         .iter()
         .find(|f| !f.contains('/') && f.ends_with(".desktop"))
@@ -285,6 +609,7 @@ fn extract_metadata(appimage: &Path, app_id: &str, icon_cache: &Path) -> Result<
         let bytes = read("-cat", Some(file), 256 * 1024)?;
         let text = String::from_utf8_lossy(&bytes);
         metadata.name = desktop_value(&text, "Name").unwrap_or_default();
+        declared_icon = desktop_value(&text, "Icon");
         metadata.categories = desktop_value(&text, "Categories")
             .unwrap_or_default()
             .split(';')
@@ -292,11 +617,11 @@ fn extract_metadata(appimage: &Path, app_id: &str, icon_cache: &Path) -> Result<
             .map(str::to_owned)
             .collect();
     }
-    if let Some(icon) = pick_icon(&files)
+    if let Some(icon) = pick_icon(&files, declared_icon.as_deref())
         && let Ok(bytes) = read("-cat", Some(&icon), 4 * 1024 * 1024)
-        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && let Some(extension) = valid_icon_extension(&icon, &bytes)
     {
-        let dest = icon_cache.join(format!("{app_id}-appimage.png"));
+        let dest = icon_cache.join(format!("{app_id}-appimage.{extension}"));
         let mut tmp =
             tempfile::NamedTempFile::new_in(icon_cache).map_err(|e| Error::io(icon_cache, e))?;
         tmp.write_all(&bytes).map_err(|e| Error::io(&dest, e))?;
@@ -306,19 +631,46 @@ fn extract_metadata(appimage: &Path, app_id: &str, icon_cache: &Path) -> Result<
     Ok(metadata)
 }
 
-fn pick_icon(files: &[String]) -> Option<String> {
-    let mut candidates: Vec<&String> = files.iter().filter(|f| f.ends_with(".png")).collect();
+fn pick_icon(files: &[String], declared: Option<&str>) -> Option<String> {
+    let declared = declared.and_then(|value| {
+        std::path::Path::new(value)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned)
+    });
+    let mut candidates: Vec<&String> = files
+        .iter()
+        .filter(|f| f.ends_with(".png") || f.ends_with(".svg"))
+        .collect();
     candidates.sort_by_key(|f| {
-        let extension_score = if f.ends_with(".svg") { 1 } else { 0 };
+        let stem = std::path::Path::new(f)
+            .file_stem()
+            .and_then(|stem| stem.to_str());
+        let matches_declared = declared.as_deref().is_some_and(|name| stem == Some(name));
+        let in_apps_dir = f.contains("/apps/") || !f.contains('/');
         let size = f
             .split('/')
             .filter_map(|part| part.split_once('x'))
             .filter_map(|(w, _)| w.parse::<u32>().ok())
             .max()
             .unwrap_or(0);
-        (size, extension_score)
+        let png = f.ends_with(".png");
+        (matches_declared, in_apps_dir, size, png)
     });
     candidates.last().map(|s| (*s).clone())
+}
+
+fn valid_icon_extension(path: &str, bytes: &[u8]) -> Option<&'static str> {
+    if path.ends_with(".png") && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("png");
+    }
+    if path.ends_with(".svg") {
+        let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
+        if prefix.contains("<svg") {
+            return Some("svg");
+        }
+    }
+    None
 }
 
 /// Type 2 AppImages embed SquashFS immediately after the runtime section table.
@@ -381,6 +733,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_desktop_publication_restores_previous_appimage() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("app.AppImage");
+        let staged = dir.path().join("new.AppImage");
+        std::fs::write(&target, b"previous").unwrap();
+        std::fs::write(&staged, b"candidate").unwrap();
+        assert!(
+            publish_binary_and_entry(&staged, &target, || {
+                Err(Error::Other("desktop write failed".into()))
+            })
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+    }
+
+    #[test]
+    fn failed_first_desktop_publication_leaves_no_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("app.AppImage");
+        let staged = dir.path().join("new.AppImage");
+        std::fs::write(&staged, b"candidate").unwrap();
+        assert!(
+            publish_binary_and_entry(&staged, &target, || {
+                Err(Error::Other("desktop write failed".into()))
+            })
+            .is_err()
+        );
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn icon_rollback_restores_existing_icon_and_removes_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("existing.svg");
+        std::fs::write(&existing, b"old icon").unwrap();
+        let backup = IconBackup::for_target(existing.clone()).unwrap();
+        std::fs::write(&existing, b"new icon").unwrap();
+        backup.rollback().unwrap();
+        assert_eq!(std::fs::read(&existing).unwrap(), b"old icon");
+
+        let fresh = dir.path().join("fresh.svg");
+        let backup = IconBackup::for_target(fresh.clone()).unwrap();
+        std::fs::write(&fresh, b"new icon").unwrap();
+        backup.rollback().unwrap();
+        assert!(!fresh.exists());
+    }
+
+    #[test]
     fn rejects_renamed_executables_before_integration() {
         let temp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(temp.path(), [0; 128]).unwrap();
@@ -404,8 +804,85 @@ mod tests {
             "usr/share/icons/hicolor/256x256/apps/app.png".to_string(),
         ];
         assert_eq!(
-            pick_icon(&files).as_deref(),
+            pick_icon(&files, None).as_deref(),
             Some("usr/share/icons/hicolor/256x256/apps/app.png")
+        );
+    }
+
+    #[test]
+    fn accepts_embedded_svg_icon() {
+        let files = vec!["usr/share/icons/hicolor/scalable/apps/app.svg".to_string()];
+        assert_eq!(
+            pick_icon(&files, Some("app")).as_deref(),
+            Some(files[0].as_str())
+        );
+        assert_eq!(
+            valid_icon_extension(&files[0], b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            Some("svg")
+        );
+    }
+
+    #[test]
+    fn prefers_icon_named_by_embedded_desktop_entry() {
+        let files = vec![
+            "usr/share/icons/hicolor/512x512/apps/unrelated.png".to_string(),
+            "usr/share/icons/hicolor/128x128/apps/orca.png".to_string(),
+        ];
+        assert_eq!(
+            pick_icon(&files, Some("orca")).as_deref(),
+            Some(files[1].as_str())
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reads_embedded_icon_without_unsquashfs() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut squashfs = backhand::FilesystemWriter::default();
+        let header = backhand::NodeHeader::default();
+        squashfs
+            .push_file(
+                std::io::Cursor::new(
+                    b"[Desktop Entry]\nName=Own name\nIcon=own-icon\nCategories=Utility;\n"
+                        .to_vec(),
+                ),
+                "example.desktop",
+                header,
+            )
+            .unwrap();
+        squashfs.push_dir("usr", header).unwrap();
+        squashfs.push_dir("usr/share", header).unwrap();
+        squashfs.push_dir("usr/share/icons", header).unwrap();
+        squashfs.push_dir("usr/share/icons/apps", header).unwrap();
+        squashfs
+            .push_file(
+                std::io::Cursor::new(b"\x89PNG\r\n\x1a\nicon".to_vec()),
+                "usr/share/icons/apps/own-icon.png",
+                header,
+            )
+            .unwrap();
+        let mut payload = std::io::Cursor::new(Vec::new());
+        squashfs.write(&mut payload).unwrap();
+        let mut image = vec![0u8; 128];
+        image[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        image[8..11].copy_from_slice(b"AI\x02");
+        image[18] = if cfg!(target_arch = "aarch64") {
+            183
+        } else {
+            62
+        };
+        image[40] = 64;
+        image[58] = 64;
+        image[60] = 1;
+        image.extend(payload.into_inner());
+        let appimage = temp.path().join("example.AppImage");
+        std::fs::write(&appimage, image).unwrap();
+        let metadata = extract_metadata_rust(&appimage, "local.example", temp.path()).unwrap();
+        assert_eq!(metadata.name, "Own name");
+        assert_eq!(metadata.categories, ["Utility"]);
+        assert_eq!(
+            std::fs::read(metadata.icon.unwrap()).unwrap(),
+            b"\x89PNG\r\n\x1a\nicon"
         );
     }
 }

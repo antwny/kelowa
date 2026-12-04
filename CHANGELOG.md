@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 — 2026-12-04
+
+- Distingue operaciones e instalaciones por paquete, origen y ámbito Flatpak.
+- Recupera el binario AppImage anterior si falla la publicación de su lanzador.
+- Acota las salidas de procesos, respuestas de imágenes y catálogo AppStream.
+- Muestra errores de búsqueda y categorías; descarta respuestas de navegación antiguas.
+- Consulta actualizaciones por fuente en paralelo y permite actualizar paquetes DNF y Zypper por separado.
+- Retira la ruta experimental de instalación AUR; la búsqueda AUR sigue siendo de consulta.
+- Añade un índice para recuperar descargas locales sin recorrer el historial completo.
+
 ## 0.3.0 — 2026-12-03
 
 - Permite elegir un color de acento personalizado y lo aplica a la interfaz.

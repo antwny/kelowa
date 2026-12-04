@@ -1,25 +1,13 @@
 //! AUR (Arch User Repository) backend.
 //!
-//! The AUR does NOT provide binary packages. Every installation requires
-//! cloning the PKGBUILD from the AUR git server, reviewing it, and running
-//! `makepkg -si`. This crate handles discovery and metadata only; it
-//! deliberately does NOT run makepkg automatically.
-//!
-//! # Security model
-//! - PKGBUILDs are shown to the user before any build starts.
-//! - `makepkg` is run as the current user (not root).
-//! - `--install` causes makepkg to call `pkexec pacman -U` internally.
-//! - The build directory is a temp folder that is cleaned up afterwards.
-//! - git clone URLs are always `https://aur.archlinux.org/<pkg>.git`.
-//!   User-supplied values are never interpolated into URLs.
+//! Discovery and metadata only. Building AUR packages requires a separate
+//! review and approval flow that Kelowa does not currently provide.
 
 use std::time::Duration;
 
-use kelowa_core::model::{Backend, IconRef, InstalledApp, ProgressEvent, Update};
+use kelowa_core::model::{Backend, IconRef, InstalledApp, Update};
 use kelowa_core::{Error, Result};
 use serde::Deserialize;
-
-use crate::runner::{CancelToken, CommandSpec};
 
 const AUR_RPC: &str = "https://aur.archlinux.org/rpc/v5";
 
@@ -27,11 +15,9 @@ const AUR_RPC: &str = "https://aur.archlinux.org/rpc/v5";
 pub struct AurBackend;
 
 impl AurBackend {
-    /// Returns true when both `pacman` and `makepkg` are available.
+    /// AUR discovery is offered on Arch-based systems.
     pub fn available() -> bool {
         crate::runner::command_exists("pacman")
-            && crate::runner::command_exists("makepkg")
-            && crate::runner::command_exists("git")
     }
 
     /// Searches the AUR RPC for packages matching `term`.
@@ -129,63 +115,6 @@ impl AurBackend {
         Ok(text)
     }
 
-    /// Clones the AUR git repository for `name` into a temporary directory,
-    /// runs `makepkg -si --noconfirm`, and cleans up on success or failure.
-    ///
-    /// **The caller is responsible for showing the PKGBUILD to the user and
-    /// obtaining explicit consent before calling this function.**
-    pub async fn install(
-        &self,
-        name: &str,
-        cancel: &CancelToken,
-        mut progress: impl FnMut(ProgressEvent) + Send,
-    ) -> Result<()> {
-        validate(name)?;
-        let name = name.to_string();
-        let stage = tempfile::tempdir().map_err(|e| Error::io(std::env::temp_dir(), e))?;
-        let build_dir = stage.path().join("source");
-        let clone_url = format!("https://aur.archlinux.org/{name}.git");
-
-        progress(ProgressEvent::Stage(format!("Cloning AUR package {name}")));
-        let clone_output = CommandSpec::new("git")
-            .args([
-                "clone",
-                "--depth=1",
-                "--",
-                &clone_url,
-                build_dir.to_string_lossy().as_ref(),
-            ])
-            .timeout(Duration::from_secs(60 * 5))
-            .stream(cancel, |line| {
-                progress(ProgressEvent::Log(line.trim().to_string()));
-            })
-            .await?;
-        clone_output.require_success("git clone")?;
-
-        let pkg_dir = build_dir.clone();
-        progress(ProgressEvent::Stage(format!(
-            "Building {name} with makepkg"
-        )));
-        let build_output = CommandSpec::new("makepkg")
-            .args(["-si", "--noconfirm", "--noprogressbar"])
-            .cwd(pkg_dir)
-            .timeout(Duration::from_secs(60 * 60))
-            .stream(cancel, |line| {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    progress(ProgressEvent::Log(trimmed.to_string()));
-                }
-            })
-            .await;
-
-        // Clean up the build directory regardless of success/failure.
-        let _ = std::fs::remove_dir_all(&build_dir);
-
-        build_output?.require_success("makepkg")?;
-        progress(ProgressEvent::Done(format!("{name} installed from AUR")));
-        Ok(())
-    }
-
     /// Checks for AUR updates by comparing installed versions against the
     /// AUR RPC info. Only packages tracked in the local `installed` list are
     /// checked. The check is intentionally batched (up to 100 at a time).
@@ -245,6 +174,7 @@ impl AurBackend {
                 app_id: result.name.clone(),
                 name: result.name.clone(),
                 backend: Backend::Aur,
+                scope: None,
                 package: result.name,
                 current_version: installed_app.version.clone(),
                 new_version: result.version,

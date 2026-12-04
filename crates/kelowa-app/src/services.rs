@@ -24,6 +24,47 @@ use kelowa_core::model::{
     AppEntry, Backend, IconRef, InstalledApp, ProgressEvent, Release, Update,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalPackageKind {
+    AppImage,
+    Flatpak,
+    Deb,
+    Rpm,
+    Pacman,
+}
+
+impl LocalPackageKind {
+    pub(crate) fn from_path(path: &std::path::Path) -> Option<Self> {
+        let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+        if name.ends_with(".appimage") {
+            Some(Self::AppImage)
+        } else if name.ends_with(".flatpak") || name.ends_with(".flatpakref") {
+            Some(Self::Flatpak)
+        } else if name.ends_with(".deb") {
+            Some(Self::Deb)
+        } else if name.ends_with(".rpm") {
+            Some(Self::Rpm)
+        } else if [".pkg.tar.zst", ".pkg.tar.xz", ".pkg.tar.gz"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        {
+            Some(Self::Pacman)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::AppImage => "AppImage",
+            Self::Flatpak => "Flatpak",
+            Self::Deb => "DEB",
+            Self::Rpm => "RPM",
+            Self::Pacman => "Pacman",
+        }
+    }
+}
+
 pub(crate) fn github_app_id(repo: &str) -> String {
     format!(
         "github.{}",
@@ -31,6 +72,16 @@ pub(crate) fn github_app_id(repo: &str) -> String {
             .replace('_', "__")
             .replace('.', "_d")
             .replace('/', ".")
+    )
+}
+
+pub(crate) fn install_operation_key(entry: &AppEntry) -> String {
+    format!(
+        "install:{}:{}:{}:{}",
+        entry.backend.id(),
+        entry.origin.as_deref().unwrap_or(""),
+        entry.app_id,
+        entry.package
     )
 }
 
@@ -116,12 +167,16 @@ pub(crate) fn github_repo_matches_installed(
         )
 }
 use kelowa_core::{Error, Paths, Result, Settings};
+
+mod operations;
+mod refresh;
 use kelowa_database::{Database, DownloadRow};
 
 const CATALOG_META_KEY: &str = "flathub_refreshed_at";
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
+    OpenLocalFile(PathBuf),
     WindowEffects(kelowa_desktop::effects::Capabilities),
     CatalogProgress(String),
     CatalogReady {
@@ -132,15 +187,16 @@ pub enum AppEvent {
     CatalogError(String),
     Search {
         generation: u64,
-        results: Vec<AppEntry>,
+        results: std::result::Result<Vec<AppEntry>, String>,
     },
     GithubSearch {
         generation: u64,
         results: std::result::Result<Vec<Repo>, String>,
     },
     Category {
+        generation: u64,
         name: String,
-        entries: Vec<AppEntry>,
+        result: std::result::Result<Vec<AppEntry>, String>,
     },
     AurSearch(
         u64,
@@ -195,10 +251,12 @@ pub enum AppEvent {
     },
     OperationStarted {
         id: u64,
+        key: String,
         label: String,
     },
     OperationQueued {
         id: u64,
+        key: String,
         label: String,
     },
     Operation {
@@ -241,7 +299,8 @@ pub struct Services {
     pub github: GitHubClient,
     pub system: Mutex<Option<SystemInfo>>,
     active_cancel: Mutex<Option<(u64, CancelToken)>>,
-    active_label: Mutex<Option<(u64, String)>>,
+    active_key: Mutex<Option<(u64, String)>>,
+    operation_gate: Mutex<()>,
     operation_queue: Mutex<VecDeque<PendingOperation>>,
     next_op: AtomicU64,
     next_generation: AtomicU64,
@@ -250,6 +309,7 @@ pub struct Services {
 
 struct PendingOperation {
     id: u64,
+    key: String,
     label: String,
     cancel: CancelToken,
     future: Pin<Box<dyn Future<Output = kelowa_core::Result<String>> + Send>>,
@@ -305,9 +365,10 @@ impl Services {
             github,
             system: Mutex::new(None),
             active_cancel: Mutex::new(None),
-            active_label: Mutex::new(None),
+            active_key: Mutex::new(None),
+            operation_gate: Mutex::new(()),
             operation_queue: Mutex::new(VecDeque::new()),
-            next_op: AtomicU64::new(1),
+            next_op: AtomicU64::new(1 << 62),
             next_generation: AtomicU64::new(1),
             interrupted_install: Mutex::new(interrupted_install.filter(|label| !label.is_empty())),
         }
@@ -690,12 +751,24 @@ impl Services {
             db.replace_backend_catalog(Backend::Flatpak, &entries)
         })
         .await;
-        if let Ok(Err(error)) = stored {
-            let _ = self
-                .tx
-                .send(AppEvent::CatalogError(error.user_message()))
-                .await;
-            return;
+        match stored {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let _ = self
+                    .tx
+                    .send(AppEvent::CatalogError(error.user_message()))
+                    .await;
+                return;
+            }
+            Err(error) => {
+                let _ = self
+                    .tx
+                    .send(AppEvent::CatalogError(format!(
+                        "catalog write task failed: {error}"
+                    )))
+                    .await;
+                return;
+            }
         }
         let now = unix_now().to_string();
         let _ = self.db.set_meta(CATALOG_META_KEY, &now);
@@ -728,99 +801,6 @@ impl Services {
         self.runtime.spawn(async move {
             services.maybe_refresh_catalog(true).await;
         });
-    }
-
-    /// Rebuilds the installed and updates lists from every available source.
-    pub async fn refresh_state(self: &Arc<Self>) {
-        let installed = self.collect_installed().await;
-        let _ = self.db.replace_installed(&installed);
-        let _ = self.tx.send(AppEvent::Installed(installed.clone())).await;
-        let updates = self.collect_updates(&installed).await;
-        let _ = self.db.replace_updates(&updates);
-        let _ = self.tx.send(AppEvent::Updates(updates)).await;
-    }
-
-    async fn collect_installed(&self) -> Vec<InstalledApp> {
-        let mut map: HashMap<String, InstalledApp> = HashMap::new();
-        for entry in kelowa_desktop::scan_desktop_entries()
-            .into_iter()
-            .filter(|entry| entry.is_visible())
-        {
-            let mut app = entry.to_installed();
-            app.icon = icon_for_desktop_entry(&entry);
-            app.summary = entry.comment.clone();
-            map.insert(app.app_id.clone(), app);
-        }
-
-        let flatpak = FlatpakBackend::new(self.remote_name());
-        if FlatpakBackend::available()
-            && let Ok(apps) = flatpak.installed().await
-        {
-            for app in apps {
-                match map.get_mut(&app.app_id) {
-                    Some(existing) => {
-                        existing.version = app.version;
-                        existing.size = app.size;
-                        existing.backend = Backend::Flatpak;
-                        existing.key = app.key;
-                        if matches!(existing.icon, IconRef::None) {
-                            existing.icon = IconRef::Local(
-                                kelowa_catalog::icons::system_icon(&app.app_id)
-                                    .map(|p| p.to_string_lossy().into_owned())
-                                    .unwrap_or_default(),
-                            );
-                        }
-                    }
-                    None => {
-                        let mut app = app;
-                        app.icon = kelowa_catalog::icons::system_icon(&app.app_id)
-                            .map(|p| IconRef::Local(p.to_string_lossy().into_owned()))
-                            .unwrap_or(IconRef::None);
-                        map.insert(app.app_id.clone(), app);
-                    }
-                }
-            }
-        }
-
-        let mut out: Vec<InstalledApp> = map.into_values().collect();
-        out.sort_by_key(|a| a.name.to_lowercase());
-        out
-    }
-
-    async fn collect_updates(&self, installed: &[InstalledApp]) -> Vec<Update> {
-        let by_id: HashMap<&str, &InstalledApp> = installed
-            .iter()
-            .map(|app| (app.app_id.as_str(), app))
-            .collect();
-        let mut updates = Vec::new();
-        if FlatpakBackend::available() {
-            let backend = FlatpakBackend::new(self.remote_name());
-            if let Ok(mut list) = backend.updates().await {
-                for update in &mut list {
-                    if let Some(app) = by_id.get(update.app_id.as_str()) {
-                        update.name = app.name.clone();
-                        update.icon = app.icon.clone();
-                    }
-                }
-                updates.extend(list);
-            }
-        }
-        for backend in native::ADAPTERS.into_iter().filter(|b| b.available()) {
-            match backend.updates().await {
-                Ok(list) => updates.extend(list),
-                Err(error) => {
-                    let _ = self
-                        .tx
-                        .send(AppEvent::Toast {
-                            ok: false,
-                            message: format!("{}: {}", backend.source(), error.user_message()),
-                        })
-                        .await;
-                }
-            }
-        }
-        updates.sort_by_key(|a| a.name.to_lowercase());
-        updates
     }
 
     /// Loads every dpkg package on demand. This is a large list and is only
@@ -887,24 +867,124 @@ impl Services {
     pub fn clear_downloads(self: &Arc<Self>) {
         let db = self.db.clone();
         let tx = self.tx.clone();
+        let paths = self.paths.clone();
+        let spanish = self.settings().language == "es";
         self.runtime.spawn(async move {
-            let _ = tokio::task::spawn_blocking(move || db.clear_downloads()).await;
-            let _ = tx.send(AppEvent::Downloads(Vec::new())).await;
+            let result = tokio::task::spawn_blocking(move || {
+                for row in db.download_history(usize::MAX)? {
+                    if matches!(row.status.as_str(), "downloading" | "installing") {
+                        continue;
+                    }
+                    remove_download_file(&paths.downloads_dir(), &row.path)?;
+                    db.delete_download(row.id)?;
+                }
+                db.download_history(60)
+            })
+            .await;
+            match result {
+                Ok(Ok(rows)) => {
+                    let _ = tx.send(AppEvent::Downloads(rows)).await;
+                }
+                _ => {
+                    let _ = tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: if spanish {
+                                "No se pudieron borrar las descargas"
+                            } else {
+                                "Could not delete downloads"
+                            }
+                            .into(),
+                        })
+                        .await;
+                }
+            }
         });
+    }
+
+    pub fn delete_download(self: &Arc<Self>, id: i64) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        let root = self.paths.downloads_dir();
+        let spanish = self.settings().language == "es";
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                if let Some(row) = db
+                    .download_history(usize::MAX)?
+                    .into_iter()
+                    .find(|r| r.id == id)
+                {
+                    if matches!(row.status.as_str(), "downloading" | "installing") {
+                        return Err(kelowa_core::Error::Other(
+                            if spanish {
+                                "La descarga sigue en curso"
+                            } else {
+                                "Download is still active"
+                            }
+                            .into(),
+                        ));
+                    }
+                    remove_download_file(&root, &row.path)?;
+                    db.delete_download(id)?;
+                }
+                db.download_history(60)
+            })
+            .await;
+            match result {
+                Ok(Ok(rows)) => {
+                    let _ = tx.send(AppEvent::Downloads(rows)).await;
+                }
+                Ok(Err(error)) => {
+                    let _ = tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: error.user_message(),
+                        })
+                        .await;
+                }
+                Err(error) => {
+                    let _ = tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: error.to_string(),
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
+    pub fn open_downloads_directory(&self) -> kelowa_core::Result<()> {
+        let path = self.paths.downloads_dir();
+        std::fs::create_dir_all(&path).map_err(|e| kelowa_core::Error::io(&path, e))?;
+        kelowa_desktop::launch::open_directory(&path)
+    }
+
+    pub fn open_file_location(&self, path: &std::path::Path) -> kelowa_core::Result<()> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| kelowa_core::Error::UnsafePath(path.display().to_string()))?;
+        kelowa_desktop::launch::open_directory(parent)
     }
 
     /// Loads one category from the local catalog. This is a pure database
     /// read; it never touches the network.
-    pub fn load_category(self: &Arc<Self>, category: String) {
+    pub fn load_category(self: &Arc<Self>, category: String, generation: u64) {
         let db = self.db.clone();
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let name = category.clone();
-            let entries = tokio::task::spawn_blocking(move || db.by_category(&category, 120))
+            let result = tokio::task::spawn_blocking(move || db.by_category(&category, 120))
                 .await
-                .unwrap_or(Ok(Vec::new()))
-                .unwrap_or_default();
-            let _ = tx.send(AppEvent::Category { name, entries }).await;
+                .map_err(|error| error.to_string())
+                .and_then(|result| result.map_err(|error| error.user_message()));
+            let _ = tx
+                .send(AppEvent::Category {
+                    generation,
+                    name,
+                    result,
+                })
+                .await;
         });
     }
 
@@ -925,8 +1005,8 @@ impl Services {
             let q = query.clone();
             let results = tokio::task::spawn_blocking(move || db.search(&q, 80))
                 .await
-                .unwrap_or(Ok(Vec::new()))
-                .unwrap_or_default();
+                .map_err(|error| error.to_string())
+                .and_then(|result| result.map_err(|error| error.user_message()));
             let _ = tx
                 .send(AppEvent::Search {
                     generation,
@@ -1408,182 +1488,6 @@ impl Services {
         })
     }
 
-    /// Queues package operations serially and persists their visible state.
-    pub fn start_operation<F, Fut>(self: &Arc<Self>, label: impl Into<String>, task: F) -> u64
-    where
-        F: FnOnce(CancelToken, Progress) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<String>> + Send + 'static,
-    {
-        let label = label.into();
-        if let Ok(active) = self.active_label.lock()
-            && let Some((id, active_name)) = active.as_ref()
-            && active_name == &label
-        {
-            return *id;
-        }
-        if let Ok(queue) = self.operation_queue.lock()
-            && let Some(existing) = queue.iter().find(|operation| operation.label == label)
-        {
-            return existing.id;
-        }
-        let id = self
-            .db
-            .record_operation(&label, "queued", std::process::id())
-            .map(|id| id as u64)
-            .unwrap_or_else(|_| self.next_op.fetch_add(1, Ordering::SeqCst));
-        let cancel = CancelToken::new();
-        let tx = self.tx.clone();
-        let progress_tx = tx.clone();
-        let db = self.db.clone();
-        let last_progress = Arc::new(Mutex::new(
-            std::time::Instant::now() - Duration::from_secs(1),
-        ));
-        let progress = Progress::new(move |event| {
-            let frequent = matches!(&event, ProgressEvent::Fraction(..) | ProgressEvent::Log(..));
-            if frequent && let Ok(mut last) = last_progress.lock() {
-                if last.elapsed() < Duration::from_millis(100) {
-                    return;
-                }
-                *last = std::time::Instant::now();
-            }
-            let (message, fraction) = match &event {
-                ProgressEvent::Stage(message)
-                | ProgressEvent::Done(message)
-                | ProgressEvent::Failed(message) => (message.clone(), None),
-                ProgressEvent::Fraction(fraction, message) => {
-                    (message.clone(), Some(fraction.clamp(0.0, 1.0)))
-                }
-                ProgressEvent::Log(message) => (message.clone(), None),
-            };
-            let _ = db.update_operation(id as i64, "running", &message, fraction, None);
-            let event = AppEvent::Operation { id, event };
-            if frequent {
-                let _ = progress_tx.try_send(event);
-            } else {
-                let _ = progress_tx.send_blocking(event);
-            }
-        });
-        let mut pending = Some(PendingOperation {
-            id,
-            label: label.clone(),
-            cancel: cancel.clone(),
-            future: Box::pin(task(cancel.clone(), progress)),
-        });
-
-        let mut start_now = false;
-        if let Ok(mut active) = self.active_cancel.lock() {
-            if active.is_none() {
-                *active = Some((id, cancel));
-                if let Ok(mut active_label) = self.active_label.lock() {
-                    *active_label = Some((id, label.clone()));
-                }
-                start_now = true;
-            } else if let Ok(mut queue) = self.operation_queue.lock()
-                && let Some(pending) = pending.take()
-            {
-                queue.push_back(pending);
-            }
-        }
-        if start_now {
-            if let Some(pending) = pending {
-                self.run_operation(pending);
-            }
-        } else {
-            let _ = self.tx.try_send(AppEvent::OperationQueued { id, label });
-            self.load_operation_history();
-        }
-        id
-    }
-
-    fn run_operation(self: &Arc<Self>, pending: PendingOperation) {
-        let id = pending.id;
-        let label = pending.label.clone();
-        let is_install = label.starts_with("Installing ");
-        let _ = self
-            .db
-            .update_operation(id as i64, "running", "Starting", None, None);
-        if is_install {
-            let _ = self.db.set_meta("active_install", &label);
-        }
-        let _ = self.tx.try_send(AppEvent::OperationStarted { id, label });
-        let services = self.clone();
-        self.runtime.spawn(async move {
-            let result = pending.future.await;
-            if is_install {
-                let _ = services.db.set_meta("active_install", "");
-            }
-            let (ok, status, message) = match result {
-                Ok(message) => (true, "completed", message),
-                Err(Error::Cancelled) => (false, "cancelled", "Operation cancelled".to_string()),
-                Err(error) => (false, "failed", error.user_message()),
-            };
-            let error = (!ok).then_some(message.as_str());
-            let _ = services
-                .db
-                .update_operation(id as i64, status, &message, None, error);
-            let _ = services
-                .tx
-                .send(AppEvent::OperationDone { id, ok, message })
-                .await;
-            let refresh = services.clone();
-            services.runtime.spawn(async move {
-                refresh.refresh_state().await;
-                refresh.load_downloads();
-                refresh.load_operation_history();
-            });
-
-            let next = if let Ok(mut active) = services.active_cancel.lock() {
-                active.take();
-                if let Ok(mut active_label) = services.active_label.lock() {
-                    active_label.take();
-                }
-                if let Ok(mut queue) = services.operation_queue.lock() {
-                    let next = queue.pop_front();
-                    if let Some(next) = &next {
-                        *active = Some((next.id, next.cancel.clone()));
-                        if let Ok(mut active_label) = services.active_label.lock() {
-                            *active_label = Some((next.id, next.label.clone()));
-                        }
-                    }
-                    next
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(next) = next {
-                services.run_operation(next);
-            }
-        });
-    }
-
-    pub fn cancel_operation_by_id(self: &Arc<Self>, id: u64) {
-        if let Ok(active) = self.active_cancel.lock()
-            && let Some((active_id, cancel)) = active.as_ref()
-            && *active_id == id
-        {
-            cancel.cancel();
-            return;
-        }
-        let removed = self.operation_queue.lock().ok().and_then(|mut queue| {
-            let index = queue.iter().position(|operation| operation.id == id)?;
-            queue.remove(index)
-        });
-        if removed.is_some() {
-            let message = "Operation cancelled";
-            let _ = self
-                .db
-                .update_operation(id as i64, "cancelled", message, None, None);
-            let _ = self.tx.try_send(AppEvent::OperationDone {
-                id,
-                ok: false,
-                message: message.into(),
-            });
-            self.load_operation_history();
-        }
-    }
-
     pub fn install_app(self: &Arc<Self>, entry: AppEntry) -> Option<u64> {
         if !self.settings().source_enabled(entry.backend) {
             let _ = self.tx.try_send(AppEvent::Toast {
@@ -1593,27 +1497,31 @@ impl Services {
             return None;
         }
         let name = entry.name.clone();
+        let operation_key = install_operation_key(&entry);
         match entry.backend {
             Backend::Flatpak => {
                 let backend = FlatpakBackend::new(self.remote_name());
                 let id = entry.package.clone();
                 let origin = entry.origin.clone();
                 let label = format!("Installing {name}");
-                Some(
-                    self.start_operation(label, move |cancel, progress| async move {
+                Some(self.start_operation_key(
+                    operation_key,
+                    label,
+                    move |cancel, progress| async move {
                         backend
                             .install(&id, origin.as_deref(), &cancel, |event| {
                                 progress.emit(event)
                             })
                             .await?;
                         Ok(format!("{name} installed"))
-                    }),
-                )
+                    },
+                ))
             }
             source if native::adapter(source).is_some() => {
                 let adapter = native::adapter(source)?;
                 let package = entry.package.clone();
-                Some(self.start_operation(
+                Some(self.start_operation_key(
+                    operation_key,
                     format!("Installing {name}"),
                     move |cancel, progress| async move {
                         adapter.change(&package, true, &cancel, progress).await?;
@@ -1635,16 +1543,73 @@ impl Services {
                     summary: entry.summary.clone(),
                     categories: entry.categories.clone(),
                     expected_sha256: entry.sha256.clone(),
+                    icon_hint: match &entry.icon {
+                        kelowa_core::model::IconRef::Local(path) => Some(path.into()),
+                        _ => None,
+                    },
                 };
                 let paths = self.paths.clone();
+                let icon_entry = entry.clone();
+                let db = self.db.clone();
                 let label = format!("Installing {name}");
-                Some(
-                    self.start_operation(label, move |cancel, progress| async move {
-                        kelowa_backends::appimage::install(request, &paths, cancel, progress)
-                            .await?;
+                Some(self.start_operation_key(
+                    operation_key,
+                    label,
+                    move |cancel, progress| async move {
+                        let mut request = request;
+                        if request.icon_hint.is_none() {
+                            let cache = paths.icon_cache_dir();
+                            request.icon_hint = tokio::task::spawn_blocking(move || {
+                                kelowa_catalog::icons::cache_icon(&cache, &icon_entry).ok()
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                        }
+                        let row_id = db.record_download(kelowa_database::DownloadRecord {
+                            name: &request.name,
+                            path: "",
+                            url: &request.url,
+                            app_id: &request.app_id,
+                            status: "installing",
+                            size: None,
+                            sha256: request.expected_sha256.as_deref(),
+                            error: None,
+                            owner_pid: std::process::id(),
+                        })?;
+                        match kelowa_backends::appimage::install(request, &paths, cancel, progress)
+                            .await
+                        {
+                            Ok(installed) => {
+                                db.update_download(
+                                    row_id,
+                                    "installed",
+                                    Some(&installed.path.to_string_lossy()),
+                                    installed.installed.size,
+                                    None,
+                                    None,
+                                )?;
+                            }
+                            Err(error) => {
+                                let status = if matches!(error, kelowa_core::Error::Cancelled) {
+                                    "cancelled"
+                                } else {
+                                    "failed"
+                                };
+                                db.update_download(
+                                    row_id,
+                                    status,
+                                    None,
+                                    None,
+                                    None,
+                                    Some(&error.user_message()),
+                                )?;
+                                return Err(error);
+                            }
+                        }
                         Ok(format!("{name} installed"))
-                    }),
-                )
+                    },
+                ))
             }
             _ => None,
         }
@@ -1656,24 +1621,36 @@ impl Services {
         app_id: String,
         package: String,
         name: String,
+        scope: Option<String>,
     ) -> Option<u64> {
+        let operation_key = format!(
+            "remove:{}:{}:{}",
+            backend.id(),
+            scope.as_deref().unwrap_or(""),
+            package
+        );
         match backend {
             Backend::Flatpak => {
                 let backend = FlatpakBackend::new(self.remote_name());
                 let label = format!("Removing {name}");
-                Some(
-                    self.start_operation(label, move |cancel, progress| async move {
+                Some(self.start_operation_key(
+                    operation_key,
+                    label,
+                    move |cancel, progress| async move {
                         backend
-                            .uninstall(&app_id, &cancel, |event| progress.emit(event))
+                            .uninstall(&app_id, scope.as_deref(), &cancel, |event| {
+                                progress.emit(event)
+                            })
                             .await?;
                         Ok(format!("{name} removed"))
-                    }),
-                )
+                    },
+                ))
             }
             source if native::adapter(source).is_some() => {
                 let adapter = native::adapter(source)?;
 
-                Some(self.start_operation(
+                Some(self.start_operation_key(
+                    operation_key,
                     format!("Removing {name}"),
                     move |cancel, progress| async move {
                         adapter.change(&package, false, &cancel, progress).await?;
@@ -1684,15 +1661,17 @@ impl Services {
             Backend::AppImage => {
                 let paths = self.paths.clone();
                 let label = format!("Removing {name}");
-                Some(
-                    self.start_operation(label, move |cancel, _progress| async move {
+                Some(self.start_operation_key(
+                    operation_key,
+                    label,
+                    move |cancel, _progress| async move {
                         if cancel.is_cancelled() {
                             return Err(Error::Cancelled);
                         }
                         kelowa_backends::appimage::uninstall(&app_id, &paths)?;
                         Ok(format!("{name} removed"))
-                    }),
-                )
+                    },
+                ))
             }
             _ => None,
         }
@@ -1700,42 +1679,70 @@ impl Services {
 
     pub fn update_item(self: &Arc<Self>, update: Update) -> Option<u64> {
         let name = update.name.clone();
+        let operation_key = format!(
+            "update:{}:{}:{}",
+            update.backend.id(),
+            update.scope.as_deref().unwrap_or(""),
+            update.package
+        );
         match update.backend {
             Backend::Flatpak => {
                 let backend = FlatpakBackend::new(self.remote_name());
                 let package = update.package.clone();
+                let scope = update.scope.clone();
                 let label = format!("Updating {name}");
-                Some(
-                    self.start_operation(label, move |cancel, progress| async move {
+                Some(self.start_operation_key(
+                    operation_key,
+                    label,
+                    move |cancel, progress| async move {
                         backend
-                            .update(&package, &cancel, |event| progress.emit(event))
+                            .update(&package, scope.as_deref(), &cancel, |event| {
+                                progress.emit(event)
+                            })
                             .await?;
                         Ok(format!("{name} updated"))
-                    }),
-                )
+                    },
+                ))
             }
             Backend::Apt => {
                 let backend = AptBackend;
                 let package = update.package.clone();
                 let label = format!("Updating {name}");
-                Some(
-                    self.start_operation(label, move |cancel, progress| async move {
+                Some(self.start_operation_key(
+                    operation_key,
+                    label,
+                    move |cancel, progress| async move {
                         backend
                             .install(&package, &cancel, |event| progress.emit(event))
                             .await?;
                         Ok(format!("{name} updated"))
-                    }),
-                )
+                    },
+                ))
+            }
+            Backend::Dnf | Backend::Zypper => {
+                let adapter = native::adapter(update.backend)?;
+                let package = update.package.clone();
+                let label = format!("Updating {name}");
+                Some(self.start_operation_key(
+                    operation_key,
+                    label,
+                    move |cancel, progress| async move {
+                        adapter.change(&package, true, &cancel, progress).await?;
+                        Ok(format!("{name} updated"))
+                    },
+                ))
             }
             _ => None,
         }
     }
 
     pub fn update_all(self: &Arc<Self>, backend: Backend) -> Option<u64> {
+        let operation_key = format!("update-all:{}", backend.id());
         match backend {
             Backend::Flatpak => {
                 let backend = FlatpakBackend::new(self.remote_name());
-                Some(self.start_operation(
+                Some(self.start_operation_key(
+                    operation_key,
                     "Updating Flatpak applications",
                     move |cancel, progress| async move {
                         backend
@@ -1747,7 +1754,8 @@ impl Services {
             }
             source if native::adapter(source).is_some() => {
                 let adapter = native::adapter(source)?;
-                Some(self.start_operation(
+                Some(self.start_operation_key(
+                    operation_key,
                     "Updating system packages",
                     move |cancel, progress| async move {
                         adapter.upgrade(&cancel, progress).await?;
@@ -1820,6 +1828,178 @@ impl Services {
                 .unwrap_or(false)
     }
 
+    pub(crate) fn inspect_local_file(
+        &self,
+        path: &std::path::Path,
+    ) -> kelowa_core::Result<(PathBuf, LocalPackageKind, u64)> {
+        use kelowa_core::Error;
+        let path = path.canonicalize().map_err(|e| Error::io(path, e))?;
+        if !path.is_absolute() || !path.is_file() {
+            return Err(Error::UnsafePath(path.display().to_string()));
+        }
+        let kind = LocalPackageKind::from_path(&path)
+            .ok_or_else(|| Error::Unsupported("Unsupported local package format".into()))?;
+        let available = match kind {
+            LocalPackageKind::AppImage => true,
+            LocalPackageKind::Flatpak => FlatpakBackend::available(),
+            LocalPackageKind::Deb => AptBackend::available(),
+            LocalPackageKind::Rpm => {
+                kelowa_backends::DnfBackend::available()
+                    || kelowa_backends::ZypperBackend::available()
+            }
+            LocalPackageKind::Pacman => kelowa_backends::PacmanBackend::available(),
+        };
+        if !available {
+            return Err(Error::Unsupported(format!(
+                "{} package manager is unavailable on this system",
+                kind.label()
+            )));
+        }
+        let size = path.metadata().map_err(|e| Error::io(&path, e))?.len();
+        if size == 0 || size > kelowa_backends::download::DEFAULT_MAX_SIZE {
+            return Err(Error::Verification(
+                "Local package has an invalid size".into(),
+            ));
+        }
+        Ok((path, kind, size))
+    }
+
+    pub(crate) fn install_local_file(self: &Arc<Self>, path: PathBuf) -> Option<u64> {
+        let (path, kind, size) = match self.inspect_local_file(&path) {
+            Ok(info) => info,
+            Err(error) => {
+                let _ = self.tx.try_send(AppEvent::Toast {
+                    message: error.user_message(),
+                    ok: false,
+                });
+                return None;
+            }
+        };
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        let app_id = format!(
+            "local.{}",
+            kelowa_core::util::safe_file_name(path.file_stem()?.to_str().unwrap_or("application"))
+                .to_ascii_lowercase()
+        );
+        let db = self.db.clone();
+        let paths = self.paths.clone();
+        let label = format!("Installing {name}");
+        let operation_key = format!("install-local:{}", path.display());
+        Some(
+            self.start_operation_key(operation_key, label, move |cancel, progress| async move {
+                // Recheck the selected file immediately before passing it to a
+                // package manager. The original remains owned by the user.
+                if !path.is_file()
+                    || LocalPackageKind::from_path(&path) != Some(kind)
+                    || path.metadata().map(|metadata| metadata.len()).ok() != Some(size)
+                {
+                    return Err(kelowa_core::Error::UnsafePath(path.display().to_string()));
+                }
+                let path_text = path.to_string_lossy().into_owned();
+                let existing = db.completed_download_by_path(&path_text)?;
+                let row_id = if let Some(row) = existing {
+                    db.update_download(row.id, "installing", None, None, None, None)?;
+                    row.id
+                } else {
+                    db.record_download(kelowa_database::DownloadRecord {
+                        name: &name,
+                        path: &path_text,
+                        url: "",
+                        app_id: &app_id,
+                        status: "installing",
+                        size: Some(size),
+                        sha256: None,
+                        error: None,
+                        owner_pid: std::process::id(),
+                    })?
+                };
+                let result: kelowa_core::Result<Option<String>> = match kind {
+                    LocalPackageKind::AppImage => {
+                        let request = AppImageRequest {
+                            version: String::new(),
+                            url: String::new(),
+                            app_id: app_id.clone(),
+                            name: path
+                                .file_stem()
+                                .map(|stem| stem.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| name.clone()),
+                            summary: String::new(),
+                            categories: Vec::new(),
+                            expected_sha256: None,
+                            icon_hint: None,
+                        };
+                        kelowa_backends::appimage::install_local(
+                            &path,
+                            request,
+                            &paths,
+                            cancel,
+                            progress.clone(),
+                        )
+                        .await
+                        .map(|outcome| Some(outcome.sha256))
+                    }
+                    LocalPackageKind::Flatpak => FlatpakBackend::new("flathub")
+                        .install_local(&path, &cancel, |event| progress.emit(event))
+                        .await
+                        .map(|_| None),
+                    LocalPackageKind::Deb => AptBackend
+                        .install_local(&path, &cancel, |event| progress.emit(event))
+                        .await
+                        .map(|_| None),
+                    LocalPackageKind::Rpm => {
+                        if kelowa_backends::DnfBackend::available() {
+                            kelowa_backends::DnfBackend
+                                .install_local(&path, &cancel, |event| progress.emit(event))
+                                .await
+                                .map(|_| None)
+                        } else {
+                            kelowa_backends::ZypperBackend
+                                .install_local(&path, &cancel, |event| progress.emit(event))
+                                .await
+                                .map(|_| None)
+                        }
+                    }
+                    LocalPackageKind::Pacman => kelowa_backends::PacmanBackend
+                        .install_local(&path, &cancel, |event| progress.emit(event))
+                        .await
+                        .map(|_| None),
+                };
+                match result {
+                    Ok(sha256) => {
+                        if kind == LocalPackageKind::AppImage {
+                            db.set_download_app_id(row_id, &app_id)?;
+                        }
+                        db.update_download(
+                            row_id,
+                            "installed",
+                            None,
+                            Some(size),
+                            sha256.as_deref(),
+                            None,
+                        )?;
+                        Ok(format!("{name} installed"))
+                    }
+                    Err(error) => {
+                        let status = if matches!(error, kelowa_core::Error::Cancelled) {
+                            "cancelled"
+                        } else {
+                            "failed"
+                        };
+                        db.update_download(
+                            row_id,
+                            status,
+                            None,
+                            None,
+                            None,
+                            Some(&error.user_message()),
+                        )?;
+                        Err(error)
+                    }
+                }
+            }),
+        )
+    }
+
     /// Downloads a GitHub release asset and installs it when the format is
     /// supported. Unknown formats are only saved.
     pub fn install_release_asset(
@@ -1827,6 +2007,7 @@ impl Services {
         repo: String,
         release: Release,
         asset_name: String,
+        icon_hint: Option<PathBuf>,
     ) -> Option<u64> {
         let asset = release
             .assets
@@ -1854,15 +2035,32 @@ impl Services {
         };
         let db = self.db.clone();
         let paths = self.paths.clone();
+        let github = self.github.clone();
         let system = self.system.lock().ok().and_then(|slot| slot.clone());
         let label = if installable {
             format!("Installing {name}")
         } else {
             format!("Downloading {asset_name}")
         };
+        let operation_key = format!("release:{}:{}:{}", repo, release.tag, asset_name);
         Some(
-            self.start_operation(label, move |cancel, progress| async move {
+            self.start_operation_key(operation_key, label, move |cancel, progress| async move {
                 if installable && kind == kelowa_core::model::AssetKind::AppImage {
+                    let icon_hint = if icon_hint.is_some() {
+                        icon_hint
+                    } else if let Ok(Some(image)) = github.application_icon(&repo).await {
+                        let cache = paths.app_cache_dir().join("repo-icons");
+                        std::fs::create_dir_all(&cache).ok().and_then(|_| {
+                            let safe_repo = repo
+                                .chars()
+                                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                                .collect::<String>();
+                            let path = cache.join(format!("{safe_repo}.{}", image.extension));
+                            std::fs::write(&path, image.bytes).ok().map(|_| path)
+                        })
+                    } else {
+                        None
+                    };
                     let row_id = db.record_download(kelowa_database::DownloadRecord {
                         name: &asset.name,
                         path: "",
@@ -1882,6 +2080,7 @@ impl Services {
                         summary: String::new(),
                         categories: Vec::new(),
                         expected_sha256: asset.sha256.clone(),
+                        icon_hint,
                     };
                     let result = kelowa_backends::appimage::install(
                         request,
@@ -2077,6 +2276,37 @@ fn parse_flathub_stats(json: &serde_json::Value) -> Option<u64> {
     json.get("installs_total")?.as_u64()
 }
 
+fn remove_download_file(root: &std::path::Path, stored: &str) -> kelowa_core::Result<()> {
+    if stored.is_empty() {
+        return Ok(());
+    }
+    let file = std::path::Path::new(stored);
+    let Ok(relative) = file.strip_prefix(root) else {
+        // Installed AppImages live in the managed bin directory; deleting a
+        // download record must never uninstall an application.
+        return Ok(());
+    };
+    if !relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(kelowa_core::Error::UnsafePath(stored.into()));
+    }
+    if let Ok(parent) = file.parent().unwrap_or(root).canonicalize() {
+        let root_real = root
+            .canonicalize()
+            .map_err(|e| kelowa_core::Error::io(root, e))?;
+        if !parent.starts_with(root_real) {
+            return Err(kelowa_core::Error::UnsafePath(stored.into()));
+        }
+    }
+    match std::fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(kelowa_core::Error::io(file, error)),
+    }
+}
+
 fn icon_for_desktop_entry(entry: &kelowa_desktop::DesktopEntry) -> IconRef {
     let icon = entry.icon.trim();
     if icon.starts_with('/') {
@@ -2117,10 +2347,34 @@ pub fn event_channel() -> (Sender<AppEvent>, Receiver<AppEvent>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        github_app_id, github_repo_matches_installed, identity_key, parse_flathub_stats,
-        repo_identity_key,
+        LocalPackageKind, github_app_id, github_repo_matches_installed, identity_key,
+        install_operation_key, parse_flathub_stats, remove_download_file, repo_identity_key,
     };
-    use kelowa_core::model::{Backend, IconRef, InstalledApp};
+    use kelowa_core::model::{AppEntry, Backend, IconRef, InstalledApp};
+
+    #[test]
+    fn installation_keys_distinguish_same_name_across_sources() {
+        let mut first = AppEntry::new(
+            Backend::Flatpak,
+            "org.example.Editor",
+            "org.example.Editor",
+            "Editor",
+        );
+        first.origin = Some("flathub".into());
+        let mut second = first.clone();
+        second.origin = Some("other-remote".into());
+        let third = AppEntry::new(
+            Backend::AppImage,
+            "org.example.Editor",
+            "org.example.Editor",
+            "Editor",
+        );
+        assert_ne!(
+            install_operation_key(&first),
+            install_operation_key(&second)
+        );
+        assert_ne!(install_operation_key(&first), install_operation_key(&third));
+    }
 
     #[test]
     fn github_app_ids_are_stable_and_unescaped() {
@@ -2153,6 +2407,7 @@ mod tests {
             name: "MailCraft".into(),
             version: "0.15.0".into(),
             backend: Backend::Desktop,
+            scope: None,
             package: "io.github.billsecond.mailcraft".into(),
             size: None,
             icon: IconRef::None,
@@ -2183,5 +2438,42 @@ mod tests {
             parse_flathub_stats(&serde_json::json!({"installs_total": "737k"})),
             None
         );
+    }
+
+    #[test]
+    fn download_cleanup_stays_inside_download_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("downloads");
+        std::fs::create_dir(&root).unwrap();
+        let downloaded = root.join("release.AppImage");
+        let installed = temp.path().join("installed.AppImage");
+        std::fs::write(&downloaded, b"download").unwrap();
+        std::fs::write(&installed, b"installed").unwrap();
+        remove_download_file(&root, &installed.to_string_lossy()).unwrap();
+        assert!(installed.exists());
+        assert!(
+            remove_download_file(&root, &root.join("../installed.AppImage").to_string_lossy())
+                .is_err()
+        );
+        remove_download_file(&root, &downloaded.to_string_lossy()).unwrap();
+        assert!(!downloaded.exists());
+    }
+
+    #[test]
+    fn recognizes_only_supported_local_package_extensions() {
+        use std::path::Path;
+        assert_eq!(
+            LocalPackageKind::from_path(Path::new("Orca-x86_64.AppImage")),
+            Some(LocalPackageKind::AppImage)
+        );
+        assert_eq!(
+            LocalPackageKind::from_path(Path::new("app.flatpakref")),
+            Some(LocalPackageKind::Flatpak)
+        );
+        assert_eq!(
+            LocalPackageKind::from_path(Path::new("package.pkg.tar.zst")),
+            Some(LocalPackageKind::Pacman)
+        );
+        assert_eq!(LocalPackageKind::from_path(Path::new("notes.txt")), None);
     }
 }

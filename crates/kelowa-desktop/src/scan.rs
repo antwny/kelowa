@@ -43,6 +43,7 @@ impl DesktopEntry {
             name: self.name.clone(),
             version: self.version.clone(),
             backend: self.backend(),
+            scope: None,
             package: self.app_id(),
             size: None,
             icon: IconRef::Local(self.icon.clone()),

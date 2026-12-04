@@ -16,6 +16,8 @@ fn main() {
         return;
     }
     let candidates = [
+        "/usr/lib/libxkbcommon-x11.so",
+        "/usr/lib64/libxkbcommon-x11.so",
         "/usr/lib/x86_64-linux-gnu/libxkbcommon-x11.so",
         "/usr/lib/aarch64-linux-gnu/libxkbcommon-x11.so",
         "/lib/x86_64-linux-gnu/libxkbcommon-x11.so",
@@ -24,6 +26,8 @@ fn main() {
         return;
     }
     let versioned = [
+        "/usr/lib/libxkbcommon-x11.so.0",
+        "/usr/lib64/libxkbcommon-x11.so.0",
         "/usr/lib/x86_64-linux-gnu/libxkbcommon-x11.so.0",
         "/usr/lib/aarch64-linux-gnu/libxkbcommon-x11.so.0",
         "/lib/x86_64-linux-gnu/libxkbcommon-x11.so.0",

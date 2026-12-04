@@ -26,6 +26,39 @@ impl PacmanBackend {
         crate::runner::command_exists("pacman")
     }
 
+    pub async fn install_local(
+        &self,
+        path: &std::path::Path,
+        cancel: &CancelToken,
+        mut progress: impl FnMut(ProgressEvent) + Send,
+    ) -> Result<()> {
+        let text = path.to_string_lossy().to_string();
+        let lower = text.to_ascii_lowercase();
+        if !path.is_absolute()
+            || !path.is_file()
+            || ![".pkg.tar.zst", ".pkg.tar.xz", ".pkg.tar.gz"]
+                .iter()
+                .any(|suffix| lower.ends_with(suffix))
+        {
+            return Err(Error::UnsafePath(text));
+        }
+        progress(ProgressEvent::Stage(format!(
+            "Installing {}",
+            path.display()
+        )));
+        let output = CommandSpec::new("pacman")
+            .args(["-U", "--noconfirm", "--", &text])
+            .privileged()
+            .timeout(Duration::from_secs(60 * 30))
+            .stream(cancel, |line| {
+                progress(ProgressEvent::Log(line.trim().to_string()))
+            })
+            .await?;
+        output.require_success("pacman -U")?;
+        progress(ProgressEvent::Done("Package installed".into()));
+        Ok(())
+    }
+
     /// Lists all explicitly and dependency-installed native packages.
     pub async fn installed(&self) -> Result<Vec<InstalledApp>> {
         let output = CommandSpec::new("pacman")
@@ -48,6 +81,7 @@ impl PacmanBackend {
                 name: name.clone(),
                 version,
                 backend: Backend::Pacman,
+                scope: None,
                 package: name,
                 size: None,
                 icon: IconRef::None,
@@ -124,6 +158,7 @@ impl PacmanBackend {
                 app_id: name.to_string(),
                 name: name.to_string(),
                 backend: Backend::Pacman,
+                scope: None,
                 package: name.to_string(),
                 current_version,
                 new_version,

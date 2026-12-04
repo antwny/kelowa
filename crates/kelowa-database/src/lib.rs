@@ -11,7 +11,7 @@ use kelowa_core::Result;
 use kelowa_core::model::{AppEntry, Backend, IconRef, InstalledApp, Update};
 use rusqlite::{Connection, OptionalExtension, params};
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 #[derive(Clone)]
 pub struct Database {
@@ -173,6 +173,15 @@ impl Database {
         if version < 5 {
             conn.pragma_update(None, "user_version", 5)
                 .map_err(db_err)?;
+        }
+        if version < 6 {
+            conn.execute_batch(
+                "BEGIN;
+                 CREATE INDEX IF NOT EXISTS idx_downloads_path_id ON downloads(path, id DESC);
+                 PRAGMA user_version = 6;
+                 COMMIT;",
+            )
+            .map_err(db_err)?;
         }
         let interrupted = {
             let mut stmt = conn.prepare(
@@ -591,9 +600,52 @@ impl Database {
         Ok(out)
     }
 
+    pub fn completed_download_by_path(&self, path: &str) -> Result<Option<DownloadRow>> {
+        self.lock()
+            .query_row(
+                "SELECT id, name, path, url, app_id, status, size, sha256, created_at, error
+                 FROM downloads WHERE path = ?1 AND status NOT IN ('installing', 'downloading')
+                 ORDER BY id DESC LIMIT 1",
+                params![path],
+                |row| {
+                    Ok(DownloadRow {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        path: row.get(2)?,
+                        url: row.get(3)?,
+                        app_id: row.get(4)?,
+                        status: row.get(5)?,
+                        size: row.get(6)?,
+                        sha256: row.get(7)?,
+                        created_at: row.get(8)?,
+                        error: row.get(9)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(db_err)
+    }
+
     pub fn clear_downloads(&self) -> Result<()> {
         self.lock()
             .execute("DELETE FROM downloads", [])
+            .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn delete_download(&self, id: i64) -> Result<()> {
+        self.lock()
+            .execute("DELETE FROM downloads WHERE id = ?1", params![id])
+            .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn set_download_app_id(&self, id: i64, app_id: &str) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE downloads SET app_id = ?2 WHERE id = ?1",
+                params![id, app_id],
+            )
             .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
         Ok(())
     }
