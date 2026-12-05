@@ -26,11 +26,15 @@
 curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
 ```
 
-Linux x86-64 · Wayland & X11 · Vulkan
+<video src="https://github.com/antwny/kelowa/raw/refs/heads/main/web/public/media/videos/kelowa-showcase.webm" controls width="100%" title="Kelowa showcase"></video>
 
-No sudo required to install Kelowa itself.
+## Screenshots
 
-[Installation guide](docs/INSTALL.md) · [View installer](install.sh)
+<img src="web/public/media/screenshots/discover-feed.en.webp" alt="Discover feed in Kelowa in English" width="100%">
+
+<img src="web/public/media/screenshots/github-release-details.es.webp" alt="GitHub release details in Kelowa" width="100%">
+
+Linux x86-64 · Wayland & X11 · Vulkan · No sudo required to install Kelowa itself · [Installation guide](docs/INSTALL.md) · [View installer](install.sh)
 
 ---
 
@@ -139,6 +143,5 @@ sharing it with others or supporting its development.
 
   [![Star on GitHub](https://img.shields.io/badge/Star%20on%20GitHub-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/antwny/kelowa)
 
-  <sub>Developed with ❤️ by <a href="https://github.com/antwny">antwny</a></sub>
 
 </div>

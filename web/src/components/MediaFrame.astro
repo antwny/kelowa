@@ -1,67 +1,55 @@
 ---
-import type { MediaAsset } from '../config/media';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-interface Props extends MediaAsset {
-  maxWidth?: string;
-  autoplay?: boolean;
-  loop?: boolean;
-  controls?: boolean;
+interface Props {
+  id: string;
+  src?: string;
+  srcEn?: string;
+  kind: 'image' | 'video';
+  alt: string;
+  poster?: string;
+  webm?: string;
+  ratio?: string;
   eager?: boolean;
+  controls?: boolean;
   class?: string;
-  label?: string;
-  showPlaceholder?: boolean;
 }
 
-const {
-  id, title, titleEs = title, src, kind, ratio, recommended, filename, alt, fit = 'cover', poster,
-  maxWidth = '100%', autoplay = false, loop = false, controls = false, eager = false,
-  class: className = '', label = 'Screenshot',
-  showPlaceholder = true,
-} = Astro.props;
+const { id, src, srcEn, kind, alt, poster, webm, eager = false, controls = false, class: className = '', ratio = '16:9' } = Astro.props;
 const base = import.meta.env.BASE_URL;
 const publicDir = path.join(process.cwd(), 'public');
-const exists = (asset?: string) => Boolean(asset && existsSync(path.join(publicDir, asset.replace(/^\//, ''))));
-const resolve = (asset?: string) => asset && exists(asset) ? `${base}${asset.replace(/^\//, '')}` : undefined;
-const resolvedSrc = resolve(src);
-const resolvedWebm = resolve(Astro.props.webm);
+const resolve = (asset?: string) => asset && existsSync(path.join(publicDir, asset.replace(/^\//, ''))) ? `${base}${asset.replace(/^\//, '')}` : undefined;
+const resolvedSrc = resolve(srcEn || src);
+const resolvedSrcEs = resolve(src);
+const resolvedWebm = resolve(webm);
 const resolvedPoster = resolve(poster);
 ---
 
 <figure
   class:list={['media-frame', className]}
-  style={`--media-ratio:${ratio.replace(':', ' / ')};--media-max:${maxWidth}`}
+  style={`--media-ratio:${ratio.replace(':', ' / ')}`}
   data-media-frame
   data-media-id={id}
   data-media-kind={kind}
-  data-media-src={resolvedSrc}
-  data-media-webm={resolvedWebm}
-  data-media-poster={resolvedPoster}
-  data-media-eager={eager}
-  data-media-title-en={title}
-  data-media-title-es={titleEs}
-  data-placeholder-enabled={showPlaceholder}
+  data-media-src-en={resolvedSrc}
+  data-media-src-es={resolvedSrcEs}
 >
   <div class="media-frame__viewport">
-    {resolvedSrc && kind === 'image' && (
+    {kind === 'image' && resolvedSrc && (
       <img
         class="media-frame__asset"
         src={resolvedSrc}
         alt={alt}
         loading={eager ? 'eager' : 'lazy'}
         fetchpriority={eager ? 'high' : 'auto'}
-        style={`object-fit:${fit}`}
         data-media-asset
       />
     )}
-    {(resolvedSrc || resolvedWebm) && kind === 'video' && (
+    {kind === 'video' && (resolvedSrc || resolvedWebm) && (
       <video
         class="media-frame__asset"
         poster={resolvedPoster}
-        autoplay={autoplay}
-        loop={loop}
-        muted={autoplay}
         controls={controls}
         playsinline
         preload={eager ? 'metadata' : 'none'}
@@ -72,42 +60,24 @@ const resolvedPoster = resolve(poster);
         {resolvedSrc && <source src={resolvedSrc} type="video/mp4" />}
       </video>
     )}
-    <div class="media-placeholder" data-media-placeholder hidden={!showPlaceholder} aria-label={`${title} ${label} placeholder`}>
-      <div class="placeholder-art" aria-hidden="true">
-        <span class="placeholder-art__line placeholder-art__line--one"></span>
-        <span class="placeholder-art__line placeholder-art__line--two"></span>
-        <span class="placeholder-art__line placeholder-art__line--three"></span>
-        <img src={`${base}kelowa.svg`} alt="" />
-        <span class="placeholder-art__axis"></span>
-      </div>
-      <figcaption class="media-placeholder__caption">
-        <span class="media-placeholder__title" data-media-title>{title}</span>
-        <span><span data-media-kind-label>{label}</span> · {recommended} · {ratio}</span>
-        <code>{filename}</code>
-      </figcaption>
-    </div>
   </div>
 </figure>
 
 <script>
   document.querySelectorAll<HTMLImageElement | HTMLVideoElement>('[data-media-asset]').forEach((asset) => {
     const frame = asset.closest<HTMLElement>('[data-media-frame]');
-    const placeholder = frame?.querySelector<HTMLElement>('[data-media-placeholder]');
     const showAsset = () => {
+      if (asset instanceof HTMLImageElement && frame) {
+        frame.style.aspectRatio = `${asset.naturalWidth} / ${asset.naturalHeight}`;
+      }
       frame?.classList.add('media-frame--ready');
-      if (placeholder) placeholder.hidden = true;
     };
-    const showPlaceholder = () => {
-      frame?.classList.remove('media-frame--ready');
-      if (placeholder && frame?.dataset.placeholderEnabled !== 'false') placeholder.hidden = false;
-    };
-    asset.addEventListener('error', showPlaceholder);
+    asset.addEventListener('error', () => frame?.classList.remove('media-frame--ready'));
     if (asset instanceof HTMLImageElement) {
       if (asset.complete && asset.naturalWidth > 0) showAsset();
-      else asset.addEventListener('load', showAsset, { once: true });
+      asset.addEventListener('load', showAsset);
     } else {
       asset.addEventListener('loadeddata', showAsset, { once: true });
-      asset.addEventListener('error', showPlaceholder);
     }
   });
 </script>
