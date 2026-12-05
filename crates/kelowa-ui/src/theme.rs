@@ -4,17 +4,17 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 /// Base window background.
-pub const BG: u32 = 0x101114;
+pub const BG: u32 = 0x0C0C0C;
 /// Navigation rail.
-pub const SIDEBAR: u32 = 0x15161A;
+pub const SIDEBAR: u32 = 0x121212;
 /// Cards and panels.
-pub const SURFACE: u32 = 0x1C1E23;
+pub const SURFACE: u32 = 0x1A1A1A;
 /// Hovered or raised surfaces.
-pub const ELEVATED: u32 = 0x24262C;
+pub const ELEVATED: u32 = 0x222222;
 /// Primary text.
 pub const TEXT: u32 = 0xF5F5F5;
 /// Secondary text.
-pub const TEXT_MUTED: u32 = 0x92959F;
+pub const TEXT_MUTED: u32 = 0x929292;
 /// Brand accent.
 pub const ACCENT: u32 = 0xFF4D24;
 pub const SUCCESS: u32 = 0x35C98B;
@@ -68,8 +68,8 @@ pub fn color(hex: u32) -> Hsla {
     let palette = PALETTE.get();
     let surface_hex = if palette.window_opacity < 100 && !palette.light {
         match hex {
-            SURFACE => 0x3A3D45,
-            ELEVATED => 0x494C55,
+            SURFACE => 0x2B2B2B,
+            ELEVATED => 0x3A3A3A,
             _ => resolve(hex),
         }
     } else {
@@ -169,23 +169,15 @@ pub fn translucent_surfaces() -> bool {
 /// A readable floating surface for popovers.
 pub fn overlay_surface() -> Hsla {
     let palette = PALETTE.get();
-    let mut surface: Hsla = rgb(if palette.light { 0xFAFAFC } else { 0x343840 }).into();
+    let mut surface: Hsla = rgb(if palette.light { 0xFAFAFC } else { 0x252525 }).into();
     surface.a = if translucent_surfaces() { 0.94 } else { 1.0 };
     surface
 }
 
-/// A confirmation surface that follows the configured window opacity and
-/// frosted-glass mode. It uses the same translucent weight as panels so the
-/// compositor blur remains visible behind install and remove dialogs.
+/// An opaque confirmation surface that stays readable over translucent windows.
 pub fn dialog_surface() -> Hsla {
     let palette = PALETTE.get();
-    let mut surface: Hsla = rgb(if palette.light { 0xFAFAFC } else { 0x343840 }).into();
-    surface.a = if translucent_surfaces() {
-        color(SURFACE).a * 0.14
-    } else {
-        1.0
-    };
-    surface
+    rgb(if palette.light { 0xFAFAFC } else { 0x1B1B1B }).into()
 }
 
 /// Surface used by the fixed operation/status bar at the bottom of the window.
@@ -331,7 +323,7 @@ pub fn install(cx: &mut App, accent_hex: &str, mode: ThemeMode) {
 
     // The root paints one uniform backplate beneath both chrome and content.
     theme.colors.title_bar = alpha(BG, 0.0);
-    theme.colors.title_bar_border = outline();
+    theme.colors.title_bar_border = alpha(0xFFFFFF, 0.0);
     theme.colors.status_bar = alpha(BG, 0.0);
     theme.colors.status_bar_border = alpha(0xFFFFFF, 0.06);
 
@@ -408,13 +400,12 @@ mod tests {
         assert_eq!(bar_surface().a, 1.0);
 
         set_glass(80, true);
-        assert!(dialog_surface().a < 0.1);
+        assert_eq!(dialog_surface().a, 1.0);
         assert!(bar_surface().a < 0.1);
 
         set_glass(80, false);
-        assert!(dialog_surface().a > 0.05);
+        assert_eq!(dialog_surface().a, 1.0);
         assert!(bar_surface().a > 0.05);
-        assert!(dialog_surface().a < 0.2);
         assert!(bar_surface().a < 0.2);
     }
 }

@@ -85,6 +85,24 @@ pub(crate) fn install_operation_key(entry: &AppEntry) -> String {
     )
 }
 
+pub(crate) fn release_operation_matches_entry(key: &str, entry: &AppEntry) -> bool {
+    let Some(operation_repo) = key
+        .strip_prefix("release:")
+        .and_then(|key| key.split_once(':').map(|(repo, _)| repo))
+    else {
+        return false;
+    };
+    repo_from_github_app_id(&entry.app_id)
+        .or_else(|| repo_from_github_app_id(&entry.package))
+        .or_else(|| {
+            entry
+                .homepage
+                .as_deref()
+                .and_then(kelowa_backends::github::repo_from_url)
+        })
+        .is_some_and(|repo| repo.eq_ignore_ascii_case(operation_repo))
+}
+
 /// Recovers a GitHub repository identity from the stable app id Kelowa stores
 /// for release assets. Unknown or malformed ids are ignored.
 pub(crate) fn repo_from_github_app_id(app_id: &str) -> Option<String> {
@@ -2348,7 +2366,8 @@ pub fn event_channel() -> (Sender<AppEvent>, Receiver<AppEvent>) {
 mod tests {
     use super::{
         LocalPackageKind, github_app_id, github_repo_matches_installed, identity_key,
-        install_operation_key, parse_flathub_stats, remove_download_file, repo_identity_key,
+        install_operation_key, parse_flathub_stats, release_operation_matches_entry,
+        remove_download_file, repo_identity_key,
     };
     use kelowa_core::model::{AppEntry, Backend, IconRef, InstalledApp};
 
@@ -2386,6 +2405,24 @@ mod tests {
             github_app_id("Owner/Some_Project.name"),
             "github.owner.some__project_dname"
         );
+    }
+
+    #[test]
+    fn github_release_operation_matches_its_detail_entry() {
+        let repo = "ucslabs/mailcraft";
+        let entry = AppEntry::new(Backend::AppImage, repo, github_app_id(repo), "MailCraft");
+        assert!(release_operation_matches_entry(
+            "release:ucslabs/mailcraft:v1.2:mailcraft.AppImage",
+            &entry
+        ));
+        assert!(!release_operation_matches_entry(
+            "release:another/project:v1.2:mailcraft.AppImage",
+            &entry
+        ));
+        assert!(!release_operation_matches_entry(
+            "install:appimage:::mailcraft.AppImage",
+            &entry
+        ));
     }
 
     #[test]

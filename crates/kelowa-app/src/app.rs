@@ -2523,8 +2523,6 @@ impl KelowaApp {
             .flex_shrink_0()
             .overflow_hidden()
             // The whole window shares one background and one opacity layer.
-            .border_r_1()
-            .border_color(kelowa_ui::theme::outline())
             .child(content);
 
         if self.settings.animations {
@@ -3028,10 +3026,34 @@ impl KelowaApp {
                 })),
             );
         } else if can_manage {
-            if let Some(operation) = self.operation.as_ref().filter(|operation| {
-                !operation.finished
-                    && operation.key == crate::services::install_operation_key(&entry)
-            }) {
+            let install_key = crate::services::install_operation_key(&entry);
+            let operation_matches_entry = |operation: &OperationState| {
+                operation.key == install_key
+                    || (operation.label.starts_with("Installing ")
+                        && crate::services::release_operation_matches_entry(&operation.key, &entry))
+            };
+            if let Some(operation) = self
+                .operation
+                .as_ref()
+                .filter(|operation| !operation.finished && operation_matches_entry(operation))
+            {
+                let downloading = operation.message.to_ascii_lowercase().contains("download");
+                let status = match (self.settings.language == "es", downloading) {
+                    (true, true) => "Descargando",
+                    (true, false) => "Instalando",
+                    (false, true) => "Downloading",
+                    (false, false) => "Installing",
+                };
+                let progress_label = operation
+                    .fraction
+                    .map(|value| format!("{status} · {:.0}%", value * 100.))
+                    .unwrap_or_else(|| {
+                        if self.settings.language == "es" {
+                            "Preparando instalación…".into()
+                        } else {
+                            "Preparing installation…".into()
+                        }
+                    });
                 actions = actions.child(
                     div()
                         .v_flex()
@@ -3042,12 +3064,7 @@ impl KelowaApp {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color(ACCENT))
-                                .child(
-                                    operation
-                                        .fraction
-                                        .map(|value| format!("Installing · {:.0}%", value * 100.))
-                                        .unwrap_or_else(|| "Preparing installation…".into()),
-                                ),
+                                .child(progress_label),
                         )
                         .child(kelowa_ui::progress_track(operation.fraction)),
                 );
@@ -3055,9 +3072,7 @@ impl KelowaApp {
                 .operation_queue
                 .iter()
                 .enumerate()
-                .find(|(_, operation)| {
-                    operation.key == crate::services::install_operation_key(&entry)
-                })
+                .find(|(_, operation)| operation_matches_entry(operation))
             {
                 let id = operation.id;
                 actions = actions.child(
@@ -3665,6 +3680,67 @@ impl Render for KelowaApp {
                         ),
                 ),
             );
+
+        let sidebar_edge = if self.sidebar_collapsed {
+            kelowa_ui::SIDEBAR_COLLAPSED_WIDTH
+        } else {
+            self.sidebar_width
+        };
+        let radius = 18.;
+        let curve_extent = radius * 2.;
+        let separator = div()
+            .absolute()
+            .top(px(kelowa_ui::TITLEBAR_HEIGHT - 1.))
+            .left(px(sidebar_edge - 1.))
+            .right_0()
+            .bottom_0()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(px(curve_extent))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_color(kelowa_ui::theme::outline())
+                    .rounded_tl(px(radius)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(curve_extent))
+                    .left_0()
+                    .bottom_0()
+                    .w(px(1.))
+                    .bg(kelowa_ui::theme::outline()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(curve_extent))
+                    .right_0()
+                    .h(px(1.))
+                    .bg(kelowa_ui::theme::outline()),
+            );
+        let separator = if self.settings.animations {
+            separator
+                .with_spring(
+                    "sidebar-separator-width",
+                    SpringAnimation::new(SpringConfig::new(320., 32., 1.))
+                        .to(sidebar_edge)
+                        .from(if self.sidebar_collapsed {
+                            self.sidebar_width
+                        } else {
+                            kelowa_ui::SIDEBAR_COLLAPSED_WIDTH
+                        }),
+                    |element, width| element.left(px(width - 1.)),
+                )
+                .into_any_element()
+        } else {
+            separator.into_any_element()
+        };
+        root = root.child(separator);
 
         if let Some((label, index)) = hovered_tooltip {
             root = root.child(
