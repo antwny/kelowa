@@ -26,7 +26,9 @@
 curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
 ```
 
-<video src="https://github.com/antwny/kelowa/raw/refs/heads/main/web/public/media/videos/kelowa-showcase.webm" controls width="100%" title="Kelowa showcase"></video>
+[▶ Watch the Kelowa showcase](web/public/media/videos/kelowa-showcase.webm)
+
+[![Kelowa showcase preview](web/public/media/posters/showcase-poster.webp)](web/public/media/videos/kelowa-showcase.webm)
 
 ## Screenshots
 
