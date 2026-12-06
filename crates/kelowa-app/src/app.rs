@@ -2480,6 +2480,7 @@ impl KelowaApp {
             .count();
 
         let mut nav = div().v_flex().w_full().gap(px(2.)).mt(px(6.));
+        let mut bottom_nav = div().v_flex().w_full();
         for page in Page::ALL {
             let selected = self.page == page;
             let hovered = self.hovered_nav == Some(page);
@@ -2488,82 +2489,88 @@ impl KelowaApp {
                 Page::Downloads => downloads_needing_attention,
                 _ => 0,
             };
-            nav = nav.child(
-                div()
-                    .id(("nav", page as usize))
-                    .relative()
-                    .h_flex()
-                    .w_full()
-                    .h(px(38.))
-                    .gap_3()
-                    .px(px(10.))
-                    .rounded(px(9.))
-                    .cursor_pointer()
-                    .when(selected, |this| {
-                        this.bg(alpha(ACCENT, 0.13)).text_color(color(TEXT))
-                    })
-                    .when(!selected, |this| {
-                        this.text_color(color(TEXT_MUTED))
-                            .hover(|style| style.bg(alpha(0xFFFFFF, 0.05)))
-                    })
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        this.hovered_nav = hovered.then_some(page);
-                        cx.notify();
-                    }))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.navigate(page, window, cx)),
-                    )
-                    .child(
+            let item = div()
+                .id(("nav", page as usize))
+                .relative()
+                .v_flex()
+                .w_full()
+                .h(px(if collapsed { 44. } else { 58. }))
+                .gap(px(3.))
+                .items_center()
+                .justify_center()
+                .rounded(px(9.))
+                .cursor_pointer()
+                .when(selected, |this| {
+                    this.bg(alpha(ACCENT, 0.13)).text_color(color(TEXT))
+                })
+                .when(!selected, |this| {
+                    this.text_color(color(TEXT_MUTED))
+                        .hover(|style| style.bg(alpha(0xFFFFFF, 0.05)))
+                })
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    this.hovered_nav = hovered.then_some(page);
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.navigate(page, window, cx)))
+                .child(
+                    div()
+                        .size(px(27.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(sonora_sidebar_icon(
+                            page,
+                            23.,
+                            if selected {
+                                color(ACCENT)
+                            } else if hovered {
+                                color(TEXT)
+                            } else {
+                                color(TEXT_MUTED)
+                            },
+                        )),
+                )
+                .when(!collapsed, |this| {
+                    this.child(
                         div()
-                            .size(px(22.))
-                            .flex_shrink_0()
+                            .w_full()
+                            .truncate()
+                            .text_center()
+                            .text_size(px(12.5))
+                            .font_weight(if selected {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .child(ui::tr(page.label())),
+                    )
+                })
+                .when(badge > 0 && !collapsed, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .right(px(12.))
+                            .top(px(7.))
+                            .h(px(17.))
+                            .min_w(px(17.))
+                            .px(px(5.))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(sonora_sidebar_icon(
-                                page,
-                                17.,
-                                if selected {
-                                    color(ACCENT)
-                                } else if hovered {
-                                    color(TEXT)
-                                } else {
-                                    color(TEXT_MUTED)
-                                },
-                            )),
+                            .rounded_full()
+                            .bg(alpha(ACCENT, 0.18))
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(ACCENT))
+                            .child(badge.to_string()),
                     )
-                    .when(!collapsed, |this| {
-                        this.child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .text_size(px(12.5))
-                                .font_weight(if selected {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .child(ui::tr(page.label())),
-                        )
-                    })
-                    .when(badge > 0 && !collapsed, |this| {
-                        this.child(
-                            div()
-                                .h(px(17.))
-                                .min_w(px(17.))
-                                .px(px(5.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .bg(alpha(ACCENT, 0.18))
-                                .text_size(px(9.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(color(ACCENT))
-                                .child(badge.to_string()),
-                        )
-                    }),
-            );
+                });
+            if page == Page::Settings {
+                bottom_nav = bottom_nav.child(item);
+            } else {
+                nav = nav.child(item);
+            }
         }
 
         let content = div()
@@ -2572,7 +2579,8 @@ impl KelowaApp {
             .p(px(10.))
             .gap_1()
             .child(nav)
-            .child(div().flex_1());
+            .child(div().flex_1())
+            .child(bottom_nav);
 
         let base = div()
             .v_flex()
