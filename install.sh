@@ -204,7 +204,27 @@ APP_DIR="$DATA_HOME/applications"
 META_DIR="$DATA_HOME/metainfo"
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.svg" "$ICON_DIR/io.github.antwny.Kelowa.svg"
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.metainfo.xml" "$META_DIR/io.github.antwny.Kelowa.metainfo.xml"
-install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.xml" "$DATA_HOME/mime/packages/io.github.antwny.Kelowa.xml"
+if [ -f "$STAGE/unpacked/io.github.antwny.Kelowa.xml" ]; then
+    install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.xml" "$DATA_HOME/mime/packages/io.github.antwny.Kelowa.xml"
+else
+    mkdir -p "$DATA_HOME/mime/packages"
+    cat > "$DATA_HOME/mime/packages/io.github.antwny.Kelowa.xml" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.appimage">
+    <comment>AppImage application</comment>
+    <glob pattern="*.AppImage" weight="80"/>
+    <glob pattern="*.appimage" weight="80"/>
+  </mime-type>
+  <mime-type type="application/x-alpm-package">
+    <comment>Pacman package</comment>
+    <glob pattern="*.pkg.tar.zst" weight="80"/>
+    <glob pattern="*.pkg.tar.xz" weight="80"/>
+    <glob pattern="*.pkg.tar.gz" weight="80"/>
+  </mime-type>
+</mime-info>
+EOF
+fi
 install -Dm 0644 "$STAGE/unpacked/io.github.antwny.Kelowa.desktop" "$APP_DIR/io.github.antwny.Kelowa.desktop"
 DESKTOP_BIN=$(printf '%s' "$BIN_DIR/kelowa" | sed 's/[\\&|]/\\&/g')
 DESKTOP_ICON=$(printf '%s' "$ICON_DIR/io.github.antwny.Kelowa.svg" | sed 's/[\\&|]/\\&/g')

@@ -1,6 +1,6 @@
 # Changelog
 
-## Sin publicar
+## 0.4.1 — 2026-12-06
 
 - Cancela el grupo de procesos completo de una operación (pkexec y el gestor de paquetes) y espera a que termine, en lugar de dejar el comando privilegiado huérfano.
 - Cierra de forma ordenada ante SIGTERM, SIGHUP o SIGINT (cierre de sesión, apagado, Ctrl+C): cancela la transacción activa y espera antes de salir.
@@ -9,6 +9,9 @@
 - Avisa al arrancar si la preparación de Flathub se interrumpió y sugiere el comando de reparación según la distribución.
 - Traduce los mensajes de operaciones interrumpidas y el aviso de Polkit no disponible.
 - «Cerrar al terminar» espera a que se vacíe la cola de operaciones y mantiene la ventana abierta si algo falla.
+- Ajusta la barra lateral y mejora el tamaño y la ubicación de sus iconos.
+- Corrige el paquete de actualización para que Kelowa 0.3.0 pueda instalar esta versión directamente.
+- Mantiene visible el aviso de actualización y muestra el error cuando falla la instalación.
 
 ## 0.4.0 — 2026-12-04
 

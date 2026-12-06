@@ -1354,6 +1354,10 @@ impl KelowaApp {
                 }
                 if is_kelowa_update {
                     self.restart_update_ready = ok && message.contains("Restart the application");
+                    if !ok {
+                        self.self_update_dismissed = false;
+                        self.push_toast(message.clone(), false, cx);
+                    }
                     let message = if ok
                         && message.contains("already up to date")
                         && self.settings.language == "es"

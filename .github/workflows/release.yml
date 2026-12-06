@@ -42,11 +42,11 @@ jobs:
           cp docs/kelowa.svg target/release-package/io.github.antwny.Kelowa.svg
           cp packaging/io.github.antwny.Kelowa.desktop target/release-package/
           cp packaging/io.github.antwny.Kelowa.metainfo.xml target/release-package/
-          cp packaging/io.github.antwny.Kelowa.xml target/release-package/
           cmp docs/kelowa.svg assets/icons/io.github.antwny.Kelowa.svg
           tar -czf target/kelowa-linux-x86_64.tar.gz \
             -C target/release-package kelowa VERSION io.github.antwny.Kelowa.svg \
-            io.github.antwny.Kelowa.desktop io.github.antwny.Kelowa.metainfo.xml io.github.antwny.Kelowa.xml
+            io.github.antwny.Kelowa.desktop io.github.antwny.Kelowa.metainfo.xml
+          packaging/check-updater-compat.sh target/kelowa-linux-x86_64.tar.gz
           (cd target && sha256sum kelowa-linux-x86_64.tar.gz \
             > kelowa-linux-x86_64.tar.gz.sha256)
           target/release/kelowa --version
