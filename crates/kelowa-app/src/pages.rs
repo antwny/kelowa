@@ -355,6 +355,17 @@ fn github_trending_cards(
     )
 }
 
+/// Command that repairs a package database left mid-transaction.
+fn repair_command(app: &KelowaApp) -> Option<&'static str> {
+    match app.system.as_ref()?.native_backend()? {
+        Backend::Pacman => Some("sudo pacman -Syu"),
+        Backend::Apt => Some("sudo dpkg --configure -a"),
+        Backend::Dnf => Some("sudo dnf distro-sync"),
+        Backend::Zypper => Some("sudo zypper dup"),
+        _ => None,
+    }
+}
+
 fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let mut page = div().v_flex().gap(px(22.)).w_full().min_w(px(0.));
 
@@ -372,6 +383,8 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         let busy = app.operation.as_ref().is_some_and(|operation| {
             !operation.finished && operation.label == "Setting up Flathub"
         });
+        let interrupted_setup = app.interrupted_setup;
+        let repair = repair_command(app);
         page = page.child(
             div()
                 .h_flex()
@@ -413,7 +426,28 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                 } else {
                                     "Flatpak is already installed. Kelowa will add Flathub for your user; this step does not need administrator access."
                                 }),
-                        ),
+                        )
+                        .when(interrupted_setup.is_some(), |column| {
+                            let in_transaction = interrupted_setup == Some(true);
+                            column.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .line_height(px(17.))
+                                    .text_color(color(kelowa_ui::WARNING))
+                                    .child(match (spanish, in_transaction, repair) {
+                                        (true, true, Some(command)) => format!(
+                                            "La preparación anterior se interrumpió mientras el gestor de paquetes trabajaba. Si algo falla, ejecuta `{command}` antes de reintentar."
+                                        ),
+                                        (false, true, Some(command)) => format!(
+                                            "The previous setup stopped while the package manager was working. If something is broken, run `{command}` before retrying."
+                                        ),
+                                        (true, true, None) => "La preparación anterior se interrumpió mientras el gestor de paquetes trabajaba. Revisa el estado del sistema antes de reintentar.".to_string(),
+                                        (false, true, None) => "The previous setup stopped while the package manager was working. Check your system state before retrying.".to_string(),
+                                        (true, false, _) => "La preparación anterior no llegó a terminar. Puedes reintentarla.".to_string(),
+                                        (false, false, _) => "The previous setup did not finish. You can retry it.".to_string(),
+                                    }),
+                            )
+                        }),
                 )
                 .child(ui::button(
                     "discover-setup-flathub",
@@ -2272,8 +2306,10 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             assets: Vec::new(),
         };
         page = page.child(github_project_header(app, &placeholder, cx));
-        page = page.child(div().text_size(px(12.)).text_color(color(kelowa_ui::TEXT_MUTED))
-            .child(ui::tr("This project has no published release. You can still read its README and view screenshots.")));
+        if app.github_error.is_none() {
+            page = page.child(div().text_size(px(12.)).text_color(color(kelowa_ui::TEXT_MUTED))
+                .child(ui::tr("This project has no published release. You can still read its README and view screenshots.")));
+        }
         if let Some(images) = app.github_screenshots.get(&repo).cloned()
             && !images.is_empty()
         {
@@ -3495,10 +3531,12 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             let retry_setup = operation.label == "Setting up Flathub";
             let retryable = matches!(operation.status.as_str(), "failed" | "interrupted");
             let retry_service = retry_setup.then(|| app.services.clone());
-            let history_message = operation
-                .error
-                .clone()
-                .unwrap_or_else(|| operation.message.clone());
+            let history_message = ui::tr(
+                &operation
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| operation.message.clone()),
+            );
             activity = activity.child(
                 div()
                     .h_flex()
@@ -3516,7 +3554,7 @@ fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                 div()
                                     .truncate()
                                     .text_size(px(11.))
-                                    .child(operation.label.clone()),
+                                    .child(ui::tr(&operation.label)),
                             )
                             .when(retryable && !history_message.is_empty(), |row| {
                                 row.child(

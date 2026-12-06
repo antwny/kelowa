@@ -16,6 +16,7 @@ use kelowa_core::model::{Asset, Release};
 use kelowa_core::{Error, Result};
 
 const API: &str = "https://api.github.com";
+const RELEASES_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const WEEKLY_TRENDING_URL: &str = "https://github.com/trending?since=weekly";
 const MONTHLY_TRENDING_URL: &str = "https://github.com/trending?since=monthly";
 
@@ -266,7 +267,7 @@ impl GitHubClient {
             "{API}/repos/{repo}/releases?per_page={}",
             limit.clamp(1, 100)
         );
-        let body = self.get_json(url).await?;
+        let body = self.get_releases_json(url).await?;
         let parsed: Vec<ReleaseJson> = serde_json::from_str(&body)
             .map_err(|e| Error::Network(format!("unexpected GitHub response: {e}")))?;
         Ok(parsed
@@ -277,6 +278,11 @@ impl GitHubClient {
 
     async fn get_json(&self, url: String) -> Result<String> {
         self.get_text(url, "application/vnd.github+json", 2 * 1024 * 1024)
+            .await
+    }
+
+    async fn get_releases_json(&self, url: String) -> Result<String> {
+        self.get_text(url, "application/vnd.github+json", RELEASES_MAX_BYTES)
             .await
     }
 
@@ -1038,6 +1044,25 @@ mod tests {
         assert_eq!(
             client.get_text(url, "text/plain", 1024).await.unwrap(),
             "hello"
+        );
+    }
+
+    #[tokio::test]
+    async fn accepts_large_release_api_documents() {
+        let body = "x".repeat(2 * 1024 * 1024 + 1);
+        let response = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        );
+        let url = one_response(response);
+        let client = GitHubClient::new(None);
+
+        assert_eq!(
+            client.get_releases_json(url).await.unwrap().len(),
+            body.len()
         );
     }
 

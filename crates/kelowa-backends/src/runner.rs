@@ -4,7 +4,9 @@
 //! - arguments are always passed as separate argv entries, never a shell;
 //! - output is read with `LC_ALL=C` so parsing is locale independent;
 //! - every call has a timeout and can be cancelled;
-//! - privileged calls go through `pkexec` and never run the UI as root.
+//! - privileged calls go through `pkexec` and never run the UI as root;
+//! - every child runs in its own process group, so cancelling stops the
+//!   whole package-manager transaction instead of leaving an orphan.
 
 use std::collections::VecDeque;
 use std::process::{ExitStatus, Stdio};
@@ -17,7 +19,11 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::Notify;
 
-const MAX_CAPTURE_BYTES: usize = 8 * 1024 * 1024;
+/// Forwarded output is capped so a noisy tool cannot exhaust memory, but the
+/// process keeps running and is never killed for producing too much text.
+const MAX_FORWARD_BYTES: usize = 8 * 1024 * 1024;
+/// How long a cancelled transaction may take to shut down before `SIGKILL`.
+const TERMINATE_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Default)]
 pub struct CancelToken(Arc<CancelInner>);
@@ -164,6 +170,12 @@ impl CommandSpec {
             .env("DEBIAN_FRONTEND", "noninteractive")
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        // A dedicated process group lets us stop `pkexec` and the privileged
+        // package manager below it with a single signal.
+        #[cfg(unix)]
+        {
+            command.process_group(0);
+        }
         for (key, value) in &self.envs {
             command.env(key, value);
         }
@@ -173,10 +185,19 @@ impl CommandSpec {
         command
     }
 
-    pub async fn output(self) -> Result<CommandOutput> {
-        if !self.privileged && !command_exists(&self.program) {
-            return Err(Error::CommandMissing(self.program));
+    fn check_program(&self) -> Result<()> {
+        if self.privileged {
+            if !command_exists("pkexec") {
+                return Err(Error::CommandMissing("pkexec".into()));
+            }
+        } else if !command_exists(&self.program) {
+            return Err(Error::CommandMissing(self.program.clone()));
         }
+        Ok(())
+    }
+
+    pub async fn output(self) -> Result<CommandOutput> {
+        self.check_program()?;
         let program = self.program.clone();
         let timeout = self.timeout;
         let mut command = self.build();
@@ -196,8 +217,7 @@ impl CommandSpec {
                 stderr: String::from_utf8_lossy(&stderr).into_owned(),
             }),
             result => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
+                terminate_tree(&mut child).await;
                 match result {
                     Ok(Err(error)) => Err(error),
                     Err(_) => Err(Error::Timeout(timeout)),
@@ -213,9 +233,7 @@ impl CommandSpec {
     where
         F: FnMut(&str),
     {
-        if !self.privileged && !command_exists(&self.program) {
-            return Err(Error::CommandMissing(self.program.clone()));
-        }
+        self.check_program()?;
         let program = self.program.clone();
         let timeout = self.timeout;
         let mut command = self.build();
@@ -234,29 +252,27 @@ impl CommandSpec {
         tokio::pin!(deadline);
         let mut cancelled = false;
         let mut timed_out = false;
-        let mut stdout_bytes = 0usize;
+        let mut forwarded_bytes = 0usize;
         loop {
             tokio::select! {
                 _ = &mut deadline => {
                     timed_out = true;
-                    let _ = child.start_kill();
                     break;
                 }
                 _ = cancel.cancelled() => {
                     cancelled = true;
-                    let _ = child.start_kill();
                     break;
                 }
                 message = rx.recv() => {
                     match message {
                         Ok(line) => {
-                            stdout_bytes = stdout_bytes.saturating_add(line.len() + 1);
-                            if stdout_bytes > MAX_CAPTURE_BYTES {
-                                let _ = child.start_kill();
-                                break;
-                            }
-                            if !line.trim().is_empty() {
-                                on_line(&line);
+                            // Keep draining the pipes after the limit: the
+                            // package manager must finish its transaction.
+                            if forwarded_bytes < MAX_FORWARD_BYTES {
+                                forwarded_bytes = forwarded_bytes.saturating_add(line.len() + 1);
+                                if !line.trim().is_empty() {
+                                    on_line(&line);
+                                }
                             }
                         }
                         Err(_) => break,
@@ -266,12 +282,17 @@ impl CommandSpec {
         }
         // Drain anything the reader tasks still hold before reaping.
         while let Ok(line) = rx.try_recv() {
-            if !line.trim().is_empty() {
+            if forwarded_bytes < MAX_FORWARD_BYTES && !line.trim().is_empty() {
                 on_line(&line);
             }
         }
         drop(rx);
-        let status = child.wait().await.map_err(|e| Error::io(&program, e))?;
+        let status = if cancelled || timed_out {
+            terminate_tree(&mut child).await;
+            child.wait().await.map_err(|e| Error::io(&program, e))?
+        } else {
+            child.wait().await.map_err(|e| Error::io(&program, e))?
+        };
         if cancelled {
             return Err(Error::Cancelled);
         }
@@ -290,14 +311,45 @@ impl CommandSpec {
     }
 }
 
+/// Stops a process group: polite `SIGTERM`, short grace period, then `SIGKILL`.
+///
+/// The leader exiting is not enough — `pkexec` can die while the privileged
+/// package manager below it is still writing to the package database — so the
+/// whole group is watched until it is empty or the grace period expires.
+async fn terminate_tree(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id()
+        && let Some(group) = rustix::process::Pid::from_raw(pid as i32)
+    {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+        let deadline = tokio::time::Instant::now() + TERMINATE_GRACE;
+        loop {
+            // Reaping the leader also removes it from `test_kill_process_group`.
+            let _ = child.try_wait();
+            if rustix::process::test_kill_process_group(group).is_err() {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = child.wait().await;
+        return;
+    }
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+}
+
 async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(reader: R) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader
-        .take((MAX_CAPTURE_BYTES + 1) as u64)
+        .take((MAX_FORWARD_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .await
         .map_err(|error| Error::Other(format!("cannot read command output: {error}")))?;
-    if bytes.len() > MAX_CAPTURE_BYTES {
+    if bytes.len() > MAX_FORWARD_BYTES {
         return Err(Error::Other(
             "command output exceeded the capture limit".into(),
         ));
@@ -476,5 +528,64 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, Error::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn cancellation_stops_the_whole_process_group() {
+        let token = CancelToken::new();
+        let child_pid = Arc::new(Mutex::new(None::<u32>));
+        let seen = child_pid.clone();
+        let cloned = token.clone();
+        tokio::spawn(async move {
+            // Wait until the shell reports its background child, then cancel.
+            for _ in 0..100 {
+                if seen.lock().ok().is_some_and(|pid| pid.is_some()) {
+                    cloned.cancel();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            cloned.cancel();
+        });
+        let error = CommandSpec::new("sh")
+            .args(["-c", "sleep 120 & child=$!; echo $child; wait $child"])
+            .stream(&token, |line| {
+                if let Ok(pid) = line.trim().parse::<u32>()
+                    && let Ok(mut slot) = child_pid.lock()
+                {
+                    *slot = Some(pid);
+                }
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Cancelled));
+        let pid = child_pid.lock().ok().and_then(|pid| *pid).expect("pid");
+        let mut alive = true;
+        for _ in 0..50 {
+            alive = std::path::Path::new(&format!("/proc/{pid}")).exists();
+            if !alive {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!alive, "grandchild {pid} survived the cancellation");
+    }
+
+    #[tokio::test]
+    async fn output_limit_does_not_kill_the_process() {
+        // Nine megabytes of newline-separated output: past the forwarding cap,
+        // but the command must still be allowed to finish on its own.
+        let generator = "line=$(printf 'x%.0s' $(seq 1 1000)); \
+                         i=0; while [ $i -lt 9000 ]; do echo \"$line\"; i=$((i+1)); done";
+        let output = CommandSpec::new("sh")
+            .args(["-c", generator])
+            .timeout(Duration::from_secs(60))
+            .stream(&CancelToken::new(), |_| {})
+            .await
+            .unwrap();
+        assert!(
+            output.success(),
+            "the command was stopped by the forwarding limit"
+        );
     }
 }

@@ -286,6 +286,15 @@ pub enum AppEvent {
         ok: bool,
         message: String,
     },
+    /// The active operation finished and no queued work remains.
+    OperationsIdle,
+    /// A previous run stopped while preparing Flathub. `in_transaction` is
+    /// true when it happened inside the package-manager transaction.
+    SetupInterrupted {
+        in_transaction: bool,
+    },
+    /// A termination signal asked Kelowa to close after cancelling safely.
+    QuitRequested,
     Downloads(Vec<DownloadRow>),
     OperationHistory(Vec<kelowa_database::OperationRow>),
     GithubResults(u64, Vec<Repo>),
@@ -323,6 +332,7 @@ pub struct Services {
     next_op: AtomicU64,
     next_generation: AtomicU64,
     interrupted_install: Mutex<Option<String>>,
+    interrupted_setup: Mutex<Option<bool>>,
 }
 
 struct PendingOperation {
@@ -352,6 +362,17 @@ impl Services {
         let interrupted_install = db.get_meta("active_install").ok().flatten();
         if interrupted_install.is_some() {
             let _ = db.set_meta("active_install", "");
+        }
+        // `active_setup` records how far the Flathub preparation got. A value
+        // of "transaction" means it stopped inside a package-manager run.
+        let interrupted_setup = db
+            .get_meta("active_setup")
+            .ok()
+            .flatten()
+            .filter(|stage| !stage.is_empty())
+            .map(|stage| stage == "transaction");
+        if interrupted_setup.is_some() {
+            let _ = db.set_meta("active_setup", "");
         }
         let (save_tx, mut save_rx) = tokio::sync::watch::channel(settings.clone());
         let save_paths = paths.clone();
@@ -389,6 +410,7 @@ impl Services {
             next_op: AtomicU64::new(1 << 62),
             next_generation: AtomicU64::new(1),
             interrupted_install: Mutex::new(interrupted_install.filter(|label| !label.is_empty())),
+            interrupted_setup: Mutex::new(interrupted_setup),
         }
     }
 
@@ -423,6 +445,17 @@ impl Services {
                 .and_then(|mut recovered| recovered.take());
             if let Some(label) = interrupted {
                 let _ = services.tx.send(AppEvent::InstallInterrupted(label)).await;
+            }
+            if let Some(in_transaction) = services
+                .interrupted_setup
+                .lock()
+                .ok()
+                .and_then(|mut recovered| recovered.take())
+            {
+                let _ = services
+                    .tx
+                    .send(AppEvent::SetupInterrupted { in_transaction })
+                    .await;
             }
             let tx = services.tx.clone();
             let result = tokio::task::spawn_blocking(crate::updater::check_current)
@@ -1421,6 +1454,20 @@ impl Services {
             .unwrap_or(false)
     }
 
+    /// Cancels the active operation and waits, up to `grace`, for the child
+    /// process group to exit. Used by the shutdown signal handler so a
+    /// logout or `systemctl stop` never abandons a package transaction.
+    pub async fn shutdown_operations(self: &Arc<Self>, grace: Duration) {
+        if !self.operation_active() {
+            return;
+        }
+        self.cancel_operation();
+        let deadline = tokio::time::Instant::now() + grace;
+        while self.operation_active() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     pub fn update_kelowa(self: &Arc<Self>) -> u64 {
         self.start_operation("Updating Kelowa", move |cancel, progress| async move {
             if cancel.is_cancelled() {
@@ -1475,34 +1522,50 @@ impl Services {
             .find(|source| native::adapter(*source).is_some_and(|adapter| adapter.available()));
         let services = self.clone();
         self.start_operation("Setting up Flathub", move |cancel, progress| async move {
-            if !FlatpakBackend::available() {
-                let Some(manager) = manager else {
-                    return Err(Error::Other(
-                        "No supported system package manager was detected. Install Flatpak with your distribution's software manager, then retry.".into(),
-                    ));
-                };
-                let adapter = native::adapter(manager)
-                    .ok_or_else(|| Error::Other("The detected package manager is unavailable".into()))?;
-                progress.emit(ProgressEvent::Stage(format!(
-                    "Installing Flatpak with {}",
-                    manager.label()
-                )));
-                adapter.change("flatpak", true, &cancel, progress.clone()).await?;
+            // Track the phase so an interrupted run can be explained on the
+            // next launch instead of silently leaving the system half-done.
+            let _ = services.db.set_meta("active_setup", "starting");
+            let result: Result<String> = async {
+                if !FlatpakBackend::available() {
+                    let Some(manager) = manager else {
+                        return Err(Error::Other(
+                            "No supported system package manager was detected. Install Flatpak with your distribution's software manager, then retry.".into(),
+                        ));
+                    };
+                    let adapter = native::adapter(manager).ok_or_else(|| {
+                        Error::Other("The detected package manager is unavailable".into())
+                    })?;
+                    progress.emit(ProgressEvent::Stage(format!(
+                        "Installing Flatpak with {}",
+                        manager.label()
+                    )));
+                    let _ = services.db.set_meta("active_setup", "transaction");
+                    progress.emit(ProgressEvent::Critical(true));
+                    let outcome = adapter
+                        .change("flatpak", true, &cancel, progress.clone())
+                        .await;
+                    progress.emit(ProgressEvent::Critical(false));
+                    outcome?;
+                }
+                let _ = services.db.set_meta("active_setup", "flathub");
+                progress.emit(ProgressEvent::Stage(
+                    "Adding Flathub to your user installation".into(),
+                ));
+                FlatpakBackend::new("flathub")
+                    .ensure_flathub_user_remote()
+                    .await?;
+                let system = detect::detect().await;
+                if let Ok(mut slot) = services.system.lock() {
+                    *slot = Some(system.clone());
+                }
+                let _ = services.tx.send(AppEvent::System(Box::new(system))).await;
+                services.load_remotes().await;
+                services.maybe_refresh_catalog(true).await;
+                Ok("Flathub is ready for this user".into())
             }
-            progress.emit(ProgressEvent::Stage(
-                "Adding Flathub to your user installation".into(),
-            ));
-            FlatpakBackend::new("flathub")
-                .ensure_flathub_user_remote()
-                .await?;
-            let system = detect::detect().await;
-            if let Ok(mut slot) = services.system.lock() {
-                *slot = Some(system.clone());
-            }
-            let _ = services.tx.send(AppEvent::System(Box::new(system))).await;
-            services.load_remotes().await;
-            services.maybe_refresh_catalog(true).await;
-            Ok("Flathub is ready for this user".into())
+            .await;
+            let _ = services.db.set_meta("active_setup", "");
+            result
         })
     }
 
@@ -1776,7 +1839,10 @@ impl Services {
                     operation_key,
                     "Updating system packages",
                     move |cancel, progress| async move {
-                        adapter.upgrade(&cancel, progress).await?;
+                        progress.emit(ProgressEvent::Critical(true));
+                        let outcome = adapter.upgrade(&cancel, progress.clone()).await;
+                        progress.emit(ProgressEvent::Critical(false));
+                        outcome?;
                         Ok("System packages updated".into())
                     },
                 ))

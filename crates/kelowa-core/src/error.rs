@@ -53,7 +53,11 @@ impl Error {
         match self {
             Error::Io { path, source } => format!("{}: {source}", path.display()),
             Error::CommandMissing(p) => {
-                format!("`{p}` is not installed on this system")
+                if p == "pkexec" {
+                    "Polkit (`pkexec`) is not available, so Kelowa cannot request administrator access. Install polkit for your distribution and retry.".into()
+                } else {
+                    format!("`{p}` is not installed on this system")
+                }
             }
             Error::CommandFailed {
                 program,

@@ -1,5 +1,15 @@
 # Changelog
 
+## Sin publicar
+
+- Cancela el grupo de procesos completo de una operación (pkexec y el gestor de paquetes) y espera a que termine, en lugar de dejar el comando privilegiado huérfano.
+- Cierra de forma ordenada ante SIGTERM, SIGHUP o SIGINT (cierre de sesión, apagado, Ctrl+C): cancela la transacción activa y espera antes de salir.
+- Pide confirmación antes de cancelar mientras el gestor de paquetes trabaja y amplía el límite de `pacman -Syu` a una hora.
+- Deja de matar procesos al superar el límite de salida: solo deja de reenviar texto para no interrumpir transacciones largas.
+- Avisa al arrancar si la preparación de Flathub se interrumpió y sugiere el comando de reparación según la distribución.
+- Traduce los mensajes de operaciones interrumpidas y el aviso de Polkit no disponible.
+- «Cerrar al terminar» espera a que se vacíe la cola de operaciones y mantiene la ventana abierta si algo falla.
+
 ## 0.4.0 — 2026-12-04
 
 - Distingue operaciones e instalaciones por paquete, origen y ámbito Flatpak.

@@ -410,6 +410,9 @@ pub enum ProgressEvent {
     Fraction(f32, String),
     /// A stage change without a measurable fraction.
     Stage(String),
+    /// The operation is inside a package-manager transaction. Interrupting it
+    /// now can leave the package database half-written, so the UI warns first.
+    Critical(bool),
     Done(String),
     Failed(String),
 }

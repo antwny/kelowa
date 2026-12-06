@@ -208,7 +208,9 @@ impl PacmanBackend {
         let output = CommandSpec::new("pacman")
             .args(["-Syu", "--noconfirm", "--needed", "--", package])
             .privileged()
-            .timeout(Duration::from_secs(60 * 30))
+            // A full `-Syu` can legitimately take longer than half an hour;
+            // timing out mid-transaction is worse than waiting.
+            .timeout(Duration::from_secs(60 * 60))
             .stream(cancel, |line| {
                 progress(ProgressEvent::Log(line.trim().to_string()));
             })

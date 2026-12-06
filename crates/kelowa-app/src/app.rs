@@ -239,6 +239,8 @@ pub struct OperationState {
     pub logs: Vec<String>,
     pub finished: bool,
     pub ok: bool,
+    /// Inside a package-manager transaction: cancelling now is risky.
+    pub critical: bool,
 }
 
 pub struct Toast {
@@ -335,6 +337,7 @@ pub(crate) enum ConfirmAction {
     LocalFile(PathBuf),
     DeleteDownloads,
     CloseAfterOperation,
+    CancelOperation,
 }
 
 pub(crate) struct Confirmation {
@@ -473,6 +476,9 @@ pub struct KelowaApp {
     pub(crate) restart_update_ready: bool,
     close_when_operation_finishes: bool,
     pub(crate) interrupted_install: Option<String>,
+    /// True when a previous run stopped inside the Flatpak setup; the value
+    /// says whether it was inside the package-manager transaction.
+    pub(crate) interrupted_setup: Option<bool>,
     pub(crate) confirmation: Option<Confirmation>,
     pub(crate) toasts: Vec<Toast>,
     next_toast: u64,
@@ -746,6 +752,7 @@ impl KelowaApp {
             restart_update_ready: false,
             close_when_operation_finishes: false,
             interrupted_install: None,
+            interrupted_setup: None,
             confirmation: None,
             toasts: Vec::new(),
             next_toast: 1,
@@ -758,6 +765,15 @@ impl KelowaApp {
         window.on_window_should_close(cx, move |_, cx| {
             app_entity.update(cx, |app, cx| {
                     if app.close_when_operation_finishes {
+                        app.push_toast(
+                            if app.settings.language == "es" {
+                                "Kelowa se cerrará en cuanto termine la operación."
+                            } else {
+                                "Kelowa will close as soon as the operation finishes."
+                            },
+                            true,
+                            cx,
+                        );
                         return false;
                     }
                     let operation = app.operation.as_ref().filter(|op| !op.finished);
@@ -1225,6 +1241,9 @@ impl KelowaApp {
             }
             AppEvent::OperationStarted { id, key, label } => {
                 self.operation_queue.retain(|operation| operation.id != id);
+                if label == "Setting up Flathub" {
+                    self.interrupted_setup = None;
+                }
                 if label == "Updating Kelowa" {
                     self.about_update_status = Some((
                         if self.settings.language == "es" {
@@ -1244,6 +1263,7 @@ impl KelowaApp {
                     logs: Vec::new(),
                     finished: false,
                     ok: true,
+                    critical: false,
                 });
             }
             AppEvent::OperationQueued { id, key, label } => {
@@ -1260,6 +1280,7 @@ impl KelowaApp {
                     logs: Vec::new(),
                     finished: false,
                     ok: true,
+                    critical: false,
                 });
             }
             AppEvent::Operation { id, event } => {
@@ -1269,6 +1290,9 @@ impl KelowaApp {
                     .is_some_and(|op| op.id == id && op.label == "Updating Kelowa");
                 if let Some(operation) = self.operation.as_mut().filter(|op| op.id == id) {
                     match event {
+                        ProgressEvent::Critical(critical) => {
+                            operation.critical = critical;
+                        }
                         ProgressEvent::Stage(message) => {
                             operation.message = message;
                             operation.fraction = None;
@@ -1342,11 +1366,17 @@ impl KelowaApp {
                 } else if !ok {
                     self.push_toast(message, false, cx);
                 }
-                if self.close_when_operation_finishes && ok {
+                if self.close_when_operation_finishes && !ok {
                     self.close_when_operation_finishes = false;
-                    cx.quit();
-                } else if self.close_when_operation_finishes {
-                    self.close_when_operation_finishes = false;
+                    self.push_toast(
+                        if self.settings.language == "es" {
+                            "Kelowa sigue abierta porque la operación no terminó bien."
+                        } else {
+                            "Kelowa stayed open because the operation failed."
+                        },
+                        false,
+                        cx,
+                    );
                 }
                 let clear_at = id;
                 cx.spawn(async move |this, cx| {
@@ -1359,6 +1389,30 @@ impl KelowaApp {
                     });
                 })
                 .detach();
+            }
+            AppEvent::OperationsIdle => {
+                if self.close_when_operation_finishes {
+                    self.close_when_operation_finishes = false;
+                    self.operation = None;
+                    cx.quit();
+                }
+            }
+            AppEvent::SetupInterrupted { in_transaction } => {
+                self.interrupted_setup = Some(in_transaction);
+                if in_transaction {
+                    self.push_toast(
+                        if self.settings.language == "es" {
+                            "La preparación de Flathub se interrumpió mientras el gestor de paquetes trabajaba."
+                        } else {
+                            "Flathub setup was interrupted while the package manager was working."
+                        },
+                        false,
+                        cx,
+                    );
+                }
+            }
+            AppEvent::QuitRequested => {
+                cx.quit();
             }
             AppEvent::Downloads(list) => {
                 self.downloads = list;
@@ -2304,6 +2358,9 @@ impl KelowaApp {
                 ConfirmAction::DeleteDownloads => {
                     self.services.clear_downloads();
                 }
+                ConfirmAction::CancelOperation => {
+                    self.services.cancel_operation();
+                }
                 ConfirmAction::CloseAfterOperation => {
                     self.close_when_operation_finishes = true;
                     self.push_toast(
@@ -2668,7 +2725,10 @@ impl KelowaApp {
 
     fn confirmation_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.confirmation.as_ref()?;
-        let danger = matches!(dialog.action, ConfirmAction::Remove(_));
+        let danger = matches!(
+            dialog.action,
+            ConfirmAction::Remove(_) | ConfirmAction::CancelOperation
+        );
         let cancel_label = if self.settings.language == "es" {
             "Volver"
         } else {
@@ -2851,7 +2911,7 @@ impl KelowaApp {
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child(operation.label.clone()),
+                                    .child(ui::tr(&operation.label)),
                             )
                             .child(
                                 div()
@@ -2859,7 +2919,7 @@ impl KelowaApp {
                                     .truncate()
                                     .text_size(px(11.))
                                     .text_color(color(TEXT_MUTED))
-                                    .child(operation.message.clone()),
+                                    .child(ui::tr(&operation.message)),
                             ),
                     )
                     .child(
@@ -2914,6 +2974,19 @@ impl KelowaApp {
                                     )
                                 },
                             )
+                            .when(!operation.finished && operation.critical, |this| {
+                                let spanish = self.settings.language == "es";
+                                this.child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(color(kelowa_ui::WARNING))
+                                        .child(if spanish {
+                                            "Transacción del sistema en curso"
+                                        } else {
+                                            "System transaction in progress"
+                                        }),
+                                )
+                            })
                             .when(!operation.finished, |this| {
                                 this.child(
                                     ui::button(
@@ -2927,7 +3000,36 @@ impl KelowaApp {
                                     )
                                     .on_click(cx.listener(
                                         |this, _, _, cx| {
-                                            this.services.cancel_operation();
+                                            if this
+                                                .operation
+                                                .as_ref()
+                                                .is_some_and(|operation| operation.critical)
+                                            {
+                                                let spanish =
+                                                    this.settings.language == "es";
+                                                this.confirmation = Some(Confirmation {
+                                                    title: if spanish {
+                                                        "Transacción del sistema en curso".into()
+                                                    } else {
+                                                        "System transaction in progress".into()
+                                                    },
+                                                    detail: if spanish {
+                                                        "Cancelar ahora puede dejar el gestor de paquetes a medias. Lo más seguro es esperar a que termine."
+                                                            .into()
+                                                    } else {
+                                                        "Cancelling now can leave the package manager half-done. Waiting for it to finish is safer."
+                                                            .into()
+                                                    },
+                                                    action_label: if spanish {
+                                                        "Cancelar igualmente".into()
+                                                    } else {
+                                                        "Cancel anyway".into()
+                                                    },
+                                                    action: ConfirmAction::CancelOperation,
+                                                });
+                                            } else {
+                                                this.services.cancel_operation();
+                                            }
                                             cx.notify();
                                         },
                                     )),

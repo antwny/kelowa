@@ -63,13 +63,16 @@ impl Services {
             let (message, fraction) = match &event {
                 ProgressEvent::Stage(message)
                 | ProgressEvent::Done(message)
-                | ProgressEvent::Failed(message) => (message.clone(), None),
+                | ProgressEvent::Failed(message) => (Some(message.clone()), None),
                 ProgressEvent::Fraction(fraction, message) => {
-                    (message.clone(), Some(fraction.clamp(0.0, 1.0)))
+                    (Some(message.clone()), Some(fraction.clamp(0.0, 1.0)))
                 }
-                ProgressEvent::Log(message) => (message.clone(), None),
+                ProgressEvent::Log(message) => (Some(message.clone()), None),
+                ProgressEvent::Critical(_) => (None, None),
             };
-            let _ = db.update_operation(id as i64, "running", &message, fraction, None);
+            if let Some(message) = message {
+                let _ = db.update_operation(id as i64, "running", &message, fraction, None);
+            }
             let event = AppEvent::Operation { id, event };
             if frequent {
                 let _ = progress_tx.try_send(event);
@@ -174,6 +177,8 @@ impl Services {
             };
             if let Some(next) = next {
                 services.run_operation(next);
+            } else {
+                let _ = services.tx.send(AppEvent::OperationsIdle).await;
             }
         });
     }

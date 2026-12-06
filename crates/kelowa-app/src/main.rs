@@ -15,6 +15,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use gpui_kit::{
     App, AppContext, Bounds, Styled, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
@@ -74,6 +75,33 @@ fn listen_for_local_files(socket: &Path, tx: async_channel::Sender<AppEvent>) ->
         }
     });
     Ok(())
+}
+
+/// Turns log-out, shutdown and Ctrl+C into a controlled exit: the active
+/// package transaction is cancelled (its whole process group is stopped) and
+/// the window closes only after it settles.
+fn install_shutdown_signals(services: Arc<Services>, tx: async_channel::Sender<AppEvent>) {
+    #[cfg(unix)]
+    services.runtime.clone().spawn(async move {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (Ok(mut terminate), Ok(mut hangup), Ok(mut interrupt)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+            signal(SignalKind::interrupt()),
+        ) else {
+            return;
+        };
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = hangup.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        services.shutdown_operations(Duration::from_secs(15)).await;
+        let _ = tx.send(AppEvent::QuitRequested).await;
+        // Hard fallback if the UI loop does not exit on its own.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        std::process::exit(0);
+    });
 }
 
 /// The Tokio runtime lives for the whole process. It owns its own worker
@@ -320,6 +348,7 @@ fn main() {
     };
 
     let bootstrap_services = services.clone();
+    install_shutdown_signals(services.clone(), services.tx.clone());
     // Without an asset source GPUI resolves every `IconName` to an empty
     // path, which left navigation, toolbar and status icons blank.
     application()
