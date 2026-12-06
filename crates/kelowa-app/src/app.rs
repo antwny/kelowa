@@ -3664,7 +3664,7 @@ impl Render for KelowaApp {
                     return;
                 }
                 if event.pressed_button == Some(MouseButton::Left) {
-                    this.sidebar_width = event.position.x.as_f32().clamp(176., 380.);
+                    this.sidebar_width = event.position.x.as_f32().clamp(144., 380.);
                     this.settings.sidebar_width = this.sidebar_width;
                     cx.notify();
                 } else {

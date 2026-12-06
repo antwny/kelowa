@@ -163,7 +163,7 @@ impl Settings {
         if !matches!(self.language.as_str(), "en" | "es") {
             self.language = "en".into();
         }
-        if !(176.0..=380.0).contains(&self.sidebar_width) {
+        if !(144.0..=380.0).contains(&self.sidebar_width) {
             self.sidebar_width = 244.0;
         }
         if self.flathub_remote.trim().is_empty() {
