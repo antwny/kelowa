@@ -29,6 +29,8 @@ pub fn tr(text: &str) -> String {
         "Restore defaults" => "Restaurar valores", "Collapse the sidebar" => "Contraer barra lateral",
         "Show pre-releases" => "Mostrar versiones preliminares", "Catalog refresh" => "Actualización del catálogo",
         "Refresh catalog" => "Actualizar catálogo", "Clear downloads" => "Borrar descargas",
+        "Clear search" => "Limpiar búsqueda", "Refresh catalog and installed packages" => "Actualizar catálogo y paquetes instalados",
+        "Cancel queued installation" => "Cancelar instalación en cola",
         "Open downloads folder" => "Abrir carpeta de descargas", "Delete all downloads" => "Borrar todas las descargas", "Delete" => "Borrar", "Remove record" => "Quitar registro",
         "Install local file" => "Instalar archivo local", "Choose packages" => "Elegir paquetes", "Show in folder" => "Mostrar en carpeta", "Delete file" => "Borrar archivo",
         "Install a local package or download a release to see it here." => "Instala un paquete local o descarga una versión para verla aquí.",
@@ -234,7 +236,28 @@ pub fn button(
     label: impl Into<SharedString>,
     tone: ButtonTone,
 ) -> Stateful<Div> {
-    let label = tr(label.into().as_ref());
+    let label: SharedString = label.into();
+    let action_icon = if label.starts_with("Sort:") || label.starts_with("Ordenar:") {
+        Some(IconName::List)
+    } else {
+        match label.as_ref() {
+            "Install" | "Install local file" => Some(IconName::Download),
+            "Open" | "Open downloads folder" => Some(IconName::ExternalLink),
+            "Remove" | "Delete all downloads" => Some(IconName::Trash),
+            "All categories" => Some(IconName::ArrowLeft),
+            "Search AUR" => Some(IconName::Search),
+            "Rows" | "Filas" => Some(IconName::List),
+            "Grid" | "Cuadrícula" => Some(IconName::LayoutGrid),
+            _ => None,
+        }
+    };
+    let label = tr(label.as_ref());
+    let icon_color = match tone {
+        ButtonTone::Primary => kelowa_ui::theme::ON_ACCENT,
+        ButtonTone::Danger => ERROR,
+        ButtonTone::Ghost => TEXT_MUTED,
+        ButtonTone::Secondary => TEXT,
+    };
     let base = div()
         .id(id)
         .h(px(32.))
@@ -247,7 +270,10 @@ pub fn button(
         .rounded(px(8.))
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer();
+        .cursor_pointer()
+        .when_some(action_icon, |button, name| {
+            button.child(icon(name, 14., color(icon_color)))
+        });
     match tone {
         ButtonTone::Primary => base
             .bg(color(ACCENT))
@@ -305,9 +331,11 @@ pub fn app_card(
     icon_path: Option<PathBuf>,
     installed: bool,
     selected: bool,
+    hovered: bool,
     action: Option<AnyElement>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let background = if selected {
         alpha(ACCENT, 0.09)
     } else {
@@ -346,19 +374,14 @@ pub fn app_card(
         .border_color(border)
         .cursor_pointer()
         .hover(|style| {
-            style
-                .bg(if selected {
-                    alpha(ACCENT, 0.12)
-                } else {
-                    kelowa_ui::theme::card_hover_surface()
-                })
-                .border_color(if selected {
-                    alpha(ACCENT, 0.55)
-                } else {
-                    alpha(0xFFFFFF, 0.12)
-                })
+            style.bg(if selected {
+                alpha(ACCENT, 0.12)
+            } else {
+                kelowa_ui::theme::card_hover_surface()
+            })
         })
         .on_click(on_click)
+        .on_hover(on_hover)
         .child(
             div()
                 .h_flex()
@@ -427,6 +450,20 @@ pub fn app_card(
                 }),
         )
         .when_some(action, |card, action| card.child(action))
+        .with_spring(
+            format!("card-border-{}", entry.key),
+            SpringAnimation::new(SpringConfig::new(280., 32., 1.))
+                .to(if hovered {
+                    1.0
+                } else if selected {
+                    0.55
+                } else {
+                    0.0
+                })
+                .from(0.0),
+            |card, value| card.border_color(alpha(ACCENT, 0.15 + value * 0.85)),
+        )
+        .into_any_element()
 }
 
 /// A wide row used for installed packages, updates and downloads.

@@ -144,6 +144,7 @@ fn card_grid(
                             format!("remove-queued-install-{}", entry.key),
                             IconName::X,
                         )
+                        .aria_label(ui::tr("Cancel queued installation"))
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.services.cancel_operation_by_id(id);
                             cx.notify();
@@ -204,8 +205,16 @@ fn card_grid(
             icon,
             installed,
             selected,
+            app.hovered_card.as_deref() == Some(entry.key.as_str()),
             action,
             cx.listener(move |app, _, _, cx| app.select(entry_for_click.clone(), cx)),
+            cx.listener({
+                let key = entry.key.clone();
+                move |app, hovered: &bool, _, cx| {
+                    app.hovered_card = hovered.then(|| key.clone());
+                    cx.notify();
+                }
+            }),
         ));
     }
     if let Some(key) = carousel {
@@ -340,8 +349,16 @@ fn github_trending_cards(
             icon_path,
             false,
             false,
+            app.hovered_card.as_deref() == Some(entry.key.as_str()),
             None,
             cx.listener(move |app, _, _, cx| app.open_release(repo_for_click.clone(), cx)),
+            cx.listener({
+                let key = entry.key.clone();
+                move |app, hovered: &bool, _, cx| {
+                    app.hovered_card = hovered.then(|| key.clone());
+                    cx.notify();
+                }
+            }),
         ));
     }
     div().w_full().min_w(px(0.)).child(
@@ -1532,15 +1549,16 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .into_any_element();
     }
 
-    page = page.child(ui::section(
-        ui::tr("Categories"),
-        Some(format!(
-            "{} groups across {} Flathub applications",
-            app.catalog_categories.len(),
-            app.catalog_count
-        )),
-        None,
-    ));
+    page = page.child(
+        div()
+            .text_size(px(11.5))
+            .text_color(color(kelowa_ui::TEXT_MUTED))
+            .child(format!(
+                "{} groups across {} Flathub applications",
+                app.catalog_categories.len(),
+                app.catalog_count
+            )),
+    );
     let mut tiles = grid();
     for (id, count) in app.catalog_categories.clone() {
         let label = kelowa_catalog::flathub::category_label(&id);
@@ -1679,27 +1697,70 @@ fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     );
 
     page = page.child(
-        div().h_flex().justify_end().child(
-            ui::button(
-                "installed-sort",
-                format!(
-                    "{}: {}",
+        div()
+            .h_flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                ui::button(
+                    "installed-list-view",
                     if app.settings.language == "es" {
-                        "Ordenar"
+                        "Filas"
                     } else {
-                        "Sort"
+                        "Rows"
                     },
-                    app.installed_sort.label(app.settings.language == "es")
-                ),
-                ButtonTone::Secondary,
+                    if app.installed_grid {
+                        ButtonTone::Ghost
+                    } else {
+                        ButtonTone::Secondary
+                    },
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.installed_grid = false;
+                    cx.notify();
+                })),
             )
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.installed_sort = app.installed_sort.next();
-                cx.notify();
-            })),
-        ),
+            .child(
+                ui::button(
+                    "installed-grid-view",
+                    if app.settings.language == "es" {
+                        "Cuadrícula"
+                    } else {
+                        "Grid"
+                    },
+                    if app.installed_grid {
+                        ButtonTone::Secondary
+                    } else {
+                        ButtonTone::Ghost
+                    },
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.installed_grid = true;
+                    cx.notify();
+                })),
+            )
+            .child(
+                ui::button(
+                    "installed-sort",
+                    format!(
+                        "{}: {}",
+                        if app.settings.language == "es" {
+                            "Ordenar"
+                        } else {
+                            "Sort"
+                        },
+                        app.installed_sort.label(app.settings.language == "es")
+                    ),
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.installed_sort = app.installed_sort.next();
+                    cx.notify();
+                })),
+            ),
     );
     let mut rows = div().v_flex().gap_2().w_full();
+    let mut cards = div().h_flex().flex_wrap().gap_3().w_full();
     let mut source: Vec<&InstalledApp> = if app.show_system_packages {
         app.system_packages.iter().collect()
     } else {
@@ -1775,10 +1836,15 @@ fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                             app.select(entry.clone(), cx);
                         }))
                 });
-            rows = rows.child(row);
+            if app.installed_grid {
+                cards = cards.child(row.w(px(300.)).min_h(px(110.)));
+            } else {
+                rows = rows.child(row);
+            }
         }
     }
-    page.child(rows).into_any_element()
+    page.child(if app.installed_grid { cards } else { rows })
+        .into_any_element()
 }
 
 fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
@@ -2604,7 +2670,8 @@ fn github_project_header(
                         ),
                 )
                 .child(
-                    ui::button("github-project-page", "Project page", ButtonTone::Secondary)
+                    ui::icon_button("github-project-page", IconName::Github)
+                        .aria_label(ui::tr("Project page"))
                         .flex_shrink_0()
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Err(error) = app.services.open_url(url.clone()) {
@@ -3893,7 +3960,6 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
 
     if app.settings_appearance {
         // Appearance -------------------------------------------------------
-        page = page.child(ui::section("Appearance", None, None));
         let mut appearance = ui::panel().p(px(16.)).gap(px(2.));
         appearance = appearance.child(div().h_flex().flex_wrap().gap_3().pb(px(18.)).children(
             [ThemeChoice::System, ThemeChoice::Dark, ThemeChoice::Light].map(|choice| {

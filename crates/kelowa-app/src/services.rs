@@ -2112,11 +2112,9 @@ impl Services {
         let installable = self.can_install_asset(kind)
             && !asset.incompatible_architecture(std::env::consts::ARCH);
         let app_id = github_app_id(&repo);
-        let name = if release.name.is_empty() {
-            repo.clone()
-        } else {
-            release.name.clone()
-        };
+        // Release titles often contain only a version (for example v0.50.1).
+        // The repository identifies the application; the tag is its version.
+        let name = repo.rsplit('/').next().unwrap_or(&repo).to_string();
         let db = self.db.clone();
         let paths = self.paths.clone();
         let github = self.github.clone();

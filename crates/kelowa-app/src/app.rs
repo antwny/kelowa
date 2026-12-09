@@ -406,6 +406,8 @@ pub struct KelowaApp {
     pub(crate) system_packages_loaded: bool,
     pub(crate) show_system_packages: bool,
     pub(crate) installed_sort: ListSort,
+    pub(crate) installed_grid: bool,
+    pub(crate) hovered_card: Option<String>,
     pub(crate) downloads_sort: ListSort,
     pub(crate) system: Option<SystemInfo>,
     pub(crate) remotes: Vec<FlatpakRemote>,
@@ -436,6 +438,7 @@ pub struct KelowaApp {
 
     pub(crate) search_input: Entity<InputState>,
     pub(crate) search_query: String,
+    search_origin: Page,
     pub(crate) search_results: Vec<AppEntry>,
     pub(crate) search_local_error: Option<String>,
     pub(crate) search_github_results: Vec<Repo>,
@@ -686,6 +689,8 @@ impl KelowaApp {
             system_packages_loaded: false,
             show_system_packages: false,
             installed_sort: ListSort::Recent,
+            installed_grid: false,
+            hovered_card: None,
             downloads_sort: ListSort::Recent,
             system: None,
             remotes: Vec::new(),
@@ -714,6 +719,7 @@ impl KelowaApp {
             github_icons_pending: HashSet::new(),
             search_input,
             search_query: String::new(),
+            search_origin: Page::Discover,
             search_results: Vec::new(),
             search_local_error: None,
             search_github_results: Vec::new(),
@@ -2090,13 +2096,14 @@ impl KelowaApp {
             self.search_generation = 0;
             if self.page == Page::Explore {
                 self.search_query = previous_query;
-                self.set_page(Page::Discover, cx);
+                self.set_page(self.search_origin, cx);
                 self.search_query = query;
             }
             cx.notify();
             return;
         }
         if self.page != Page::Explore {
+            self.search_origin = self.page;
             self.switch_page(Page::Explore);
         }
         let generation = self.services.next_generation();
@@ -2611,22 +2618,26 @@ impl KelowaApp {
     fn header(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .h_flex()
-            .h(px(48.))
+            .h(px(44.))
             .flex_shrink_0()
             .px(px(14.))
             .gap_4()
             .justify_between()
-            .border_b_1()
-            .border_color(kelowa_ui::theme::outline())
             .when(self.page != Page::Details, |bar| {
                 bar.child(
-                    div().v_flex().gap(px(2.)).child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(TEXT))
-                            .child(ui::tr(self.page.label())),
-                    ),
+                    div()
+                        .v_flex()
+                        .w(px(170.))
+                        .flex_shrink_0()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(TEXT))
+                                .child(ui::tr(self.page.label())),
+                        ),
                 )
             })
             .child(
@@ -2663,6 +2674,7 @@ impl KelowaApp {
                                 field.child(
                                     div()
                                         .id("clear-search")
+                                        .aria_label(ui::tr("Clear search"))
                                         .size(px(24.))
                                         .flex()
                                         .items_center()
@@ -2682,13 +2694,19 @@ impl KelowaApp {
                                 )
                             }),
                     )
-                    .child(ui::icon_button("refresh-all", IconName::RotateCw).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.services.refresh_state_now();
-                            this.services.refresh_catalog();
-                            this.push_toast("Refreshing catalog and installed packages", true, cx);
-                        }),
-                    )),
+                    .child(
+                        ui::icon_button("refresh-all", IconName::RotateCw)
+                            .aria_label(ui::tr("Refresh catalog and installed packages"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.services.refresh_state_now();
+                                this.services.refresh_catalog();
+                                this.push_toast(
+                                    "Refreshing catalog and installed packages",
+                                    true,
+                                    cx,
+                                );
+                            })),
+                    ),
             )
             .into_any_element()
     }
@@ -3242,17 +3260,20 @@ impl KelowaApp {
             }
         }
         if let Some(homepage) = entry.homepage.clone() {
+            let project_icon =
+                if entry.backend == Backend::GitHub || homepage.contains("github.com/") {
+                    IconName::Github
+                } else {
+                    IconName::ExternalLink
+                };
             actions = actions.child(
-                ui::button(
-                    "detail-homepage",
-                    "Project website",
-                    ui::ButtonTone::Secondary,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Err(error) = this.services.open_url(homepage.clone()) {
-                        this.push_toast(error.user_message(), false, cx);
-                    }
-                })),
+                ui::icon_button("detail-homepage", project_icon)
+                    .aria_label(ui::tr("Project website"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(error) = this.services.open_url(homepage.clone()) {
+                            this.push_toast(error.user_message(), false, cx);
+                        }
+                    })),
             );
         }
         if let Some(release_url) = entry.release_url.clone() {
