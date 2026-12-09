@@ -20,6 +20,7 @@ tracing.workspace = true
 ureq.workspace = true
 tempfile = "=3.27.0"
 backhand = "=0.25.5"
+squishy = { version = "=0.5.3", default-features = false, features = ["dwarfs"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.6", features = ["process"] }

@@ -222,14 +222,23 @@ async fn integrate(
         let app_id = request.app_id.clone();
         let icon_cache = icon_cache.clone();
         tokio::task::spawn_blocking(move || {
-            payload_offset(&path)?;
-            extract_metadata_rust(&path, &app_id, &icon_cache).or_else(|_| {
-                if command_exists("unsquashfs") {
-                    extract_metadata(&path, &app_id, &icon_cache)
-                } else {
-                    Ok(ExtractedMetadata::default())
+            let payload = inspect_payload(&path)?;
+            match payload.filesystem {
+                AppImageFilesystem::SquashFs => {
+                    extract_metadata_rust(&path, payload.offset, &app_id, &icon_cache).or_else(
+                        |_| {
+                            if command_exists("unsquashfs") {
+                                extract_metadata(&path, payload.offset, &app_id, &icon_cache)
+                            } else {
+                                Ok(ExtractedMetadata::default())
+                            }
+                        },
+                    )
                 }
-            })
+                AppImageFilesystem::DwarFs => {
+                    extract_metadata_dwarfs(&path, payload.offset, &app_id, &icon_cache)
+                }
+            }
         })
         .await
         .map_err(|e| Error::Other(format!("AppImage inspection failed: {e}")))??
@@ -461,20 +470,22 @@ struct ExtractedMetadata {
     icon: Option<PathBuf>,
 }
 
+const MAX_APPIMAGE_FILES: usize = 100_000;
+
 fn extract_metadata_rust(
     appimage: &Path,
+    offset: u64,
     app_id: &str,
     icon_cache: &Path,
 ) -> Result<ExtractedMetadata> {
     use backhand::{FilesystemReader, InnerNode};
-    let offset = payload_offset(appimage)?;
     let mut file = std::fs::File::open(appimage).map_err(|e| Error::io(appimage, e))?;
     file.seek(SeekFrom::Start(offset + 4))
         .map_err(|e| Error::io(appimage, e))?;
     let mut count = [0u8; 4];
     file.read_exact(&mut count)
         .map_err(|e| Error::io(appimage, e))?;
-    if u32::from_le_bytes(count) > 100_000 {
+    if u32::from_le_bytes(count) > MAX_APPIMAGE_FILES as u32 {
         return Err(Error::Verification(
             "AppImage contains too many files".into(),
         ));
@@ -552,8 +563,97 @@ fn extract_metadata_rust(
     Ok(metadata)
 }
 
-fn extract_metadata(appimage: &Path, app_id: &str, icon_cache: &Path) -> Result<ExtractedMetadata> {
-    let offset = payload_offset(appimage)?;
+fn extract_metadata_dwarfs(
+    appimage: &Path,
+    offset: u64,
+    app_id: &str,
+    icon_cache: &Path,
+) -> Result<ExtractedMetadata> {
+    use squishy::dwarfs::{DwarFS, DwarFSEntryKind};
+
+    let filesystem = DwarFS::from_path_with_offset(appimage, offset)
+        .map_err(|e| Error::Verification(format!("Invalid DwarFS AppImage filesystem: {e}")))?;
+    let mut files = Vec::new();
+    let mut entry_count = 0;
+    for entry in filesystem.entries() {
+        entry_count += 1;
+        if entry_count > MAX_APPIMAGE_FILES {
+            return Err(Error::Verification(
+                "AppImage contains too many files".into(),
+            ));
+        }
+        let Some(path) = entry.path.strip_prefix("/").ok().and_then(Path::to_str) else {
+            continue;
+        };
+        if !path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+        {
+            continue;
+        }
+        files.push((path.to_owned(), entry.path, entry.size, entry.kind));
+    }
+
+    let mut filesystem = filesystem;
+    let mut read = |name: &str, limit: u64| -> Result<Vec<u8>> {
+        let (_, path, size, kind) = files
+            .iter()
+            .find(|(path, _, _, _)| path == name)
+            .ok_or_else(|| Error::Verification("AppImage metadata is missing".into()))?;
+        if *kind != DwarFSEntryKind::File {
+            return Err(Error::Verification(
+                "AppImage metadata is not a regular file".into(),
+            ));
+        }
+        if *size > limit {
+            return Err(Error::Verification("AppImage metadata is too large".into()));
+        }
+        let bytes = filesystem
+            .read_file(path)
+            .map_err(|e| Error::Verification(format!("Could not read DwarFS metadata: {e}")))?;
+        if bytes.len() as u64 > limit {
+            return Err(Error::Verification("AppImage metadata is too large".into()));
+        }
+        Ok(bytes)
+    };
+
+    let mut metadata = ExtractedMetadata::default();
+    let mut declared_icon = None;
+    if let Some((desktop, _, _, _)) = files.iter().find(|(path, _, _, kind)| {
+        !path.contains('/') && path.ends_with(".desktop") && *kind == DwarFSEntryKind::File
+    }) && let Ok(bytes) = read(desktop, 256 * 1024)
+    {
+        let text = String::from_utf8_lossy(&bytes);
+        metadata.name = desktop_value(&text, "Name").unwrap_or_default();
+        declared_icon = desktop_value(&text, "Icon");
+        metadata.categories = desktop_value(&text, "Categories")
+            .unwrap_or_default()
+            .split(';')
+            .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+            .map(str::to_owned)
+            .collect();
+    }
+    let names: Vec<String> = files.iter().map(|(path, _, _, _)| path.clone()).collect();
+    if let Some(icon) = pick_icon(&names, declared_icon.as_deref())
+        && let Ok(bytes) = read(&icon, 4 * 1024 * 1024)
+        && let Some(extension) = valid_icon_extension(&icon, &bytes)
+    {
+        let dest = icon_cache.join(format!("{app_id}-appimage.{extension}"));
+        let mut tmp =
+            tempfile::NamedTempFile::new_in(icon_cache).map_err(|e| Error::io(icon_cache, e))?;
+        tmp.write_all(&bytes).map_err(|e| Error::io(&dest, e))?;
+        tmp.persist(&dest).map_err(|e| Error::io(&dest, e.error))?;
+        metadata.icon = Some(dest);
+    }
+    Ok(metadata)
+}
+
+fn extract_metadata(
+    appimage: &Path,
+    offset: u64,
+    app_id: &str,
+    icon_cache: &Path,
+) -> Result<ExtractedMetadata> {
     if !command_exists("unsquashfs") {
         return Err(Error::CommandMissing("unsquashfs".into()));
     }
@@ -673,22 +773,39 @@ fn valid_icon_extension(path: &str, bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-/// Type 2 AppImages embed SquashFS immediately after the runtime section table.
-fn payload_offset(path: &Path) -> Result<u64> {
-    let invalid =
-        || Error::Verification("Expected a native ELF64 type 2 AppImage with SquashFS".into());
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppImageFilesystem {
+    SquashFs,
+    DwarFs,
+}
+
+struct AppImagePayload {
+    offset: u64,
+    filesystem: AppImageFilesystem,
+}
+
+/// Type 2 AppImages embed their filesystem after the ELF runtime section table.
+fn inspect_payload(path: &Path) -> Result<AppImagePayload> {
+    let invalid = || Error::Verification("Not a complete native ELF64 type 2 AppImage".into());
     let mut file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
     let mut header = [0u8; 64];
     file.read_exact(&mut header).map_err(|_| invalid())?;
     let machine = u16::from_le_bytes([header[18], header[19]]);
-    if &header[..6] != b"\x7fELF\x02\x01"
-        || &header[8..11] != b"AI\x02"
-        || !matches!(
-            (std::env::consts::ARCH, machine),
-            ("x86_64", 62) | ("aarch64", 183)
-        )
-    {
+    if &header[..6] != b"\x7fELF\x02\x01" {
         return Err(invalid());
+    }
+    if &header[8..10] != b"AI" || header[10] != 2 {
+        return Err(Error::Unsupported(
+            "Kelowa supports native type 2 AppImages, not this AppImage runtime format".into(),
+        ));
+    }
+    if !matches!(
+        (std::env::consts::ARCH, machine),
+        ("x86_64", 62) | ("aarch64", 183)
+    ) {
+        return Err(Error::Unsupported(
+            "AppImage architecture does not match this system".into(),
+        ));
     }
     let section = u64::from_le_bytes(header[40..48].try_into().unwrap());
     let size = u16::from_le_bytes([header[58], header[59]]);
@@ -700,12 +817,26 @@ fn payload_offset(path: &Path) -> Result<u64> {
         .checked_add(u64::from(size) * u64::from(count))
         .ok_or_else(invalid)?;
     file.seek(SeekFrom::Start(offset)).map_err(|_| invalid())?;
-    let mut magic = [0; 4];
+    let mut magic = [0; 8];
     file.read_exact(&mut magic).map_err(|_| invalid())?;
-    if &magic != b"hsqs" {
-        return Err(invalid());
-    }
-    Ok(offset)
+    let filesystem = if &magic[..4] == b"hsqs" {
+        AppImageFilesystem::SquashFs
+    } else if &magic[..6] == b"DWARFS" {
+        let version = (magic[6], magic[7]);
+        if version.0 != 2 || !(3..=5).contains(&version.1) {
+            return Err(Error::Unsupported(format!(
+                "DwarFS version {}.{} is not supported (supported versions: 2.3–2.5)",
+                version.0, version.1
+            )));
+        }
+        AppImageFilesystem::DwarFs
+    } else {
+        return Err(Error::Unsupported(
+            "AppImage embeds an unrecognized filesystem; Kelowa supports SquashFS and DwarFS 2.3–2.5"
+                .into(),
+        ));
+    };
+    Ok(AppImagePayload { offset, filesystem })
 }
 
 fn desktop_value(text: &str, key: &str) -> Option<String> {
@@ -731,6 +862,32 @@ fn desktop_value(text: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn appimage_with_payload(machine: u16, payload: &[u8]) -> tempfile::NamedTempFile {
+        use std::io::Write;
+
+        let mut image = tempfile::NamedTempFile::new().unwrap();
+        let mut header = [0u8; 64];
+        header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        header[8..11].copy_from_slice(b"AI\x02");
+        header[18..20].copy_from_slice(&machine.to_le_bytes());
+        header[40..48].copy_from_slice(&64u64.to_le_bytes());
+        header[58..60].copy_from_slice(&64u16.to_le_bytes());
+        header[60..62].copy_from_slice(&1u16.to_le_bytes());
+        image.write_all(&header).unwrap();
+        image.write_all(&[0; 64]).unwrap();
+        image.write_all(payload).unwrap();
+        image.flush().unwrap();
+        image
+    }
+
+    fn host_machine() -> u16 {
+        match std::env::consts::ARCH {
+            "x86_64" => 62,
+            "aarch64" => 183,
+            _ => panic!("unsupported test architecture"),
+        }
+    }
 
     #[test]
     fn failed_desktop_publication_restores_previous_appimage() {
@@ -784,7 +941,57 @@ mod tests {
     fn rejects_renamed_executables_before_integration() {
         let temp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(temp.path(), [0; 128]).unwrap();
-        assert!(payload_offset(temp.path()).is_err());
+        assert!(inspect_payload(temp.path()).is_err());
+    }
+
+    #[test]
+    fn recognizes_supported_appimage_filesystems() {
+        let squashfs = appimage_with_payload(host_machine(), b"hsqs\0\0\0\0");
+        assert_eq!(
+            inspect_payload(squashfs.path()).unwrap().filesystem,
+            AppImageFilesystem::SquashFs
+        );
+
+        let dwarfs = appimage_with_payload(host_machine(), b"DWARFS\x02\x05");
+        assert_eq!(
+            inspect_payload(dwarfs.path()).unwrap().filesystem,
+            AppImageFilesystem::DwarFs
+        );
+    }
+
+    #[test]
+    fn reports_unsupported_appimage_filesystems_separately() {
+        let image = appimage_with_payload(host_machine(), b"UNKNOWN!");
+        assert!(matches!(
+            inspect_payload(image.path()),
+            Err(Error::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_wrong_architecture_and_truncated_payloads() {
+        let other_machine = if host_machine() == 62 { 183 } else { 62 };
+        let wrong_architecture = appimage_with_payload(other_machine, b"hsqs\0\0\0\0");
+        assert!(matches!(
+            inspect_payload(wrong_architecture.path()),
+            Err(Error::Unsupported(_))
+        ));
+
+        let truncated = appimage_with_payload(host_machine(), b"");
+        assert!(matches!(
+            inspect_payload(truncated.path()),
+            Err(Error::Verification(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_malformed_dwarfs_payloads() {
+        let image = appimage_with_payload(host_machine(), b"DWARFS\x02\x05");
+        let cache = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            extract_metadata_dwarfs(image.path(), 128, "example", cache.path()),
+            Err(Error::Verification(_))
+        ));
     }
 
     #[test]
@@ -877,7 +1084,9 @@ mod tests {
         image.extend(payload.into_inner());
         let appimage = temp.path().join("example.AppImage");
         std::fs::write(&appimage, image).unwrap();
-        let metadata = extract_metadata_rust(&appimage, "local.example", temp.path()).unwrap();
+        let offset = inspect_payload(&appimage).unwrap().offset;
+        let metadata =
+            extract_metadata_rust(&appimage, offset, "local.example", temp.path()).unwrap();
         assert_eq!(metadata.name, "Own name");
         assert_eq!(metadata.categories, ["Utility"]);
         assert_eq!(
@@ -931,7 +1140,8 @@ mod integration {
         header.extend(std::fs::read(payload).unwrap());
         let image = tmp.path().join("test.AppImage");
         std::fs::write(&image, header).unwrap();
-        let metadata = extract_metadata(&image, "org.example.Editor", tmp.path()).unwrap();
+        let offset = inspect_payload(&image).unwrap().offset;
+        let metadata = extract_metadata(&image, offset, "org.example.Editor", tmp.path()).unwrap();
         assert_eq!(metadata.name, "Example editor");
         assert_eq!(metadata.categories, vec!["Graphics"]);
     }

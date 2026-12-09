@@ -3505,6 +3505,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "squishy",
  "tempfile",
  "tokio",
  "tracing",
@@ -3777,6 +3778,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
+]
+
+[[package]]
+name = "lru"
+version = "0.18.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
+dependencies = [
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -5062,6 +5072,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "positioned-io"
+version = "0.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4ec4b80060f033312b99b6874025d9503d2af87aef2dd4c516e253fbfcdada7"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6321,6 +6341,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "squishy"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a128150a4e2210d6346f046cc5117c28cc9b49140ef02b48a21eb23369ce397f"
+dependencies = [
+ "backhand",
+ "bstr",
+ "lru",
+ "positioned-io",
+ "serde",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "xxhash-rust",
+ "zerocopy",
+ "zstd-safe",
 ]
 
 [[package]]
