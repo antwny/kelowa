@@ -15,9 +15,9 @@ The current website uses Aura's editorial rhythm and material system: a 1280 px 
 | Token | Value | Use |
 |---|---|---|
 | Brand orange | `#FF4D24` | Actions, mark, one or two precise highlights |
-| Ink | `#111111` | Light theme text and dark theme base |
-| Paper | `#FFFFFF` | Light canvas |
-| Chalk | `#F5F5F5` | Secondary light surface |
+| Ink | `#1D1D1F` | Primary text and buttons |
+| Paper | `#F5F5F7` | Light canvas and translucent navigation |
+| Chalk | `#FFFFFF` | Secondary light surface |
 | Night surface | `#1C1C1C` | Dark panels |
 | Quiet | `#888888` | Secondary copy and metadata |
 
@@ -28,7 +28,8 @@ Inter is served locally from the repository’s bundled font files so the site a
 Desktop navigation stays in a compact, ruled top band. The hero title is left aligned and Discover is visible beside it in the first viewport. Sections alternate between wide visual canvases and editorial splits. The sources row is an indexed strip, not a card grid. Customization and GitHub Releases use segmented controls over equal-ratio media. On mobile, two-column sections stack. Each screenshot keeps its intrinsic aspect ratio and uses one CSS radius and shadow; the originals remain untouched.
 
 ```text
-┌ brand ───────────── features / download / github ─ language / theme ┐
+┌ brand ── discover / features / compatibility / download ──────────┐
+│                               GitHub / YouTube / Get Kelowa        │
 │ One store.              real Discover screenshot                    │
 │ Beyond distributions.                                               │
 ├─────────────────────────────────────────────────────────────────────┤
@@ -43,7 +44,7 @@ Desktop navigation stays in a compact, ruled top band. The hero title is left al
 
 ## Motion and interaction
 
-Buttons give short press and hover feedback. Theme and language persist locally. Screenshot previews crossfade in a shared grid cell without changing their dimensions. Native video controls remain functional and the video pauses when it leaves the viewport. Reduced-motion preferences disable transitions. All media paths are resolved with Astro's base URL.
+The website is English-only and uses Aura's light palette. Navigation links use Aura's underline motion and the mobile menu follows its circular toggle. The light/dark control in the customization section previews Kelowa screenshots only. Screenshot previews crossfade in a shared grid cell without changing their dimensions. Native video controls remain functional and the video pauses when it leaves the viewport. Reduced-motion preferences disable transitions. All media paths are resolved with Astro's base URL.
 
 ## Local development
 
@@ -53,6 +54,6 @@ From `web/`, run `npm install`, then `npm run dev`. Astro serves the site under 
 
 - The product remains the largest visual element; copy stays short and factual.
 - Orange is reserved for the original mark and active actions, not used as a page-wide wash.
-- Light and dark modes share the same editorial structure but have separately tuned surfaces and rules.
+- The light website theme follows Aura's palette; dark screenshots show Kelowa's application theme.
 - Release version is omitted unless a reliable build-time source is added; the stable GitHub Releases link always works.
 - No third-party API is needed to render core content.

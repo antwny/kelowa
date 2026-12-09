@@ -14,23 +14,18 @@ const install =
   <main id="main">
     <section class="hero section-wrap" id="top">
       <div class="hero__copy">
-        <p class="eyebrow" data-t="heroEyebrow">
-          An open catalog for the Linux desktop
-        </p><h1>
-          <span data-t="heroLine1">One store.</span><br /><span
-            data-t="heroLine2">Beyond distributions.</span>
-        </h1><p class="hero__lead" data-t="heroLead">
+        <h1>
+          <span>One store.</span><br /><span>Beyond distributions.</span>
+        </h1><p class="hero__lead">
           Discover, install and manage Linux apps from Flathub, GitHub Releases,
           AppImage and native repositories. All in one native desktop
           experience.
         </p><div class="button-row">
-          <a class="button button--primary" href="#download" data-t="getKelowa"
-            >Get Kelowa</a
-          ><a
+          <a class="button button--primary" href="#download">Get Kelowa</a><a
             class="button button--secondary"
-            href="https://github.com/antwny/kelowa"
-            data-t="viewGithub">View on GitHub ↗</a>
-        </div><p class="hero__facts" data-t="heroFacts">
+            href="https://github.com/antwny/kelowa">View on GitHub ↗</a
+          >
+        </div><p class="hero__facts">
           Free & open source · Built with Rust and GPUI.
         </p>
       </div><div class="hero__visual"><MediaFrame {...media.hero} eager /></div>
@@ -38,16 +33,14 @@ const install =
     <Showcase />
     <section class="discover section-wrap section-pad" id="discover">
       <div class="section-heading">
-        <h2 data-t="discoverTitle">Discover something new.</h2><p
-          data-t="discoverLead"
-        >
+        <h2>Discover something new.</h2><p>
           Featured apps, popular picks, weekly GitHub trends and recent releases
           make the catalog feel alive.
         </p>
       </div><MediaFrame {...media.feed} class="discover__main" /><div
         class="discover__lower"
       >
-        <p data-t="discoverNote">
+        <p>
           Kelowa builds editorial views from real app icons and adapts their
           colors to the content. Browse across categories and open-source
           projects.
@@ -57,9 +50,7 @@ const install =
     <section class="sources surface-section" id="sources">
       <div class="section-wrap">
         <div class="section-heading">
-          <h2 data-t="sourcesTitle">One store. All your sources.</h2><p
-            data-t="sourcesLead"
-          >
+          <h2>One store. All your sources.</h2><p>
             Kelowa brings compatible software sources together while each
             backend keeps its own capabilities.
           </p>
@@ -67,22 +58,24 @@ const install =
           <div>
             <span class="source-symbol">F</span><strong
               >Flatpak / Flathub</strong
-            ><small data-t="sourceFlatpak">Discover · install · update</small>
+            ><small>Discover · install · update</small>
           </div><div>
             <span class="source-symbol">A</span><strong>AppImage</strong><small
-              data-t="sourceAppimage">Discover · desktop integration</small>
+              >Discover · desktop integration</small
+            >
           </div><div>
             <span class="source-symbol">↗</span><strong>GitHub Releases</strong
-            ><small data-t="sourceGithub">Projects · compatible assets</small>
+            ><small>Projects · compatible assets</small>
           </div><div>
             <span class="source-symbol">$</span><strong
               >APT · Pacman · DNF · Zypper</strong
-            ><small data-t="sourceNative">Native package backends</small>
+            ><small>Native package backends</small>
           </div><div>
             <span class="source-symbol">◎</span><strong>AUR</strong><small
-              data-t="sourceAur">Browse and inspect only</small>
+              >Browse and inspect only</small
+            >
           </div>
-        </div><p class="section-footnote" data-t="sourcesNote">
+        </div><p class="section-footnote">
           Kelowa is a unified interface over compatible backends. It does not
           replace your system package manager.
         </p>
@@ -94,12 +87,7 @@ const install =
         aria-labelledby="details-title"
       >
         <div class="editorial__copy">
-          <p class="eyebrow" data-t="detailsEyebrow">Application details</p><h2
-            id="details-title"
-            data-t="detailsTitle"
-          >
-            Know what you’re installing.
-          </h2><p data-t="detailsLead">
+          <h2 id="details-title">Know what you’re installing.</h2><p>
             Read the description, inspect screenshots and check the source
             before choosing an available install action.
           </p>
@@ -111,9 +99,7 @@ const install =
       >
         <div class="section-wrap">
           <div class="section-heading">
-            <h2 id="releases-title" data-t="releasesTitle">
-              Beyond the usual repositories.
-            </h2><p data-t="releasesLead">
+            <h2 id="releases-title">Beyond the usual repositories.</h2><p>
               Discover GitHub projects, inspect their releases and choose
               compatible assets for your system.
             </p>
@@ -127,13 +113,10 @@ const install =
               type="button"
               class="is-active"
               aria-pressed="true"
-              data-preview="search"
-              data-t="releaseSearch">Search</button
-            ><button
-              type="button"
-              aria-pressed="false"
-              data-preview="details"
-              data-t="releaseDetails">Release details</button>
+              data-preview="search">Search</button
+            ><button type="button" aria-pressed="false" data-preview="details"
+              >Release details</button
+            >
           </div><div class="preview-stack" data-stack="releases">
             <div class="preview-panel is-active" data-panel="search">
               <MediaFrame {...media.releaseSearch} />
@@ -144,7 +127,7 @@ const install =
             >
               <MediaFrame {...media.releaseDetails} />
             </div>
-          </div><p class="section-footnote" data-t="releasesNote">
+          </div><p class="section-footnote">
             Installation depends on the asset format and the backend available
             on your distribution.
           </p>
@@ -155,16 +138,11 @@ const install =
         aria-labelledby="local-title"
       >
         <MediaFrame {...media.installation} /><div class="editorial__copy">
-          <p class="eyebrow">AppImage · Flatpak · DEB · RPM · Pacman</p><h2
-            id="local-title"
-            data-t="localTitle"
-          >
-            Your downloads, ready to install.
-          </h2><p data-t="localLead">
+          <h2 id="local-title">Your downloads, ready to install.</h2><p>
             Discover AppImages, integrate them with your desktop or open a local
-            package from your file manager. Kelowa confirms the file and selects
-            a compatible backend.
-          </p><p class="fine-print" data-t="localNote">
+            package from your file manager. Kelowa confirms AppImage, Flatpak,
+            DEB, RPM or Pacman files and selects a compatible backend.
+          </p><p class="fine-print">
             Available formats depend on your distribution and installed
             backends.
           </p>
@@ -176,16 +154,13 @@ const install =
       >
         <div class="section-wrap">
           <div class="section-heading">
-            <h2 id="installation-title" data-t="installationTitle">
-              From discovery to installation.
-            </h2><p data-t="installationLead">
+            <h2 id="installation-title">From discovery to installation.</h2><p>
               Follow progress, review the queue and history, confirm
               cancellation where needed, retry compatible actions and inspect
               errors.
             </p>
           </div><MediaFrame {...media.installation} /><p
             class="section-footnote"
-            data-t="installationNote"
           >
             “Close when done” waits for the queue to finish and keeps Kelowa
             open if an operation fails.
@@ -197,15 +172,10 @@ const install =
         aria-labelledby="updates-title"
       >
         <div class="editorial__copy">
-          <p class="eyebrow" data-t="updatesEyebrow">Updates</p><h2
-            id="updates-title"
-            data-t="updatesTitle"
-          >
-            All your software, up to date.
-          </h2><p data-t="updatesLead">
+          <h2 id="updates-title">All your software, up to date.</h2><p>
             Review compatible app and system updates across supported backends.
             Kelowa can also update its own user-owned native installation.
-          </p><p class="fine-print" data-t="updatesNote">
+          </p><p class="fine-print">
             Package-manager installations of Kelowa must be updated through that
             package manager.
           </p>
@@ -220,9 +190,7 @@ const install =
     >
       <div class="section-wrap">
         <div class="section-heading">
-          <h2 data-t="customTitle">Your desktop. Your style.</h2><p
-            data-t="customLead"
-          >
+          <h2>Your desktop. Your style.</h2><p>
             Choose light, dark or system theme; set an accent, sidebar size and
             interface density.
           </p>
@@ -236,13 +204,10 @@ const install =
             type="button"
             class="is-active"
             aria-pressed="true"
-            data-preview="light"
-            data-t="light">Light</button
-          ><button
-            type="button"
-            aria-pressed="false"
-            data-preview="dark"
-            data-t="dark">Dark</button>
+            data-preview="light">Light</button
+          ><button type="button" aria-pressed="false" data-preview="dark"
+            >Dark</button
+          >
         </div><div class="preview-stack" data-stack="theme">
           <div class="preview-panel is-active" data-panel="light">
             <MediaFrame {...media.light} />
@@ -250,7 +215,7 @@ const install =
             <MediaFrame {...media.dark} />
           </div>
         </div><div class="customization__detail">
-          <p data-t="customNote">
+          <p>
             Window opacity and background blur are available when your
             compositor supports them.
           </p><MediaFrame {...media.appearance} />
@@ -259,9 +224,7 @@ const install =
     </section>
     <section class="compatibility section-wrap section-pad" id="compatibility">
       <div class="section-heading">
-        <h2 data-t="compatTitle">One store. Many distributions.</h2><p
-          data-t="compatLead"
-        >
+        <h2>One store. Many distributions.</h2><p>
           Linux x86-64 on Wayland or X11, with a working Vulkan graphics stack.
         </p>
       </div><div class="compat-table">
@@ -270,7 +233,7 @@ const install =
         </div><div><strong>Fedora</strong><span>DNF</span></div><div>
           <strong>openSUSE</strong><span>Zypper</span>
         </div>
-      </div><p class="section-footnote" data-t="compatNote">
+      </div><p class="section-footnote">
         AUR is available for exploration and build-file inspection only. Kelowa
         is in early development; support varies by distribution, desktop and
         backend. The native binary needs glibc, libxcb, libxkbcommon and
@@ -280,171 +243,145 @@ const install =
     <section class="download surface-section section-pad" id="download">
       <div class="section-wrap download__layout">
         <div>
-          <p class="eyebrow" data-t="downloadEyebrow">Install Kelowa</p><h2
-            data-t="downloadTitle"
-          >
-            Start with one command.
-          </h2><p data-t="downloadLead">
+          <h2>Start with one command.</h2><p>
             The official installer checks the release archive and installs
             Kelowa in your home directory. Installing Kelowa itself needs no
             sudo.
           </p><div class="download__links">
-            <a
-              href="https://github.com/antwny/kelowa/blob/main/docs/INSTALL.md"
-              data-t="guide">Installation guide ↗</a
-            ><a
-              href="https://github.com/antwny/kelowa/blob/main/install.sh"
-              data-t="installerCode">Installer source ↗</a>
+            <a href="https://github.com/antwny/kelowa/blob/main/docs/INSTALL.md"
+              >Installation guide ↗</a
+            ><a href="https://github.com/antwny/kelowa/blob/main/install.sh"
+              >Installer source ↗</a
+            >
           </div>
         </div><div>
           <div class="terminal">
-            <span class="terminal__label" data-t="terminalLabel">Terminal</span
-            ><code>{install}</code><button
+            <span class="terminal__label">Terminal</span><code>{install}</code
+            ><button
               type="button"
               data-copy={install}
-              aria-label="Copy installation command"
-              data-t="copy">Copy</button>
+              aria-label="Copy installation command">Copy</button
+            >
           </div><p class="copy-status" aria-live="polite" data-copy-status>
-          </p><p class="fine-print" data-t="downloadRequirements">
+          </p><p class="fine-print">
             Linux x86-64 · Wayland or X11 · Vulkan · required system libraries.
             Installing other software through system package managers may
             require administrator authorization.
           </p><a
             class="manual-link"
             href="https://github.com/antwny/kelowa/releases/latest"
-            data-t="manualDownload"
-            >Manual download: latest stable tar.gz and SHA-256 ↗</a>
+            >Manual download: latest stable tar.gz and SHA-256 ↗</a
+          >
         </div>
       </div>
     </section>
     <section class="commands section-wrap section-pad">
       <div class="section-heading">
-        <h2 data-t="commandsTitle">Common Kelowa commands.</h2><p
-          data-t="commandsLead"
-        >
+        <h2>Common Kelowa commands.</h2><p>
           Manage your user-owned native installation from a terminal.
         </p>
       </div><div class="command-list">
         <div>
-          <code>kelowa --version</code><span data-t="commandVersion"
-            >Show the installed version.</span
+          <code>kelowa --version</code><span>Show the installed version.</span
           ><button
             type="button"
             data-copy="kelowa --version"
-            aria-label="Copy kelowa --version"
-            data-t="copy">Copy</button>
+            aria-label="Copy kelowa --version">Copy</button
+          >
         </div><div>
-          <code>kelowa --update</code><span data-t="commandUpdate"
+          <code>kelowa --update</code><span
             >Check and install the latest stable native release.</span
           ><button
             type="button"
             data-copy="kelowa --update"
-            aria-label="Copy kelowa --update"
-            data-t="copy">Copy</button>
+            aria-label="Copy kelowa --update">Copy</button
+          >
         </div><div>
-          <code>kelowa --uninstall</code><span data-t="commandUninstall"
+          <code>kelowa --uninstall</code><span
             >Remove the user installation; keep settings and downloads.</span
           ><button
             type="button"
             data-copy="kelowa --uninstall"
-            aria-label="Copy kelowa --uninstall"
-            data-t="copy">Copy</button>
+            aria-label="Copy kelowa --uninstall">Copy</button
+          >
         </div>
       </div><p class="copy-status" aria-live="polite" data-copy-status></p>
     </section>
     <section class="faq section-wrap section-pad" id="faq">
       <div class="section-heading">
-        <h2 data-t="faqTitle">Common questions.</h2><p data-t="faqLead">
+        <h2>Common questions.</h2><p>
           A few practical answers about sources, installation and compatibility.
         </p>
       </div><div class="faq__list">
         <details>
-          <summary data-t="qWhat">What is Kelowa?</summary><p data-t="aWhat">
+          <summary>What is Kelowa?</summary><p>
             A native Linux desktop app store built with Rust and GPUI for
             discovering, installing and managing software from supported
             sources.
           </p>
         </details>
         <details>
-          <summary data-t="qDistros"
-            >Which Linux distributions are supported?</summary
-          ><p data-t="aDistros">
+          <summary>Which Linux distributions are supported?</summary><p>
             Kelowa has backends for Arch/CachyOS, Ubuntu/Debian, Fedora and
             openSUSE. Support varies with your system and is still in early
             development.
           </p>
         </details>
         <details>
-          <summary data-t="qReplace"
-            >Does Kelowa replace my package manager?</summary
-          ><p data-t="aReplace">
+          <summary>Does Kelowa replace my package manager?</summary><p>
             No. It provides a unified interface over compatible package
             backends.
           </p>
         </details>
         <details>
-          <summary data-t="qGithub"
-            >Can Kelowa install apps from GitHub Releases?</summary
-          ><p data-t="aGithub">
+          <summary>Can Kelowa install apps from GitHub Releases?</summary><p>
             It can discover releases and install compatible assets when their
             format and your backend allow it. Not every release asset is
             installable.
           </p>
         </details>
         <details>
-          <summary data-t="qAppimage">Does Kelowa support AppImage?</summary><p
-            data-t="aAppimage"
-          >
+          <summary>Does Kelowa support AppImage?</summary><p>
             Yes. Kelowa can discover and install AppImages with desktop
             integration. Kelowa itself is currently released as a tar.gz
             archive.
           </p>
         </details>
         <details>
-          <summary data-t="qLocal">Can I install local packages?</summary><p
-            data-t="aLocal"
-          >
+          <summary>Can I install local packages?</summary><p>
             You can open AppImage, Flatpak, DEB, RPM and Pacman files.
             Installation depends on your distribution and available backend.
           </p>
         </details>
         <details>
-          <summary data-t="qAur">Does Kelowa support AUR installation?</summary
-          ><p data-t="aAur">
+          <summary>Does Kelowa support AUR installation?</summary><p>
             Not in the current stable release. AUR is available for discovery
             and build-file inspection.
           </p>
         </details>
         <details>
-          <summary data-t="qSudo">Does Kelowa require sudo?</summary><p
-            data-t="aSudo"
-          >
+          <summary>Does Kelowa require sudo?</summary><p>
             Installing Kelowa in your home directory does not. Installing
             software through system package managers may require administrator
             authorization.
           </p>
         </details>
         <details>
-          <summary data-t="qUpdate">How do I update Kelowa?</summary><p
-            data-t="aUpdate"
-          >
+          <summary>How do I update Kelowa?</summary><p>
             Use the app's native update path or kelowa --update for a user-owned
             native installation. Package-manager installs must use their package
             manager.
           </p>
         </details>
         <details>
-          <summary data-t="qBlur"
-            >Why are blur and opacity unavailable on my desktop?</summary
-          ><p data-t="aBlur">
+          <summary>Why are blur and opacity unavailable on my desktop?</summary
+          ><p>
             Those window effects depend on compositor support. Kelowa disables
             options when support cannot be detected reliably.
           </p>
         </details>
         <details>
-          <summary data-t="qFree">Is Kelowa free and open source?</summary><p
-            data-t="aFree"
-          >
+          <summary>Is Kelowa free and open source?</summary><p>
             Yes. The source is public on GitHub under GPL-3.0-or-later.
           </p>
         </details>
