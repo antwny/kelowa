@@ -1,83 +1,35 @@
 ---
-import { existsSync } from 'node:fs';
-import path from 'node:path';
-
-interface Props {
-  id: string;
-  src?: string;
-  srcEn?: string;
-  kind: 'image' | 'video';
-  alt: string;
-  poster?: string;
-  webm?: string;
-  ratio?: string;
-  eager?: boolean;
-  controls?: boolean;
-  class?: string;
-}
-
-const { id, src, srcEn, kind, alt, poster, webm, eager = false, controls = false, class: className = '', ratio = '16:9' } = Astro.props;
+import type { MediaAsset } from "../config/media";
+type Props = MediaAsset & { eager?: boolean; class?: string };
+const {
+  id,
+  src,
+  srcEs,
+  width,
+  height,
+  alt,
+  eager = false,
+  class: className = "",
+} = Astro.props;
 const base = import.meta.env.BASE_URL;
-const publicDir = path.join(process.cwd(), 'public');
-const resolve = (asset?: string) => asset && existsSync(path.join(publicDir, asset.replace(/^\//, ''))) ? `${base}${asset.replace(/^\//, '')}` : undefined;
-const resolvedSrc = resolve(srcEn || src);
-const resolvedSrcEs = resolve(src);
-const resolvedWebm = resolve(webm);
-const resolvedPoster = resolve(poster);
+const url = (file: string) => `${base}${file.replace(/^\//, "")}`;
 ---
 
 <figure
-  class:list={['media-frame', className]}
-  style={`--media-ratio:${ratio.replace(':', ' / ')}`}
+  class:list={["media-frame", className]}
   data-media-frame
   data-media-id={id}
-  data-media-kind={kind}
-  data-media-src-en={resolvedSrc}
-  data-media-src-es={resolvedSrcEs}
+  data-media-src-en={url(src)}
+  data-media-src-es={url(srcEs || src)}
 >
-  <div class="media-frame__viewport">
-    {kind === 'image' && resolvedSrc && (
-      <img
-        class="media-frame__asset"
-        src={resolvedSrc}
-        alt={alt}
-        loading={eager ? 'eager' : 'lazy'}
-        fetchpriority={eager ? 'high' : 'auto'}
-        data-media-asset
-      />
-    )}
-    {kind === 'video' && (resolvedSrc || resolvedWebm) && (
-      <video
-        class="media-frame__asset"
-        poster={resolvedPoster}
-        controls={controls}
-        playsinline
-        preload={eager ? 'metadata' : 'none'}
-        aria-label={alt}
-        data-media-asset
-      >
-        {resolvedWebm && <source src={resolvedWebm} type="video/webm" />}
-        {resolvedSrc && <source src={resolvedSrc} type="video/mp4" />}
-      </video>
-    )}
-  </div>
+  <img
+    src={url(src)}
+    width={width}
+    height={height}
+    alt={alt}
+    loading={eager ? "eager" : "lazy"}
+    fetchpriority={eager ? "high" : "auto"}
+    decoding="async"
+    data-media-asset
+  />
 </figure>
-
-<script>
-  document.querySelectorAll<HTMLImageElement | HTMLVideoElement>('[data-media-asset]').forEach((asset) => {
-    const frame = asset.closest<HTMLElement>('[data-media-frame]');
-    const showAsset = () => {
-      if (asset instanceof HTMLImageElement && frame) {
-        frame.style.aspectRatio = `${asset.naturalWidth} / ${asset.naturalHeight}`;
-      }
-      frame?.classList.add('media-frame--ready');
-    };
-    asset.addEventListener('error', () => frame?.classList.remove('media-frame--ready'));
-    if (asset instanceof HTMLImageElement) {
-      if (asset.complete && asset.naturalWidth > 0) showAsset();
-      asset.addEventListener('load', showAsset);
-    } else {
-      asset.addEventListener('loadeddata', showAsset, { once: true });
-    }
-  });
-</script>

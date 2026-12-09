@@ -1,0 +1,29 @@
+---
+const base = import.meta.env.BASE_URL;
+---
+
+<section
+  class="showcase section-dark"
+  id="showcase"
+  aria-labelledby="showcase-title"
+>
+  <div class="section-wrap">
+    <div class="section-heading">
+      <h2 id="showcase-title" data-t="showcaseTitle">Kelowa, in motion.</h2><p
+        data-t="showcaseLead"
+      >
+        A real look at the desktop app.
+      </p>
+    </div>
+    <div class="showcase__frame">
+      <video
+        src={`${base}media/videos/kelowa-showcase.webm`}
+        poster={`${base}media/posters/showcase-poster.webp`}
+        controls
+        playsinline
+        preload="none"
+        aria-label="Kelowa desktop showcase"
+        data-video></video>
+    </div>
+  </div>
+</section>

@@ -8,7 +8,7 @@ Kelowa is an early-development Linux desktop app store built with Rust and GPUI.
 
 The site treats software discovery like a carefully edited catalog: a large, tangible desktop canvas leads; narrow editorial captions explain what that canvas represents; source names form a continuous index rather than a grid of sales cards. The orange mark’s three cuts become a small navigation motif and occasional alignment cue. Product media is the visual subject. Until real captures arrive, abstract placeholders are clearly labeled and maintain the exact media aspect ratio.
 
-This direction keeps the asymmetry and strong product demonstration found in modern software sites, while avoiding their repeated centered hero, fake browser chrome, feature-card grids and generic glow effects. The references informed pacing, hierarchy, and image-to-copy balance only; the layout and graphic motif are specific to Kelowa.
+The current website uses Aura's editorial rhythm and material system: a 1280 px content width, Inter, a 72 px sticky translucent navigation, neutral light and charcoal surfaces, restrained motion and large real product media. Kelowa keeps its orange mark and its own discovery-led composition. The hero pairs the message with a real Discover capture; the video is an immersive dark section. Software sources appear as an index, while features alternate between wide media and short explanatory copy.
 
 ## Tokens
 
@@ -25,14 +25,14 @@ Inter is served locally from the repository’s bundled font files so the site a
 
 ## Layout concept
 
-Desktop navigation stays in a compact, ruled top band. The hero title is left aligned on a narrow column; the install command sits beside its supporting requirements. A wide 16:9 media field spans beneath both, giving the product a deliberate stage. Sections alternate between full-width visual canvases and left copy/right media editorial splits. The sources row is a single indexed strip with varied marks, not eight cards. Customization uses an interactive theme switch over a shared media frame. On mobile, all two-column sections become one column and horizontal overflow is clipped at its source.
+Desktop navigation stays in a compact, ruled top band. The hero title is left aligned and Discover is visible beside it in the first viewport. Sections alternate between wide visual canvases and editorial splits. The sources row is an indexed strip, not a card grid. Customization and GitHub Releases use segmented controls over equal-ratio media. On mobile, two-column sections stack. Each screenshot keeps its intrinsic aspect ratio and uses one CSS radius and shadow; the originals remain untouched.
 
 ```text
 ┌ brand ───────────── features / download / github ─ language / theme ┐
-│ One store.              install command                            │
-│ Beyond distributions.   Linux requirements                         │
+│ One store.              real Discover screenshot                    │
+│ Beyond distributions.                                               │
 ├─────────────────────────────────────────────────────────────────────┤
-│                     PRODUCT MEDIA 16:9                              │
+│                 PRODUCT VIDEO ON DARK STAGE                         │
 ├─────────── source index: Flatpak · AppImage · GitHub · native ──────┤
 │ copy       [wide media]                                             │
 │ [wide media]       copy                                             │
@@ -43,7 +43,11 @@ Desktop navigation stays in a compact, ruled top band. The hero title is left al
 
 ## Motion and interaction
 
-One restrained entrance reveals the hero media. Scroll reveals are small opacity changes only and are disabled for reduced-motion preferences. Buttons give short press/hover feedback. Theme and language persist locally. Media frames keep their aspect ratio through loading and show their abstract, accessible placeholder whenever the configured file is unavailable. Theme previews switch with a short crossfade.
+Buttons give short press and hover feedback. Theme and language persist locally. Screenshot previews crossfade in a shared grid cell without changing their dimensions. Native video controls remain functional and the video pauses when it leaves the viewport. Reduced-motion preferences disable transitions. All media paths are resolved with Astro's base URL.
+
+## Local development
+
+From `web/`, run `npm install`, then `npm run dev`. Astro serves the site under `/kelowa/`. Validate with `npm run build`, `npm run preview` and `npm run check:links`. GitHub Pages publishes the static `web/dist` output through the existing workflow. The published screenshot and video assets are stored in `web/public/media/`; `src/config/media.ts` records their intrinsic dimensions and localized variants.
 
 ## Self-review against the brief
 
