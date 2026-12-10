@@ -7,4 +7,6 @@
 /web/dist
 /web/node_modules
 /web/.astro
+/web/.openidea/
+/.agents/
 /packaging/out

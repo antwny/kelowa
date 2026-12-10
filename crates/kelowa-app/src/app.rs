@@ -402,11 +402,13 @@ pub struct KelowaApp {
 
     pub(crate) installed: Vec<InstalledApp>,
     pub(crate) updates: Vec<Update>,
+    pub(crate) updates_stale: bool,
     pub(crate) system_packages: Vec<InstalledApp>,
     pub(crate) system_packages_loaded: bool,
     pub(crate) show_system_packages: bool,
     pub(crate) installed_sort: ListSort,
     pub(crate) installed_grid: bool,
+    pub(crate) installed_limit: usize,
     pub(crate) hovered_card: Option<String>,
     pub(crate) downloads_sort: ListSort,
     pub(crate) system: Option<SystemInfo>,
@@ -440,6 +442,7 @@ pub struct KelowaApp {
     pub(crate) search_query: String,
     search_origin: Page,
     pub(crate) search_results: Vec<AppEntry>,
+    pub(crate) search_local_loading: bool,
     pub(crate) search_local_error: Option<String>,
     pub(crate) search_github_results: Vec<Repo>,
     pub(crate) search_github_error: Option<String>,
@@ -685,11 +688,13 @@ impl KelowaApp {
 
             installed: Vec::new(),
             updates: Vec::new(),
+            updates_stale: false,
             system_packages: Vec::new(),
             system_packages_loaded: false,
             show_system_packages: false,
             installed_sort: ListSort::Recent,
             installed_grid: false,
+            installed_limit: 100,
             hovered_card: None,
             downloads_sort: ListSort::Recent,
             system: None,
@@ -721,6 +726,7 @@ impl KelowaApp {
             search_query: String::new(),
             search_origin: Page::Discover,
             search_results: Vec::new(),
+            search_local_loading: false,
             search_local_error: None,
             search_github_results: Vec::new(),
             search_github_error: None,
@@ -942,7 +948,7 @@ impl KelowaApp {
                     })
                     .await;
                 let _ = tx.send(AppEvent::Installed(installed)).await;
-                let _ = tx.send(AppEvent::Updates(updates)).await;
+                let _ = tx.send(AppEvent::Updates(updates, true)).await;
             }
         });
         cx.notify();
@@ -1083,6 +1089,7 @@ impl KelowaApp {
                 results,
             } => {
                 if generation == self.search_generation {
+                    self.search_local_loading = false;
                     match results {
                         Ok(results) => {
                             self.search_local_error = None;
@@ -1168,8 +1175,9 @@ impl KelowaApp {
                 self.system_packages = list;
                 self.system_packages_loaded = true;
             }
-            AppEvent::Updates(list) => {
+            AppEvent::Updates(list, stale) => {
                 self.updates = list;
+                self.updates_stale = stale;
             }
             AppEvent::System(info) => {
                 self.system = Some(*info);
@@ -2088,6 +2096,7 @@ impl KelowaApp {
         let trimmed = query.trim().to_string();
         if trimmed.chars().count() < 2 {
             self.search_results.clear();
+            self.search_local_loading = false;
             self.search_local_error = None;
             self.search_github_results.clear();
             self.search_github_error = None;
@@ -2108,6 +2117,9 @@ impl KelowaApp {
         }
         let generation = self.services.next_generation();
         self.search_generation = generation;
+        self.search_results.clear();
+        self.search_local_loading = true;
+        self.apt_results.clear();
         self.search_github_results.clear();
         self.search_local_error = None;
         self.search_github_error = None;
@@ -2619,6 +2631,7 @@ impl KelowaApp {
         div()
             .h_flex()
             .h(px(44.))
+            .items_center()
             .flex_shrink_0()
             .px(px(14.))
             .gap_4()
@@ -2627,6 +2640,8 @@ impl KelowaApp {
                 bar.child(
                     div()
                         .v_flex()
+                        .relative()
+                        .top(px(5.))
                         .w(px(170.))
                         .flex_shrink_0()
                         .gap(px(2.))
@@ -2643,6 +2658,8 @@ impl KelowaApp {
             .child(
                 div()
                     .h_flex()
+                    .relative()
+                    .top(px(5.))
                     .flex_1()
                     .min_w(px(0.))
                     .justify_end()
@@ -3264,10 +3281,10 @@ impl KelowaApp {
                 if entry.backend == Backend::GitHub || homepage.contains("github.com/") {
                     IconName::Github
                 } else {
-                    IconName::ExternalLink
+                    IconName::Globe
                 };
             actions = actions.child(
-                ui::icon_button("detail-homepage", project_icon)
+                ui::icon_button_sized("detail-homepage", project_icon, 22.)
                     .aria_label(ui::tr("Project website"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = this.services.open_url(homepage.clone()) {

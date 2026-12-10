@@ -141,9 +141,9 @@ pub fn outline() -> Hsla {
 /// Slightly stronger outline for application tiles in the light theme.
 pub fn app_card_outline() -> Hsla {
     if PALETTE.get().light {
-        alpha(0x22252D, 0.10)
+        alpha(0x22252D, 0.14)
     } else {
-        alpha(0xFFFFFF, 0.06)
+        alpha(0xFFFFFF, 0.12)
     }
 }
 
@@ -360,6 +360,10 @@ pub fn install(cx: &mut App, accent_hex: &str, mode: ThemeMode) {
 pub fn accent_color(cx: &App) -> Hsla {
     use gpui_kit::component::ActiveTheme as _;
     cx.theme().primary
+}
+
+pub fn current_accent_hex() -> u32 {
+    PALETTE.get().accent
 }
 
 pub fn is_dark(cx: &App) -> bool {

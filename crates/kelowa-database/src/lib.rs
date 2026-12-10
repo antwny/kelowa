@@ -11,7 +11,7 @@ use kelowa_core::Result;
 use kelowa_core::model::{AppEntry, Backend, IconRef, InstalledApp, Update};
 use rusqlite::{Connection, OptionalExtension, params};
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 #[derive(Clone)]
 pub struct Database {
@@ -59,7 +59,7 @@ impl Database {
     }
 
     fn migrate(&self) -> Result<()> {
-        let conn = self.lock();
+        let mut conn = self.lock();
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(db_err)?;
@@ -183,6 +183,37 @@ impl Database {
             )
             .map_err(db_err)?;
         }
+        if version < 7 {
+            let tx = conn.transaction().map_err(db_err)?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS catalog_categories (
+                category TEXT NOT NULL, key TEXT NOT NULL, backend TEXT NOT NULL,
+                PRIMARY KEY(category, key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_catalog_categories_backend ON catalog_categories(backend);")
+                .map_err(db_err)?;
+            let existing = {
+                let mut stmt = tx
+                    .prepare("SELECT key, backend, categories FROM catalog")
+                    .map_err(db_err)?;
+                stmt.query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(db_err)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(db_err)?
+            };
+            for (key, backend, categories) in existing {
+                for category in categories.split(',').filter(|value| !value.is_empty()) {
+                    tx.execute("INSERT OR IGNORE INTO catalog_categories(category, key, backend) VALUES (?1, ?2, ?3)", params![category, key, backend]).map_err(db_err)?;
+                }
+            }
+            tx.pragma_update(None, "user_version", 7).map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+        }
         let interrupted = {
             let mut stmt = conn.prepare(
                 "SELECT id, owner_pid FROM downloads WHERE status IN ('downloading', 'installing')",
@@ -241,6 +272,11 @@ impl Database {
             params![backend.id()],
         )
         .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM catalog_categories WHERE backend = ?1",
+            params![backend.id()],
+        )
+        .map_err(db_err)?;
         {
             let mut stmt = tx
                 .prepare(
@@ -264,6 +300,9 @@ impl Database {
                     data,
                 ])
                 .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
+                for category in &entry.categories {
+                    tx.execute("INSERT OR IGNORE INTO catalog_categories(category, key, backend) VALUES (?1, ?2, ?3)", params![category, entry.key, backend.id()]).map_err(db_err)?;
+                }
             }
         }
         tx.commit()
@@ -362,12 +401,11 @@ impl Database {
         let conn = self.lock();
         let mut stmt = conn
             .prepare(
-                "SELECT data FROM catalog WHERE categories LIKE ?1 ORDER BY name_lower LIMIT ?2",
+                "SELECT catalog.data FROM catalog JOIN catalog_categories cc ON cc.key = catalog.key WHERE cc.category = ?1 ORDER BY catalog.name_lower LIMIT ?2",
             )
             .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
-        let pattern = format!("%{}%", escape_like(category));
         let rows = stmt
-            .query_map(params![pattern, limit as i64], |row| {
+            .query_map(params![category, limit as i64], |row| {
                 row.get::<_, String>(0)
             })
             .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
@@ -403,22 +441,15 @@ impl Database {
     pub fn categories(&self) -> Result<Vec<(String, usize)>> {
         let conn = self.lock();
         let mut stmt = conn
-            .prepare("SELECT categories FROM catalog")
+            .prepare("SELECT category, COUNT(*) FROM catalog_categories GROUP BY category ORDER BY COUNT(*) DESC, category")
             .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
         let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+            })
             .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
-        let mut counts: std::collections::BTreeMap<String, usize> =
-            std::collections::BTreeMap::new();
-        for row in rows {
-            let joined = row.map_err(db_err)?;
-            for category in joined.split(',').filter(|c| !c.is_empty()) {
-                *counts.entry(category.to_string()).or_default() += 1;
-            }
-        }
-        let mut out: Vec<(String, usize)> = counts.into_iter().collect();
-        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        Ok(out)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db_err)
     }
 
     pub fn entry(&self, key: &str) -> Result<Option<AppEntry>> {
@@ -823,6 +854,39 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "Firefox");
         assert_eq!(db.categories().unwrap(), vec![("Network".to_string(), 1)]);
+    }
+
+    #[test]
+    fn category_lookup_is_exact_and_replacement_removes_old_memberships() {
+        let db = Database::open_memory().unwrap();
+        let mut game = sample();
+        game.categories = vec!["Game".into()];
+        let mut games = AppEntry::new(Backend::Flatpak, "example.games", "example.games", "Games");
+        games.categories = vec!["Games".into()];
+        db.replace_backend_catalog(Backend::Flatpak, &[game, games])
+            .unwrap();
+        assert_eq!(db.by_category("Game", 10).unwrap().len(), 1);
+        assert_eq!(db.by_category("Games", 10).unwrap().len(), 1);
+        db.replace_backend_catalog(Backend::Flatpak, &[]).unwrap();
+        assert!(db.categories().unwrap().is_empty());
+    }
+
+    #[test]
+    fn migrates_existing_category_memberships() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        {
+            let db = Database::open(file.path()).unwrap();
+            let mut entry = sample();
+            entry.categories = vec!["Game".into(), "Graphics".into()];
+            db.replace_backend_catalog(Backend::Flatpak, &[entry])
+                .unwrap();
+            db.lock()
+                .execute_batch("DROP TABLE catalog_categories; PRAGMA user_version = 6;")
+                .unwrap();
+        }
+        let db = Database::open(file.path()).unwrap();
+        let categories = db.categories().unwrap();
+        assert_eq!(categories, vec![("Game".into(), 1), ("Graphics".into(), 1)]);
     }
 
     #[test]

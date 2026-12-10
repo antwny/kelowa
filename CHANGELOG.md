@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — 2026-12-09
+
+- Refine navigation, header spacing, featured banner and app cards across light and dark themes.
+- Add an Installed grid with incremental loading and clearer app actions and icons.
+- Improve search loading and context, update freshness and package manager detection.
+- Correct GitHub release installation names and optimize catalog category queries.
+
 ## 0.4.1 — 2026-12-06
 
 - Cancela el grupo de procesos completo de una operación (pkexec y el gestor de paquetes) y espera a que termine, en lugar de dejar el comando privilegiado huérfano.

@@ -31,6 +31,7 @@ pub fn tr(text: &str) -> String {
         "Refresh catalog" => "Actualizar catálogo", "Clear downloads" => "Borrar descargas",
         "Clear search" => "Limpiar búsqueda", "Refresh catalog and installed packages" => "Actualizar catálogo y paquetes instalados",
         "Cancel queued installation" => "Cancelar instalación en cola",
+        "Searching Flatpak applications" => "Buscando aplicaciones Flatpak",
         "Open downloads folder" => "Abrir carpeta de descargas", "Delete all downloads" => "Borrar todas las descargas", "Delete" => "Borrar", "Remove record" => "Quitar registro",
         "Install local file" => "Instalar archivo local", "Choose packages" => "Elegir paquetes", "Show in folder" => "Mostrar en carpeta", "Delete file" => "Borrar archivo",
         "Install a local package or download a release to see it here." => "Instala un paquete local o descarga una versión para verla aquí.",
@@ -206,8 +207,15 @@ pub fn icon(name: IconName, size: f32, tint: Hsla) -> Icon {
 }
 
 pub fn icon_button(id: impl Into<ElementId>, name: IconName) -> Stateful<Div> {
+    icon_button_sized(id, name, 15.)
+}
+
+pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, size: f32) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .tab_index(0)
+        .aria_label(format!("{name:?}"))
         .size(px(36.))
         .flex_shrink_0()
         .flex()
@@ -217,9 +225,9 @@ pub fn icon_button(id: impl Into<ElementId>, name: IconName) -> Stateful<Div> {
         .cursor_pointer()
         .text_color(color(TEXT_MUTED))
         .hover(|style| style.bg(alpha(0xFFFFFF, 0.06)).text_color(color(TEXT)))
-        .active(|style| style.bg(alpha(0xFFFFFF, 0.12)))
+        .active(|style| style.bg(alpha(0xFFFFFF, 0.12)).size(px(35.)))
         .focus(|style| style.border_1().border_color(color(ACCENT)))
-        .child(icon(name, 15., color(TEXT_MUTED)))
+        .child(icon(name, size, color(TEXT)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,9 +249,8 @@ pub fn button(
         Some(IconName::List)
     } else {
         match label.as_ref() {
-            "Install" | "Install local file" => Some(IconName::Download),
-            "Open" | "Open downloads folder" => Some(IconName::ExternalLink),
-            "Remove" | "Delete all downloads" => Some(IconName::Trash),
+            "Open" => Some(IconName::Play),
+            "Open downloads folder" => Some(IconName::FolderOpen),
             "All categories" => Some(IconName::ArrowLeft),
             "Search AUR" => Some(IconName::Search),
             "Rows" | "Filas" => Some(IconName::List),
@@ -252,14 +259,18 @@ pub fn button(
         }
     };
     let label = tr(label.as_ref());
+    let on_accent = crate::featured::contrast_text(kelowa_ui::theme::current_accent_hex());
     let icon_color = match tone {
-        ButtonTone::Primary => kelowa_ui::theme::ON_ACCENT,
+        ButtonTone::Primary => on_accent,
         ButtonTone::Danger => ERROR,
-        ButtonTone::Ghost => TEXT_MUTED,
+        ButtonTone::Ghost => TEXT,
         ButtonTone::Secondary => TEXT,
     };
     let base = div()
         .id(id)
+        .role(Role::Button)
+        .tab_index(0)
+        .aria_label(label.clone())
         .h(px(32.))
         .px(px(13.))
         .flex_shrink_0()
@@ -271,13 +282,22 @@ pub fn button(
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
+        .active(|style| style.h(px(31.)).px(px(11.)))
         .when_some(action_icon, |button, name| {
-            button.child(icon(name, 14., color(icon_color)))
+            button.child(icon(
+                name,
+                17.,
+                if matches!(tone, ButtonTone::Primary) {
+                    rgb(icon_color).into()
+                } else {
+                    color(icon_color)
+                },
+            ))
         });
     match tone {
         ButtonTone::Primary => base
             .bg(color(ACCENT))
-            .text_color(color(kelowa_ui::theme::ON_ACCENT))
+            .text_color(rgb(on_accent))
             .hover(|style| style.bg(kelowa_ui::theme::mix(ACCENT, 0xFFFFFF, 0.12)))
             .active(|style| style.bg(kelowa_ui::theme::mix(ACCENT, 0x000000, 0.12)))
             .child(label),
@@ -329,7 +349,6 @@ pub fn installed_tag() -> Div {
 pub fn app_card(
     entry: &AppEntry,
     icon_path: Option<PathBuf>,
-    installed: bool,
     selected: bool,
     hovered: bool,
     action: Option<AnyElement>,
@@ -341,11 +360,7 @@ pub fn app_card(
     } else {
         kelowa_ui::theme::card_surface()
     };
-    let border = if selected {
-        alpha(ACCENT, 0.45)
-    } else {
-        kelowa_ui::theme::app_card_outline()
-    };
+    let border = kelowa_ui::theme::app_card_outline();
     let card_icon = match icon_path {
         Some(path) => kelowa_ui::app_icon(Some(path), &entry.name, 62.),
         None if entry.backend == Backend::GitHub => div()
@@ -365,9 +380,10 @@ pub fn app_card(
         .v_flex()
         .w(px(CARD_WIDTH))
         .flex_shrink_0()
-        .min_h(px(178.))
-        .p(px(13.))
-        .gap_2()
+        .min_h(px(174.))
+        .p(px(15.))
+        .gap_3()
+        .items_center()
         .rounded(px(14.))
         .bg(background)
         .border_1()
@@ -382,86 +398,42 @@ pub fn app_card(
         })
         .on_click(on_click)
         .on_hover(on_hover)
+        .child(div().flex().justify_center().w_full().child(card_icon))
         .child(
-            div()
-                .h_flex()
-                .justify_between()
-                .items_start()
-                .w_full()
-                .child(card_icon)
-                .when(entry.backend == Backend::AppImage, |this| {
-                    this.child(backend_tag(Backend::AppImage))
-                })
-                .when(installed, |this| this.child(installed_tag())),
-        )
-        .child(
-            div()
-                .v_flex()
-                .gap_1()
-                .w_full()
-                .child(
-                    div()
-                        .w_full()
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(TEXT))
-                        .child(entry.name.clone()),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(30.))
-                        .overflow_hidden()
-                        .text_size(px(11.5))
-                        .line_height(px(15.))
-                        .text_color(color(TEXT_MUTED))
-                        .child(entry.summary.clone()),
-                ),
+            div().v_flex().gap_1().w_full().items_center().child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .text_center()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(TEXT))
+                    .child(entry.name.clone()),
+            ),
         )
         .when_some(entry.categories.first(), |card, category| {
             card.child(
                 div()
                     .truncate()
+                    .text_center()
                     .text_size(px(10.5))
                     .text_color(color(TEXT_MUTED))
                     .child(kelowa_catalog::flathub::category_label(category)),
             )
         })
-        .child(
-            div()
-                .h_flex()
-                .flex_wrap()
-                .gap_1()
-                .w_full()
-                .min_w(px(0.))
-                .child(backend_tag(entry.backend))
-                .when(entry.foss_license(), |row| {
-                    row.child(tag("FOSS", color(TEXT_MUTED), alpha(0xFFFFFF, 0.045)))
-                })
-                .when(!entry.version.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .truncate()
-                            .text_size(px(10.5))
-                            .text_color(color(TEXT_MUTED))
-                            .child(entry.version.clone()),
-                    )
-                }),
-        )
         .when_some(action, |card, action| card.child(action))
         .with_spring(
             format!("card-border-{}", entry.key),
             SpringAnimation::new(SpringConfig::new(280., 32., 1.))
-                .to(if hovered {
-                    1.0
-                } else if selected {
-                    0.55
-                } else {
-                    0.0
-                })
+                .to(if hovered { 1.0 } else { 0.0 })
                 .from(0.0),
-            |card, value| card.border_color(alpha(ACCENT, 0.15 + value * 0.85)),
+            move |card, value| {
+                if hovered {
+                    card.border_color(alpha(ACCENT, 0.15 + value * 0.85))
+                } else {
+                    card.border_color(kelowa_ui::theme::app_card_outline())
+                }
+            },
         )
         .into_any_element()
 }
@@ -544,6 +516,75 @@ pub fn app_row(
                 })
                 .child(actions),
         )
+}
+
+/// Compact installed-app card with metadata below the name.
+pub fn installed_card(
+    id: impl Into<ElementId>,
+    entry: &InstalledApp,
+    icon_path: Option<PathBuf>,
+    actions: impl IntoElement,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .v_flex()
+        .w(px(300.))
+        .min_h(px(160.))
+        .gap_2()
+        .p(px(14.))
+        .rounded(px(12.))
+        .bg(kelowa_ui::theme::card_surface())
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+        .child(
+            div()
+                .h_flex()
+                .gap_3()
+                .items_center()
+                .child(kelowa_ui::app_icon(icon_path, &entry.name, 48.))
+                .child(
+                    div()
+                        .v_flex()
+                        .min_w(px(0.))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color(TEXT))
+                                .child(entry.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.5))
+                                .text_color(color(TEXT_MUTED))
+                                .child(if entry.summary.is_empty() {
+                                    entry.package.clone()
+                                } else {
+                                    entry.summary.clone()
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .h_flex()
+                .gap_2()
+                .items_center()
+                .child(backend_tag(entry.backend))
+                .when_some(entry.scope.as_ref(), |row, scope| {
+                    row.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(color(TEXT_MUTED))
+                            .child(tr(scope)),
+                    )
+                }),
+        )
+        .child(div().flex_1())
+        .child(actions)
 }
 
 pub fn update_row(
@@ -820,4 +861,27 @@ pub fn loading(label: impl Into<SharedString>) -> Div {
         .text_color(color(TEXT_MUTED))
         .child(gpui_kit::component::spinner::Spinner::new())
         .child(label)
+}
+
+pub fn loading_cards(animate: bool) -> Div {
+    div()
+        .h_flex()
+        .flex_wrap()
+        .gap_3()
+        .children((0..3).map(|index| {
+            div()
+                .v_flex()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .w(px(CARD_WIDTH))
+                .h(px(174.))
+                .rounded(px(14.))
+                .bg(kelowa_ui::theme::card_surface())
+                .border_1()
+                .border_color(kelowa_ui::theme::app_card_outline())
+                .child(kelowa_ui::skeleton(52. + index as f32, 52., animate))
+                .child(kelowa_ui::skeleton(112. + index as f32, 12., animate))
+                .child(kelowa_ui::skeleton(76. + index as f32, 10., animate))
+        }))
 }

@@ -8,6 +8,12 @@
   <developer id="io.github.antwny"><name>antwny</name></developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.5.0" date="2026-12-09">
+      <description>
+        <p>Refresh navigation, app cards, featured content and the Installed grid.</p>
+        <p>Improve search feedback, update handling, package detection and GitHub release installation names.</p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-06">
       <description>
         <p>Fix updates from Kelowa 0.3.0 and improve the update error message.</p>

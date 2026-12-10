@@ -268,4 +268,22 @@ mod tests {
         assert_eq!(parsed["VERSION_ID"], "2026");
         assert_eq!(parsed.len(), 4);
     }
+
+    #[test]
+    fn selects_native_manager_from_distribution_family() {
+        for (id, like, expected) in [
+            ("ubuntu", "debian", Some(Backend::Apt)),
+            ("cachyos", "arch", Some(Backend::Pacman)),
+            ("fedora", "", Some(Backend::Dnf)),
+            ("opensuse-tumbleweed", "suse", Some(Backend::Zypper)),
+            ("unknown", "", None),
+        ] {
+            let system = SystemInfo {
+                distro_id: id.into(),
+                distro_like: like.into(),
+                ..Default::default()
+            };
+            assert_eq!(system.native_backend(), expected, "{id}");
+        }
+    }
 }

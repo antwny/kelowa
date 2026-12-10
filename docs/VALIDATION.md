@@ -2,7 +2,7 @@
 
 ## Comprobaciones automatizadas
 
-Entorno: Linux x86-64 y `Cargo.lock`. Para la revisión 0.4.0 se instaló el componente Clippy del toolchain local. Astro se compiló con Node 22.23.4 descargado en un directorio temporal.
+Entorno: Linux x86-64 (CachyOS, sesión COSMIC/Wayland) y `Cargo.lock`. La revisión local 0.5.0 ejecutó las comprobaciones disponibles en este equipo.
 
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`
@@ -11,15 +11,15 @@ Entorno: Linux x86-64 y `Cargo.lock`. Para la revisión 0.4.0 se instaló el com
 - `appstreamcli validate` y `desktop-file-validate` sobre los metadatos instalables.
 - `npm ci`, `npm run build` y `npm run check:links` en `web/`.
 
-Las pruebas incluyen respuestas HTTP locales para caché y límites de GitHub, migración desde SQLite v1, recuperación del historial interrumpido, búsqueda de subcadenas vía FTS y reemplazo del catálogo. Una prueba de SquashFS se omite si faltan `mksquashfs` y `unsquashfs`.
+Las pruebas incluyen respuestas HTTP locales para caché y límites de GitHub, migraciones SQLite, categorías exactas y reemplazo del catálogo, selección de familias de distro, recuperación del historial interrumpido y búsqueda FTS. Una prueba de SquashFS se omite si faltan `mksquashfs` y `unsquashfs`.
 
 ## Instalación local
 
-Se instaló el perfil release 0.4.0 en `~/.local`. `kelowa --version` devolvió `Kelowa 0.4.0` y el SHA-256 del binario instalado coincidió con `target/release/kelowa`. El arranque gráfico de esta versión sigue pendiente de inspección visual.
+La compilación release 0.4.1 se instala en `~/.local`. Tras cada instalación se comprueban `kelowa --version` y el SHA-256 frente a `target/release/kelowa`. La inspección visual de esta revisión sigue pendiente.
 
 ## Validación manual pendiente
 
-La captura de ventana no funcionó desde esta sesión Wayland mediante X11. Hace falta revisar la presentación visual en Wayland y X11, comprobar opacidad y desenfoque con ventanas compactas y amplias, y ejecutar transacciones reales de instalación en las distribuciones objetivo. Las pruebas de paquetes privilegiadas deben realizarse en máquinas virtuales desechables.
+La captura de ventana no funcionó desde esta sesión Wayland mediante X11. Hace falta revisar la presentación visual en Wayland y X11, comprobar opacidad y desenfoque con ventanas compactas y amplias, y ejecutar transacciones reales de instalación en las distribuciones objetivo. Las pruebas de paquetes privilegiadas deben realizarse en máquinas virtuales desechables; las pruebas unitarias de detección no sustituyen esas transacciones.
 
 Matriz breve para la ronda visual y funcional:
 

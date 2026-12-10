@@ -1,6 +1,7 @@
 //! Reusable visual building blocks for the Kelowa interface.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::StyledExt as _;
@@ -301,12 +302,22 @@ pub fn meta_row(label: impl Into<SharedString>, value: impl Into<SharedString>) 
 }
 
 /// A skeleton line used while real data loads.
-pub fn skeleton(width: f32, height: f32) -> Div {
-    div()
+pub fn skeleton(width: f32, height: f32, animate: bool) -> AnyElement {
+    let line = div()
         .w(px(width))
         .h(px(height))
         .rounded(px(height / 2.0))
-        .bg(alpha(0xFFFFFF, 0.05))
+        .bg(alpha(TEXT_MUTED, 0.20));
+    if animate {
+        line.with_animation(
+            format!("skeleton-{width}-{height}"),
+            Animation::new(Duration::from_millis(900)).repeat(),
+            |line, progress| line.opacity(0.45 + 0.55 * (std::f32::consts::PI * progress).sin()),
+        )
+        .into_any_element()
+    } else {
+        line.into_any_element()
+    }
 }
 
 /// Highlighted container used for warnings and notices.

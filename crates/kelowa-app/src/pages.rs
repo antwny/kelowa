@@ -3,7 +3,13 @@
 //! Every page renders from state that came from a real backend. Loading and
 //! empty states are explicit; no placeholder catalog is ever shown.
 
+mod installed;
+mod updates;
+use installed::installed;
+use updates::updates;
+
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::StyledExt as _;
@@ -43,15 +49,28 @@ pub fn render_page(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEleme
         Page::About => about(app, cx),
         Page::Details => app.detail_page(cx),
     };
-    div()
+    let page = div()
         .v_flex()
         .w_full()
         .min_w(px(0.))
         .max_w(px(1500.))
-        .gap(px(22.))
+        .gap(px(if app.page == Page::Discover { 12. } else { 22. }))
         .p(px(padding))
-        .child(content)
+        .child(content);
+    if app.settings.animations {
+        page.with_animation(
+            format!("page-enter-{}", app.page.id()),
+            Animation::new(Duration::from_millis(if app.page == Page::Details {
+                220
+            } else {
+                180
+            })),
+            |page, progress| page.opacity(progress).mt(px((1. - progress) * 7.)),
+        )
         .into_any_element()
+    } else {
+        page.into_any_element()
+    }
 }
 
 fn grid() -> Div {
@@ -70,7 +89,6 @@ fn card_grid(
         grid()
     };
     for entry in entries {
-        let installed = app.installed_for_entry(entry).is_some();
         let selected = app
             .selected
             .as_ref()
@@ -89,31 +107,39 @@ fn card_grid(
             .position(|operation| operation.key == operation_key)
             .map(|index| (index, &app.operation_queue[index]));
         let action = if let Some(operation) = installing {
-            Some(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .w_full()
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(kelowa_ui::ACCENT))
-                            .child(if app.settings.language == "es" {
-                                operation
-                                    .fraction
-                                    .map(|value| format!("Instalando · {:.0}%", value * 100.))
-                                    .unwrap_or_else(|| "Preparando instalación…".into())
-                            } else {
-                                operation
-                                    .fraction
-                                    .map(|value| format!("Installing · {:.0}%", value * 100.))
-                                    .unwrap_or_else(|| "Preparing installation…".into())
-                            }),
+            let progress = div()
+                .v_flex()
+                .gap_1()
+                .w_full()
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(kelowa_ui::ACCENT))
+                        .child(if app.settings.language == "es" {
+                            operation
+                                .fraction
+                                .map(|value| format!("Instalando · {:.0}%", value * 100.))
+                                .unwrap_or_else(|| "Preparando instalación…".into())
+                        } else {
+                            operation
+                                .fraction
+                                .map(|value| format!("Installing · {:.0}%", value * 100.))
+                                .unwrap_or_else(|| "Preparing installation…".into())
+                        }),
+                )
+                .child(kelowa_ui::progress_track(operation.fraction));
+            Some(if app.settings.animations {
+                progress
+                    .with_animation(
+                        format!("install-progress-{}", entry.key),
+                        Animation::new(Duration::from_millis(200)),
+                        |progress, value| progress.opacity(value),
                     )
-                    .child(kelowa_ui::progress_track(operation.fraction))
-                    .into_any_element(),
-            )
+                    .into_any_element()
+            } else {
+                progress.into_any_element()
+            })
         } else if let Some((position, operation)) = queued {
             let id = operation.id;
             let label = if app.settings.language == "es" {
@@ -203,7 +229,6 @@ fn card_grid(
         grid = grid.child(ui::app_card(
             entry,
             icon,
-            installed,
             selected,
             app.hovered_card.as_deref() == Some(entry.key.as_str()),
             action,
@@ -298,7 +323,7 @@ fn catalog_status(app: &KelowaApp) -> Option<Div> {
                 .gap_2()
                 .w_full()
                 .child(ui::loading(message.clone()))
-                .child(kelowa_ui::skeleton(320., 10.)),
+                .child(kelowa_ui::skeleton(320., 10., app.settings.animations)),
         );
     }
     None
@@ -347,7 +372,6 @@ fn github_trending_cards(
         row = row.child(ui::app_card(
             &entry,
             icon_path,
-            false,
             false,
             app.hovered_card.as_deref() == Some(entry.key.as_str()),
             None,
@@ -489,6 +513,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         } else {
             "Preparing featured apps"
         }));
+        page = page.child(ui::loading_cards(app.settings.animations));
     }
 
     if app.settings.source_enabled(Backend::Flatpak) && !app.flathub_popular.is_empty() {
@@ -829,7 +854,7 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
     let category = localize_featured_category(entry.primary_category(), spanish);
     let selected = entry.clone();
 
-    let art_height = 324.;
+    let art_height = 248.;
     let selected_for_keyboard = selected.clone();
     let fallback = {
         let icon = icon.clone();
@@ -867,7 +892,7 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         artwork = artwork.child(
             img(path)
                 .size_full()
-                .object_fit(ObjectFit::Contain)
+                .object_fit(ObjectFit::Cover)
                 .with_loading(loading)
                 .with_fallback(failed),
         );
@@ -981,7 +1006,7 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         .w_full()
         .min_w(px(0.))
         .overflow_hidden()
-        .rounded(px(14.))
+        .rounded(px(20.))
         .border_1()
         .border_color(kelowa_ui::theme::outline())
         .bg(kelowa_ui::theme::card_surface());
@@ -1079,7 +1104,16 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         .gap_3()
         .w_full()
         .min_w(px(0.))
-        .child(hero)
+        .child(if app.settings.animations {
+            hero.with_animation(
+                format!("featured-banner-{active_key}"),
+                Animation::new(Duration::from_millis(350)),
+                |banner, progress| banner.opacity(progress),
+            )
+            .into_any_element()
+        } else {
+            hero.into_any_element()
+        })
         .child(secondary)
         .into_any_element()
 }
@@ -1239,6 +1273,8 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     ));
     if let Some(error) = &app.search_local_error {
         page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Danger));
+    } else if app.search_local_loading {
+        page = page.child(ui::loading("Searching Flatpak applications"));
     } else if app.search_results.is_empty() {
         page = page.child(
             div()
@@ -1610,467 +1646,6 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         );
     }
     page.child(tiles).into_any_element()
-}
-
-fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
-    let mut page = div()
-        .v_flex()
-        .gap(px(24.))
-        .w_full()
-        .min_w(px(0.))
-        .max_w(px(920.));
-    let flatpak = app
-        .installed
-        .iter()
-        .filter(|app| app.backend == Backend::Flatpak)
-        .count();
-    let system_packages = app
-        .installed
-        .iter()
-        .filter(|app| app.backend.needs_privilege())
-        .count();
-    let appimages = app
-        .installed
-        .iter()
-        .filter(|app| app.backend == Backend::AppImage)
-        .count();
-
-    page = page.child(
-        div()
-            .h_flex()
-            .flex_wrap()
-            .gap_3()
-            .w_full()
-            .child(ui::stat(
-                ui::tr("Managed applications"),
-                app.installed.len().to_string(),
-                Tone::Success,
-            ))
-            .child(ui::stat("Flatpak", flatpak.to_string(), Tone::Accent))
-            .child(ui::stat(
-                "System packages",
-                system_packages.to_string(),
-                Tone::Warning,
-            ))
-            .child(ui::stat("AppImage", appimages.to_string(), Tone::Neutral)),
-    );
-
-    page = page.child(
-        div()
-            .h_flex()
-            .justify_between()
-            .gap_4()
-            .p(px(13.))
-            .rounded(px(11.))
-            .bg(alpha(0xFFFFFF, 0.03))
-            .border_1()
-            .border_color(kelowa_ui::theme::outline())
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(color(kelowa_ui::TEXT))
-                            .child(ui::tr("Show every system package")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(color(kelowa_ui::TEXT_MUTED))
-                            .child(ui::tr("Include libraries and command-line tools reported by installed package managers.")),
-                    ),
-            )
-            .child(ui::switch(
-                "toggle-system-packages",
-                app.show_system_packages,
-                cx.listener(|app, _, _, cx| {
-                    app.show_system_packages = !app.show_system_packages;
-                    if app.show_system_packages && !app.system_packages_loaded {
-                        app.services.load_system_packages();
-                    }
-                    cx.notify();
-                }),
-            )),
-    );
-
-    page = page.child(
-        div()
-            .h_flex()
-            .justify_end()
-            .gap_2()
-            .child(
-                ui::button(
-                    "installed-list-view",
-                    if app.settings.language == "es" {
-                        "Filas"
-                    } else {
-                        "Rows"
-                    },
-                    if app.installed_grid {
-                        ButtonTone::Ghost
-                    } else {
-                        ButtonTone::Secondary
-                    },
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.installed_grid = false;
-                    cx.notify();
-                })),
-            )
-            .child(
-                ui::button(
-                    "installed-grid-view",
-                    if app.settings.language == "es" {
-                        "Cuadrícula"
-                    } else {
-                        "Grid"
-                    },
-                    if app.installed_grid {
-                        ButtonTone::Secondary
-                    } else {
-                        ButtonTone::Ghost
-                    },
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.installed_grid = true;
-                    cx.notify();
-                })),
-            )
-            .child(
-                ui::button(
-                    "installed-sort",
-                    format!(
-                        "{}: {}",
-                        if app.settings.language == "es" {
-                            "Ordenar"
-                        } else {
-                            "Sort"
-                        },
-                        app.installed_sort.label(app.settings.language == "es")
-                    ),
-                    ButtonTone::Secondary,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.installed_sort = app.installed_sort.next();
-                    cx.notify();
-                })),
-            ),
-    );
-    let mut rows = div().v_flex().gap_2().w_full();
-    let mut cards = div().h_flex().flex_wrap().gap_3().w_full();
-    let mut source: Vec<&InstalledApp> = if app.show_system_packages {
-        app.system_packages.iter().collect()
-    } else {
-        app.installed.iter().collect()
-    };
-    match app.installed_sort {
-        ListSort::Recent => source.sort_by_cached_key(|item| {
-            (
-                std::cmp::Reverse(item.installed_at.unwrap_or(0)),
-                item.name.to_lowercase(),
-            )
-        }),
-        ListSort::Name => source.sort_by_cached_key(|item| item.name.to_lowercase()),
-        ListSort::Source => {
-            source.sort_by_cached_key(|item| (item.backend.label(), item.name.to_lowercase()))
-        }
-    }
-
-    if source.is_empty() {
-        if app.show_system_packages && !app.system_packages_loaded {
-            rows = rows.child(ui::loading("Reading package databases"));
-        } else {
-            rows = rows.child(kelowa_ui::empty_state(
-                IconName::Package,
-                ui::tr("Nothing installed yet"),
-                ui::tr("Applications you install through Kelowa, Flatpak or your package manager appear here with their real version and size."),
-            ));
-        }
-    } else {
-        for item in source.iter().copied() {
-            let icon = app.icon_for(&item.key, &item.icon);
-            let item_for_launch = item.clone();
-            let item_for_remove = item.clone();
-            let detail_entry = app.catalog_entry_for_installed(item);
-            let managed = matches!(
-                item.backend,
-                Backend::Flatpak
-                    | Backend::Apt
-                    | Backend::Pacman
-                    | Backend::Dnf
-                    | Backend::Zypper
-                    | Backend::AppImage
-            );
-            let actions = div()
-                .h_flex()
-                .gap_2()
-                .when(!app.show_system_packages, |row| {
-                    row.child(
-                        ui::button(
-                            format!("launch-{}", item.key),
-                            "Open",
-                            ButtonTone::Secondary,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            cx.stop_propagation();
-                            app.launch_installed(&item_for_launch, cx)
-                        })),
-                    )
-                })
-                .when(managed, |this| {
-                    this.child(
-                        ui::button(format!("remove-{}", item.key), "Remove", ButtonTone::Ghost)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                cx.stop_propagation();
-                                app.confirm_remove(item_for_remove.clone(), cx);
-                            })),
-                    )
-                });
-            let row = ui::app_row(format!("installed-{}", item.key), item, icon, actions)
-                .when_some(detail_entry, |row, entry| {
-                    row.cursor_pointer()
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.select(entry.clone(), cx);
-                        }))
-                });
-            if app.installed_grid {
-                cards = cards.child(row.w(px(300.)).min_h(px(110.)));
-            } else {
-                rows = rows.child(row);
-            }
-        }
-    }
-    page.child(if app.installed_grid { cards } else { rows })
-        .into_any_element()
-}
-
-fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
-    let mut page = div().v_flex().gap(px(18.)).w_full().min_w(px(0.));
-    page = page.child(
-        div().text_size(px(11.5)).text_color(color(kelowa_ui::TEXT_MUTED))
-            .child(if app.settings.language == "es" {
-                "Kelowa busca actualizaciones de Flatpak y de los gestores del sistema habilitados. Los proyectos instalados desde GitHub se pueden revisar manualmente aquí; Kelowa se actualiza desde Acerca de."
-            } else {
-                "Kelowa checks Flatpak and enabled system package managers. Review installed GitHub projects manually here; update Kelowa from About."
-            }),
-    );
-    let flatpak = app
-        .updates
-        .iter()
-        .filter(|update| update.backend == Backend::Flatpak)
-        .count();
-    let system_count = app.updates.len() - flatpak;
-    let native_sources = app
-        .updates
-        .iter()
-        .map(|u| u.backend)
-        .filter(|b| b.needs_privilege())
-        .collect::<std::collections::BTreeSet<_>>();
-    page = page.child(
-        div()
-            .h_flex()
-            .flex_wrap()
-            .justify_between()
-            .gap_4()
-            .p(px(16.))
-            .rounded(px(14.))
-            .bg(kelowa_ui::theme::card_surface())
-            .border_1()
-            .border_color(kelowa_ui::theme::outline())
-            .child(
-                div()
-                    .v_flex()
-                    .min_w(px(0.))
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(kelowa_ui::TEXT))
-                            .child(ui::tr(if app.updates.is_empty() {
-                                "Update center"
-                            } else {
-                                "Updates are ready"
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(color(kelowa_ui::TEXT_MUTED))
-                            .child(if app.settings.language == "es" {
-                                format!("{flatpak} actualizaciones de Flatpak · {system_count} de paquetes del sistema")
-                            } else {
-                                format!("{flatpak} Flatpak · {system_count} system package updates")
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .when(flatpak > 0, |this| {
-                        this.child(
-                            ui::button(
-                                "update-all-flatpak",
-                                if app.settings.language == "es" {
-                                    format!("Actualizar {flatpak} Flatpak")
-                                } else {
-                                    format!("Update {flatpak} Flatpak")
-                                },
-                                ButtonTone::Primary,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.services.update_all(Backend::Flatpak);
-                                cx.notify();
-                            })),
-                        )
-                    })
-                    .children(native_sources.into_iter().map(|backend| {
-                        ui::button(
-                            format!("update-all-{}", backend.id()),
-                            if app.settings.language == "es" {
-                                format!("Actualizar sistema ({})", backend.label())
-                            } else {
-                                format!("Upgrade system ({})", backend.label())
-                            },
-                            ButtonTone::Secondary,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.ask_confirmation(
-                                ui::tr("Upgrade the entire system?"),
-                                backend.label(),
-                                "Upgrade",
-                                ConfirmAction::Upgrade(backend),
-                                cx,
-                            );
-                        }))
-                    }))
-                    .child(
-                        ui::icon_button("refresh-updates", IconName::RotateCw).on_click(
-                            cx.listener(|app, _, _, cx| {
-                                app.services.refresh_state_now();
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            ),
-    );
-
-    if app.updates.is_empty() {
-        page = page.child(kelowa_ui::empty_state_plain(
-            ui::tr("No updates listed"),
-            ui::tr("Refresh to check enabled package managers for available updates."),
-        ));
-    } else {
-        let mut rows = div().v_flex().gap_2().w_full();
-        for update in app.updates.clone() {
-            let icon = app.icon_for(&update.key, &update.icon);
-            let update_for_click = update.clone();
-            let action = if matches!(
-                update.backend,
-                Backend::Flatpak | Backend::Apt | Backend::Dnf | Backend::Zypper
-            ) {
-                ui::button(
-                    format!("update-{}", update.key),
-                    "Update",
-                    ButtonTone::Primary,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.services.update_item(update_for_click.clone());
-                    cx.notify();
-                }))
-                .into_any_element()
-            } else {
-                div().child(ui::tr("System upgrade")).into_any_element()
-            };
-            rows = rows.child(ui::update_row(
-                format!("update-row-{}", update.key),
-                &update,
-                icon,
-                action,
-            ));
-        }
-        page = page.child(rows);
-    }
-
-    let mut manual_projects: Vec<_> = app
-        .installed
-        .iter()
-        .filter_map(|installed| {
-            crate::services::repo_from_github_app_id(&installed.app_id)
-                .map(|repo| (installed.clone(), repo))
-        })
-        .collect();
-    manual_projects.sort_by_key(|(installed, repo)| (repo.clone(), installed.name.to_lowercase()));
-    manual_projects.dedup_by(|left, right| left.1 == right.1);
-    if !manual_projects.is_empty() {
-        page = page.child(ui::section(
-            ui::tr("Review project releases"),
-            Some(ui::tr(
-                "GitHub releases are not updated automatically by this center.",
-            )),
-            None,
-        ));
-        let mut rows = div().v_flex().gap_2().w_full();
-        for (installed, repo) in manual_projects {
-            let repo_for_review = repo.clone();
-            rows = rows.child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .w_full()
-                    .px(px(14.))
-                    .py(px(11.))
-                    .rounded(px(11.))
-                    .bg(kelowa_ui::theme::card_surface())
-                    .border_1()
-                    .border_color(kelowa_ui::theme::outline())
-                    .child(ui::icon(
-                        IconName::Github,
-                        16.,
-                        color(kelowa_ui::TEXT_MUTED),
-                    ))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(installed.name),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(color(kelowa_ui::TEXT_MUTED))
-                                    .child(format!("{repo} · {}", installed.version)),
-                            ),
-                    )
-                    .child(
-                        ui::button(
-                            "review-github-release",
-                            ui::tr("Review releases"),
-                            ButtonTone::Secondary,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.open_release(repo_for_review.clone(), cx);
-                        })),
-                    ),
-            );
-        }
-        page = page.child(rows);
-    }
-    page.into_any_element()
 }
 
 fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
@@ -2670,7 +2245,7 @@ fn github_project_header(
                         ),
                 )
                 .child(
-                    ui::icon_button("github-project-page", IconName::Github)
+                    ui::icon_button_sized("github-project-page", IconName::Github, 22.)
                         .aria_label(ui::tr("Project page"))
                         .flex_shrink_0()
                         .on_click(cx.listener(move |app, _, _, cx| {

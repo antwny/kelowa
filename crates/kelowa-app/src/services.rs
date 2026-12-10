@@ -226,7 +226,7 @@ pub enum AppEvent {
     },
     Installed(Vec<InstalledApp>),
     SystemPackages(Vec<InstalledApp>),
-    Updates(Vec<Update>),
+    Updates(Vec<Update>, bool),
     System(Box<SystemInfo>),
     Remotes(Vec<FlatpakRemote>),
     Icons(Vec<(String, PathBuf)>),
@@ -325,6 +325,7 @@ pub struct Services {
     pub runtime: tokio::runtime::Handle,
     pub github: GitHubClient,
     pub system: Mutex<Option<SystemInfo>>,
+    refresh_gate: tokio::sync::Mutex<()>,
     active_cancel: Mutex<Option<(u64, CancelToken)>>,
     active_key: Mutex<Option<(u64, String)>>,
     operation_gate: Mutex<()>,
@@ -403,6 +404,7 @@ impl Services {
             runtime,
             github,
             system: Mutex::new(None),
+            refresh_gate: tokio::sync::Mutex::new(()),
             active_cancel: Mutex::new(None),
             active_key: Mutex::new(None),
             operation_gate: Mutex::new(()),
@@ -860,7 +862,15 @@ impl Services {
         let services = self.clone();
         self.runtime.spawn(async move {
             let mut apps = Vec::new();
-            for backend in native::ADAPTERS.into_iter().filter(|b| b.available()) {
+            let preferred = services
+                .system
+                .lock()
+                .ok()
+                .and_then(|s| s.as_ref()?.native_backend());
+            for backend in native::ADAPTERS
+                .into_iter()
+                .filter(|b| Some(b.source()) == preferred && b.available())
+            {
                 match backend.installed().await {
                     Ok(list) => apps.extend(list),
                     Err(error) => {
@@ -1877,8 +1887,13 @@ impl Services {
 
     pub fn can_install_asset(&self, kind: kelowa_core::model::AssetKind) -> bool {
         use kelowa_core::model::AssetKind;
+        let native = self
+            .system
+            .lock()
+            .ok()
+            .and_then(|s| s.as_ref()?.native_backend());
         let backend = match kind {
-            AssetKind::Deb => Backend::Apt,
+            AssetKind::Deb if native == Some(Backend::Apt) => Backend::Apt,
             AssetKind::AppImage => Backend::AppImage,
             AssetKind::Flatpak => {
                 return self.settings().source_enabled(Backend::Flatpak)
@@ -1892,14 +1907,12 @@ impl Services {
             AssetKind::Rpm => {
                 let system = self.system.lock().ok().and_then(|s| s.clone());
                 let Some(system) = system else { return false };
-                let manager = if system.backend(Backend::Dnf).is_some_and(|b| b.available) {
-                    Backend::Dnf
-                } else if system.backend(Backend::Zypper).is_some_and(|b| b.available) {
-                    Backend::Zypper
-                } else {
+                let Some(manager @ (Backend::Dnf | Backend::Zypper)) = system.native_backend()
+                else {
                     return false;
                 };
-                return self.settings().source_enabled(manager);
+                return self.settings().source_enabled(manager)
+                    && system.backend(manager).is_some_and(|b| b.available);
             }
             _ => return false,
         };
@@ -1923,15 +1936,23 @@ impl Services {
         }
         let kind = LocalPackageKind::from_path(&path)
             .ok_or_else(|| Error::Unsupported("Unsupported local package format".into()))?;
+        let native = self
+            .system
+            .lock()
+            .ok()
+            .and_then(|s| s.as_ref()?.native_backend());
         let available = match kind {
             LocalPackageKind::AppImage => true,
             LocalPackageKind::Flatpak => FlatpakBackend::available(),
-            LocalPackageKind::Deb => AptBackend::available(),
-            LocalPackageKind::Rpm => {
-                kelowa_backends::DnfBackend::available()
-                    || kelowa_backends::ZypperBackend::available()
+            LocalPackageKind::Deb => native == Some(Backend::Apt) && AptBackend::available(),
+            LocalPackageKind::Rpm => match native {
+                Some(Backend::Dnf) => kelowa_backends::DnfBackend::available(),
+                Some(Backend::Zypper) => kelowa_backends::ZypperBackend::available(),
+                _ => false,
+            },
+            LocalPackageKind::Pacman => {
+                native == Some(Backend::Pacman) && kelowa_backends::PacmanBackend::available()
             }
-            LocalPackageKind::Pacman => kelowa_backends::PacmanBackend::available(),
         };
         if !available {
             return Err(Error::Unsupported(format!(
@@ -1967,6 +1988,11 @@ impl Services {
         );
         let db = self.db.clone();
         let paths = self.paths.clone();
+        let native = self
+            .system
+            .lock()
+            .ok()
+            .and_then(|s| s.as_ref()?.native_backend());
         let label = format!("Installing {name}");
         let operation_key = format!("install-local:{}", path.display());
         Some(
@@ -2031,7 +2057,7 @@ impl Services {
                         .await
                         .map(|_| None),
                     LocalPackageKind::Rpm => {
-                        if kelowa_backends::DnfBackend::available() {
+                        if native == Some(Backend::Dnf) {
                             kelowa_backends::DnfBackend
                                 .install_local(&path, &cancel, |event| progress.emit(event))
                                 .await
@@ -2295,9 +2321,9 @@ impl Services {
                         Ok(format!("{name} installed"))
                     }
                     kelowa_core::model::AssetKind::Rpm if installable => {
-                        if system.as_ref().is_some_and(|system| {
-                            system.backend(Backend::Dnf).is_some_and(|b| b.available)
-                        }) {
+                        if system.as_ref().and_then(SystemInfo::native_backend)
+                            == Some(Backend::Dnf)
+                        {
                             kelowa_backends::DnfBackend
                                 .install_local(&report.path, &cancel, |event| progress.emit(event))
                                 .await?;

@@ -5,6 +5,7 @@ use super::*;
 impl Services {
     /// Rebuilds the installed and updates lists from every available source.
     pub async fn refresh_state(self: &Arc<Self>) {
+        let _refresh_guard = self.refresh_gate.lock().await;
         let installed = self.collect_installed().await;
         if let Err(error) = self.db.replace_installed(&installed) {
             tracing::warn!(%error, "cannot persist installed applications");
@@ -17,7 +18,7 @@ impl Services {
                 .await;
         }
         let _ = self.tx.send(AppEvent::Installed(installed.clone())).await;
-        let updates = self.collect_updates(&installed).await;
+        let (updates, stale) = self.collect_updates(&installed).await;
         if let Err(error) = self.db.replace_updates(&updates) {
             tracing::warn!(%error, "cannot persist available updates");
             let _ = self
@@ -28,7 +29,7 @@ impl Services {
                 })
                 .await;
         }
-        let _ = self.tx.send(AppEvent::Updates(updates)).await;
+        let _ = self.tx.send(AppEvent::Updates(updates, stale)).await;
     }
 
     async fn collect_installed(&self) -> Vec<InstalledApp> {
@@ -97,7 +98,7 @@ impl Services {
         out
     }
 
-    async fn collect_updates(&self, installed: &[InstalledApp]) -> Vec<Update> {
+    async fn collect_updates(&self, installed: &[InstalledApp]) -> (Vec<Update>, bool) {
         let previous = self.db.updates().unwrap_or_default();
         let preferred_native = self
             .system
@@ -128,6 +129,7 @@ impl Services {
             });
         }
         let mut updates = Vec::new();
+        let mut stale = false;
         while let Some(result) = jobs.join_next().await {
             match result {
                 Ok((source, Ok(Ok(mut list)))) => {
@@ -146,6 +148,7 @@ impl Services {
                     updates.extend(list);
                 }
                 result => {
+                    stale = true;
                     if let Ok((source, _)) = &result {
                         updates.extend(
                             previous
@@ -168,6 +171,6 @@ impl Services {
             }
         }
         updates.sort_by_key(|a| a.name.to_lowercase());
-        updates
+        (updates, stale)
     }
 }
