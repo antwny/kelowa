@@ -1621,6 +1621,8 @@ impl Services {
                 ))
             }
             Backend::AppImage => {
+                let catalog_repo = entry.package.clone();
+                let github = self.github.clone();
                 let url = entry
                     .download_url
                     .clone()
@@ -1668,9 +1670,37 @@ impl Services {
                             error: None,
                             owner_pid: std::process::id(),
                         })?;
-                        match kelowa_backends::appimage::install(request, &paths, cancel, progress)
-                            .await
+                        let mut outcome = kelowa_backends::appimage::install(
+                            request.clone(),
+                            &paths,
+                            cancel.clone(),
+                            progress.clone(),
+                        )
+                        .await;
+                        if matches!(outcome, Err(Error::Http { status: 404, .. }))
+                            && request.url.starts_with(&format!(
+                                "https://github.com/{catalog_repo}/releases/download/"
+                            ))
                         {
+                            progress.emit(ProgressEvent::Stage(
+                                "Finding the current AppImage release".into(),
+                            ));
+                            if let Ok(release) = github.latest_release(&catalog_repo).await {
+                                if let Some(asset) = release.assets.into_iter().find(|asset| {
+                                    asset.kind() == kelowa_core::model::AssetKind::AppImage
+                                        && !asset.incompatible_architecture(std::env::consts::ARCH)
+                                }) {
+                                    request.url = asset.url;
+                                    request.version = release.tag;
+                                    request.expected_sha256 = asset.sha256;
+                                    outcome = kelowa_backends::appimage::install(
+                                        request, &paths, cancel, progress,
+                                    )
+                                    .await;
+                                }
+                            }
+                        }
+                        match outcome {
                             Ok(installed) => {
                                 db.update_download(
                                     row_id,

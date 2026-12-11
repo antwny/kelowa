@@ -170,7 +170,98 @@ impl Services {
                 }
             }
         }
+        if settings.source_enabled(Backend::GitHub) {
+            let mut feeds = tokio::task::JoinSet::new();
+            for app in installed
+                .iter()
+                .filter(|app| app.backend == Backend::AppImage)
+            {
+                let Some(repo) = crate::services::repo_from_github_app_id(&app.app_id) else {
+                    continue;
+                };
+                let app = app.clone();
+                let show_prereleases = settings.show_prereleases;
+                feeds.spawn_blocking(move || {
+                    let tag = github_feed_latest(&repo, show_prereleases)?;
+                    github_version_is_newer(&tag, &app.version).then_some((app, repo, tag))
+                });
+            }
+            while let Some(result) = feeds.join_next().await {
+                let Ok(Some((app, repo, tag))) = result else {
+                    continue;
+                };
+                updates.push(Update {
+                    key: format!("github:{}", app.app_id),
+                    app_id: app.app_id.clone(),
+                    name: app.name.clone(),
+                    backend: Backend::GitHub,
+                    scope: None,
+                    package: repo,
+                    current_version: app.version,
+                    new_version: tag,
+                    size: None,
+                    icon: app.icon.clone(),
+                });
+            }
+        }
         updates.sort_by_key(|a| a.name.to_lowercase());
         (updates, stale)
     }
+}
+
+fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
+    let url = format!("https://github.com/{repo}/releases.atom");
+    let response = ureq::get(&url)
+        .header("User-Agent", "Kelowa/0.1")
+        .config()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .build()
+        .call()
+        .ok()?;
+    let mut reader = response.into_body().into_reader().take(256 * 1024);
+    let mut xml = String::new();
+    use std::io::Read;
+    reader.read_to_string(&mut xml).ok()?;
+    let mut parser = quick_xml::Reader::from_str(&xml);
+    let mut in_entry = false;
+    loop {
+        match parser.read_event().ok()? {
+            quick_xml::events::Event::Start(event) if event.name().as_ref() == b"entry" => {
+                in_entry = true
+            }
+            quick_xml::events::Event::Empty(event)
+                if in_entry && event.name().as_ref() == b"link" =>
+            {
+                for attr in event.attributes().flatten() {
+                    if attr.key.as_ref() == b"href" {
+                        let href = std::str::from_utf8(attr.value.as_ref()).ok()?;
+                        if let Some(tag) = href.split("/releases/tag/").nth(1) {
+                            if show_prereleases || !tag.contains('-') {
+                                return Some(tag.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            quick_xml::events::Event::End(event) if event.name().as_ref() == b"entry" => {
+                in_entry = false
+            }
+            quick_xml::events::Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
+fn github_version_is_newer(latest: &str, current: &str) -> bool {
+    let numbers = |version: &str| {
+        version
+            .trim_start_matches(['v', 'V'])
+            .split(|ch: char| !ch.is_ascii_digit())
+            .take(3)
+            .map(|part| part.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    let latest_numbers = numbers(latest);
+    let current_numbers = numbers(current);
+    !latest_numbers.is_empty() && !current_numbers.is_empty() && latest_numbers > current_numbers
 }

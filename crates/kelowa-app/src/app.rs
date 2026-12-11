@@ -2060,15 +2060,12 @@ impl KelowaApp {
     pub(crate) fn installed_for_repo(
         &self,
         repo: &str,
-        project_name: Option<&str>,
+        _project_name: Option<&str>,
     ) -> Option<&InstalledApp> {
         let github_id = crate::services::github_app_id(repo);
-        if let Some(app) = self.installed_for(&github_id) {
-            return Some(app);
-        }
-        self.installed
-            .iter()
-            .find(|app| crate::services::github_repo_matches_installed(app, repo, project_name))
+        self.installed.iter().find(|app| {
+            app.app_id.eq_ignore_ascii_case(&github_id) && app.backend == Backend::AppImage
+        })
     }
 
     pub(crate) fn icon_for(&self, key: &str, icon: &IconRef) -> Option<PathBuf> {

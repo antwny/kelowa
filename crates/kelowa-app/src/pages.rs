@@ -1674,7 +1674,6 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
 
     if let Some(release) = app.github_release.clone() {
         page = page.child(github_project_header(app, &release, cx));
-        let github_id = crate::services::github_app_id(&release.repo);
         let installed = app
             .installed_for_repo(&release.repo, Some(&release.name))
             .cloned();
@@ -1695,9 +1694,9 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                     .flex_wrap()
                     .p(px(15.))
                     .rounded(px(13.))
-                    .bg(alpha(kelowa_ui::SUCCESS, 0.08))
+                    .bg(kelowa_ui::theme::card_surface())
                     .border_1()
-                    .border_color(alpha(kelowa_ui::SUCCESS, 0.18))
+                    .border_color(kelowa_ui::theme::outline())
                     .child(
                         div()
                             .v_flex()
@@ -1745,31 +1744,45 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                             }),
                     ),
             );
-        } else if app
-            .downloads
-            .iter()
-            .any(|row| row.app_id == github_id && row.status == "installed")
+        } else if let Some(operation) =
+            app.operation
+                .iter()
+                .chain(app.operation_queue.iter())
+                .find(|operation| {
+                    !operation.finished
+                        && operation
+                            .key
+                            .strip_prefix("release:")
+                            .is_some_and(|key| key.starts_with(&format!("{}:", release.repo)))
+                })
         {
             page = page.child(
                 div()
                     .h_flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .p(px(15.))
                     .rounded(px(13.))
-                    .bg(alpha(kelowa_ui::SUCCESS, 0.08))
+                    .bg(kelowa_ui::theme::card_surface())
                     .border_1()
-                    .border_color(alpha(kelowa_ui::SUCCESS, 0.18))
-                    .child(ui::icon(IconName::Package, 16., color(kelowa_ui::SUCCESS)))
+                    .border_color(kelowa_ui::theme::outline())
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .v_flex()
+                            .gap_1()
                             .child(if app.settings.language == "es" {
-                                "Instalación registrada en Descargas"
+                                "Instalación en curso"
                             } else {
-                                "Installation recorded in Downloads"
-                            }),
-                    ),
+                                "Installation in progress"
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(color(kelowa_ui::TEXT_MUTED))
+                                    .child(operation.message.clone()),
+                            ),
+                    )
+                    .child(kelowa_ui::progress_track(operation.fraction)),
             );
         } else {
             let install_asset = preferred_install_asset(app, &release);
@@ -3971,7 +3984,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         "Download the latest stable GitHub release and verify its SHA-256 before replacing Kelowa."
                     }),
             )
-            .child(
+            .child(div().h_flex().flex_wrap().items_center().gap_3().child(
                 ui::button(
                     "about-update-kelowa",
                     if spanish {
@@ -4011,7 +4024,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         .h_flex()
                         .gap_2()
                         .items_center()
-                        .p(px(11.))
+                        .p(px(7.))
                         .rounded(px(9.))
                         .bg(kelowa_ui::theme::card_surface())
                         .border_1()
@@ -4019,7 +4032,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         .child(ui::icon(
                             if *ok { IconName::Check } else { IconName::Info },
                             15.,
-                            color(if *ok { kelowa_ui::SUCCESS } else { kelowa_ui::WARNING }),
+                            color(kelowa_ui::TEXT_MUTED),
                         ))
                         .child(
                             div()
@@ -4028,7 +4041,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                 .child(message.clone()),
                         ),
                 )
-            })
+            }))
             .when(app.restart_update_ready, |panel| panel.child(ui::button(
                 "restart-kelowa-update",
                 if spanish { "Reiniciar Kelowa" } else { "Restart Kelowa" },

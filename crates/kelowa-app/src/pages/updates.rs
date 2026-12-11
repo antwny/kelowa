@@ -15,9 +15,9 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
     page = page.child(
         div().text_size(px(11.5)).text_color(color(kelowa_ui::TEXT_MUTED))
             .child(if app.settings.language == "es" {
-                "Kelowa busca actualizaciones de Flatpak y de los gestores del sistema habilitados. Los proyectos instalados desde GitHub se pueden revisar manualmente aquí; Kelowa se actualiza desde Acerca de."
+                "Kelowa busca actualizaciones de Flatpak, paquetes del sistema y AppImages de GitHub. Kelowa se actualiza desde Acerca de."
             } else {
-                "Kelowa checks Flatpak and enabled system package managers. Review installed GitHub projects manually here; update Kelowa from About."
+                "Kelowa checks Flatpak, enabled system packages, and GitHub AppImages. Update Kelowa from About."
             }),
     );
     let flatpak = app
@@ -147,6 +147,15 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                     cx.notify();
                 }))
                 .into_any_element()
+            } else if update.backend == Backend::GitHub {
+                let repo = update.package.clone();
+                ui::button(
+                    format!("review-update-{}", update.key),
+                    ui::tr("Review releases"),
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| app.open_release(repo.clone(), cx)))
+                .into_any_element()
             } else {
                 div().child(ui::tr("System upgrade")).into_any_element()
             };
@@ -163,6 +172,11 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
     let mut manual_projects: Vec<_> = app
         .installed
         .iter()
+        .filter(|installed| {
+            !app.updates.iter().any(|update| {
+                update.backend == Backend::GitHub && update.app_id == installed.app_id
+            })
+        })
         .filter_map(|installed| {
             crate::services::repo_from_github_app_id(&installed.app_id)
                 .map(|repo| (installed.clone(), repo))
@@ -221,7 +235,10 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                     )
                     .child(
                         ui::button(
-                            "review-github-release",
+                            format!(
+                                "review-github-release-{}",
+                                crate::services::github_app_id(&repo)
+                            ),
                             ui::tr("Review releases"),
                             ButtonTone::Secondary,
                         )

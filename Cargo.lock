@@ -3478,6 +3478,7 @@ dependencies = [
  "kelowa-database",
  "kelowa-desktop",
  "kelowa-ui",
+ "quick-xml 0.38.4",
  "resvg 0.46.0",
  "rustix",
  "serde",

@@ -255,6 +255,9 @@ pub fn button(
             "Search AUR" => Some(IconName::Search),
             "Rows" | "Filas" => Some(IconName::List),
             "Grid" | "Cuadrícula" => Some(IconName::LayoutGrid),
+            "GitHub" => Some(IconName::Globe),
+            "YouTube" => Some(IconName::Play),
+            "Donate with PayPal" | "Donar con PayPal" => Some(IconName::Heart),
             _ => None,
         }
     };
