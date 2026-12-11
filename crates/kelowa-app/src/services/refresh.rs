@@ -42,6 +42,14 @@ impl Services {
             let mut app = entry.to_installed();
             app.icon = icon_for_desktop_entry(&entry);
             app.summary = entry.comment.clone();
+            if app.backend == Backend::AppImage
+                && managed_appimage_changed_since_install(&entry, &self.paths)
+            {
+                // The launcher stores only the version Kelowa installed. An
+                // in-app updater may replace the binary without rewriting it.
+                // Do not advertise a downgrade based on that stale version.
+                app.version.clear();
+            }
             if app.backend == Backend::Flatpak {
                 flatpak_launchers.insert(app.app_id.clone(), app);
             } else {
@@ -209,6 +217,35 @@ impl Services {
     }
 }
 
+/// A managed launcher's version is only an installation-time snapshot. If
+/// another updater replaces its AppImage, the binary's mtime moves past the
+/// launcher; without a trustworthy embedded version, the current version is
+/// unknown. Only inspect Kelowa's own launcher and managed binary paths.
+fn managed_appimage_changed_since_install(
+    entry: &kelowa_desktop::DesktopEntry,
+    paths: &Paths,
+) -> bool {
+    if !entry.managed_by_kelowa || entry.path != paths.applications_dir().join(&entry.desktop_id) {
+        return false;
+    }
+    let id = entry.app_id();
+    if !kelowa_core::util::is_safe_token(&id) || id != kelowa_core::util::safe_file_name(&id) {
+        return true;
+    }
+    let launcher = std::fs::symlink_metadata(&entry.path);
+    let binary = std::fs::symlink_metadata(paths.local_bin_dir().join(format!("{id}.AppImage")));
+    let (Ok(launcher), Ok(binary)) = (launcher, binary) else {
+        return true;
+    };
+    if !launcher.is_file() || !binary.is_file() {
+        return true;
+    }
+    match (launcher.modified(), binary.modified()) {
+        (Ok(installed_at), Ok(binary_modified)) => binary_modified > installed_at,
+        _ => true,
+    }
+}
+
 fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
     let url = format!("https://github.com/{repo}/releases.atom");
     let response = ureq::get(&url)
@@ -235,10 +272,10 @@ fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
                 for attr in event.attributes().flatten() {
                     if attr.key.as_ref() == b"href" {
                         let href = std::str::from_utf8(attr.value.as_ref()).ok()?;
-                        if let Some(tag) = href.split("/releases/tag/").nth(1) {
-                            if show_prereleases || !tag.contains('-') {
-                                return Some(tag.to_string());
-                            }
+                        if let Some(tag) = href.split("/releases/tag/").nth(1)
+                            && (show_prereleases || !tag.contains('-'))
+                        {
+                            return Some(tag.to_string());
                         }
                     }
                 }
@@ -252,16 +289,47 @@ fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
     }
 }
 
-fn github_version_is_newer(latest: &str, current: &str) -> bool {
-    let numbers = |version: &str| {
-        version
-            .trim_start_matches(['v', 'V'])
-            .split(|ch: char| !ch.is_ascii_digit())
-            .take(3)
-            .map(|part| part.parse::<u64>().unwrap_or(0))
-            .collect::<Vec<_>>()
-    };
-    let latest_numbers = numbers(latest);
-    let current_numbers = numbers(current);
-    !latest_numbers.is_empty() && !current_numbers.is_empty() && latest_numbers > current_numbers
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_updated_appimage_does_not_keep_the_installers_version() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            data_home: root.path().to_path_buf(),
+            config_home: root.path().to_path_buf(),
+            cache_home: root.path().to_path_buf(),
+        };
+        paths.ensure().unwrap();
+        let id = "github.owner.application";
+        let launcher = paths.applications_dir().join(format!("{id}.desktop"));
+        let binary = paths.local_bin_dir().join(format!("{id}.AppImage"));
+        std::fs::write(&launcher, b"X-Kelowa-Version=v1.0").unwrap();
+        std::fs::write(&binary, b"original image").unwrap();
+        let installed_at = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let updated_at = installed_at + Duration::from_secs(10);
+        std::fs::File::open(&launcher)
+            .unwrap()
+            .set_modified(installed_at)
+            .unwrap();
+        std::fs::File::open(&binary)
+            .unwrap()
+            .set_modified(installed_at)
+            .unwrap();
+        let entry = kelowa_desktop::DesktopEntry {
+            desktop_id: format!("{id}.desktop"),
+            path: launcher,
+            managed_by_kelowa: true,
+            ..Default::default()
+        };
+        assert!(!managed_appimage_changed_since_install(&entry, &paths));
+        std::fs::File::open(&binary)
+            .unwrap()
+            .set_modified(updated_at)
+            .unwrap();
+        assert!(managed_appimage_changed_since_install(&entry, &paths));
+        std::fs::remove_file(&binary).unwrap();
+        assert!(managed_appimage_changed_since_install(&entry, &paths));
+    }
 }

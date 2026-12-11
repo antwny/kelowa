@@ -75,6 +75,14 @@ pub(crate) fn github_app_id(repo: &str) -> String {
     )
 }
 
+/// GitHub repository names are case-insensitive, even though release asset URLs
+/// preserve their original casing. Keep the host and release path strict.
+fn release_asset_matches_repo(url: &str, repo: &str) -> bool {
+    url.strip_prefix("https://github.com/")
+        .and_then(|path| path.split_once("/releases/download/"))
+        .is_some_and(|(asset_repo, _)| asset_repo.eq_ignore_ascii_case(repo))
+}
+
 pub(crate) fn install_operation_key(entry: &AppEntry) -> String {
     format!(
         "install:{}:{}:{}:{}",
@@ -150,6 +158,22 @@ pub(crate) fn repo_identity_key(repo: &str) -> String {
         .next()
         .map(identity_key)
         .unwrap_or_default()
+}
+
+/// Compare GitHub release tags with installed versions using the same rule as
+/// the update feed, so the detail page cannot offer an already installed tag.
+pub(crate) fn github_version_is_newer(latest: &str, current: &str) -> bool {
+    let numbers = |version: &str| {
+        let version = version.trim_start_matches(['v', 'V']);
+        version.as_bytes().first()?.is_ascii_digit().then(|| {
+            version
+                .split(|ch: char| !ch.is_ascii_digit())
+                .take(3)
+                .map(|part| part.parse::<u64>().unwrap_or(0))
+                .collect::<Vec<_>>()
+        })
+    };
+    matches!((numbers(latest), numbers(current)), (Some(latest), Some(current)) if latest > current)
 }
 
 pub(crate) fn github_repo_matches_installed(
@@ -1685,19 +1709,19 @@ impl Services {
                             progress.emit(ProgressEvent::Stage(
                                 "Finding the current AppImage release".into(),
                             ));
-                            if let Ok(release) = github.latest_release(&catalog_repo).await {
-                                if let Some(asset) = release.assets.into_iter().find(|asset| {
+                            if let Ok(release) = github.latest_release(&catalog_repo).await
+                                && let Some(asset) = release.assets.into_iter().find(|asset| {
                                     asset.kind() == kelowa_core::model::AssetKind::AppImage
                                         && !asset.incompatible_architecture(std::env::consts::ARCH)
-                                }) {
-                                    request.url = asset.url;
-                                    request.version = release.tag;
-                                    request.expected_sha256 = asset.sha256;
-                                    outcome = kelowa_backends::appimage::install(
-                                        request, &paths, cancel, progress,
-                                    )
-                                    .await;
-                                }
+                                })
+                            {
+                                request.url = asset.url;
+                                request.version = release.tag;
+                                request.expected_sha256 = asset.sha256;
+                                outcome = kelowa_backends::appimage::install(
+                                    request, &paths, cancel, progress,
+                                )
+                                .await;
                             }
                         }
                         match outcome {
@@ -2156,8 +2180,7 @@ impl Services {
         if !self.settings().source_enabled(Backend::GitHub) {
             return None;
         }
-        let prefix = format!("https://github.com/{repo}/releases/download/");
-        if !asset.url.starts_with(&prefix) {
+        if !release_asset_matches_repo(&asset.url, &repo) {
             let _ = self.tx.try_send(AppEvent::Toast {
                 ok: false,
                 message: "Asset URL does not match its release repository".into(),
@@ -2485,9 +2508,9 @@ pub fn event_channel() -> (Sender<AppEvent>, Receiver<AppEvent>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        LocalPackageKind, github_app_id, github_repo_matches_installed, identity_key,
-        install_operation_key, parse_flathub_stats, release_operation_matches_entry,
-        remove_download_file, repo_identity_key,
+        LocalPackageKind, github_app_id, github_repo_matches_installed, github_version_is_newer,
+        identity_key, install_operation_key, parse_flathub_stats, release_asset_matches_repo,
+        release_operation_matches_entry, remove_download_file, repo_identity_key,
     };
     use kelowa_core::model::{AppEntry, Backend, IconRef, InstalledApp};
 
@@ -2525,6 +2548,39 @@ mod tests {
             github_app_id("Owner/Some_Project.name"),
             "github.owner.some__project_dname"
         );
+    }
+
+    #[test]
+    fn release_asset_urls_accept_canonical_github_casing_only_for_the_same_repo() {
+        let repo = "owner/myapp";
+        assert!(release_asset_matches_repo(
+            "https://github.com/Owner/MyApp/releases/download/v1/myapp.AppImage",
+            repo
+        ));
+        assert!(release_asset_matches_repo(
+            "https://github.com/owner/myapp/releases/download/v1/myapp.AppImage",
+            repo
+        ));
+        for url in [
+            "https://github.com/owner/other/releases/download/v1/myapp.AppImage",
+            "https://github.com/owner/myapp-evil/releases/download/v1/myapp.AppImage",
+            "https://github.com/owner/myapp/other/releases/download/v1/myapp.AppImage",
+            "https://github.com/owner/myapp/releases/other/v1/myapp.AppImage",
+            "https://github.com.evil.test/owner/myapp/releases/download/v1/myapp.AppImage",
+            "http://github.com/owner/myapp/releases/download/v1/myapp.AppImage",
+        ] {
+            assert!(!release_asset_matches_repo(url, repo), "{url}");
+        }
+    }
+
+    #[test]
+    fn github_update_button_only_appears_for_newer_releases() {
+        assert!(!github_version_is_newer("v1.2.3", "1.2.3"));
+        assert!(!github_version_is_newer("v1.2.3", "v1.2.3"));
+        assert!(!github_version_is_newer("v1.2.2", "1.2.3"));
+        assert!(!github_version_is_newer("v1.2.4", ""));
+        assert!(!github_version_is_newer("v1.2.4", "Unknown"));
+        assert!(github_version_is_newer("v1.2.4", "1.2.3"));
     }
 
     #[test]

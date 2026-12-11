@@ -195,6 +195,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
         let mut rows = div().v_flex().gap_2().w_full();
         for (installed, repo) in manual_projects {
             let repo_for_review = repo.clone();
+            let project_name = installed.name.clone();
             rows = rows.child(
                 div()
                     .h_flex()
@@ -230,7 +231,14 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                     .truncate()
                                     .text_size(px(10.5))
                                     .text_color(color(kelowa_ui::TEXT_MUTED))
-                                    .child(format!("{repo} · {}", installed.version)),
+                                    .child(format!(
+                                        "{repo} · {}",
+                                        if installed.version.is_empty() {
+                                            ui::tr("Unknown")
+                                        } else {
+                                            installed.version
+                                        }
+                                    )),
                             ),
                     )
                     .child(
@@ -247,11 +255,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                             // header can match the installed package by identity.
                             app.github_selected_repo = Some(kelowa_backends::github::Repo {
                                 full_name: repo_for_review.clone(),
-                                name: repo_for_review
-                                    .rsplit('/')
-                                    .next()
-                                    .unwrap_or(&repo_for_review)
-                                    .to_string(),
+                                name: project_name.clone(),
                                 description: String::new(),
                                 html_url: format!("https://github.com/{repo_for_review}"),
                                 stars: 0,

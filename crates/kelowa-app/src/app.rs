@@ -2010,10 +2010,6 @@ impl KelowaApp {
             .any(|configured| configured.name == remote)
     }
 
-    pub(crate) fn installed_for(&self, app_id: &str) -> Option<&InstalledApp> {
-        self.installed.iter().find(|app| app.app_id == app_id)
-    }
-
     pub(crate) fn installed_for_entry(&self, entry: &AppEntry) -> Option<&InstalledApp> {
         self.installed
             .iter()
@@ -2801,11 +2797,15 @@ impl KelowaApp {
         let action = dialog.action_label.clone();
         Some(
             div()
+                .id("confirmation-overlay")
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full()
-                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                )
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2872,7 +2872,10 @@ impl KelowaApp {
                                         ui::ButtonTone::Secondary,
                                     )
                                     .on_click(cx.listener(
-                                        |this, _, _, cx| this.resolve_confirmation(false, cx),
+                                        |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.resolve_confirmation(false, cx);
+                                        },
                                     )),
                                 )
                                 .child(
@@ -2886,7 +2889,10 @@ impl KelowaApp {
                                         },
                                     )
                                     .on_click(cx.listener(
-                                        |this, _, _, cx| this.resolve_confirmation(true, cx),
+                                        |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.resolve_confirmation(true, cx);
+                                        },
                                     )),
                                 ),
                         ),
@@ -3506,7 +3512,7 @@ impl KelowaApp {
                     .child(ui::backend_tag(entry.backend))
                     .when_some(installed_status, |row, item| {
                         row.child(ui::installed_tag()).child(ui::tag(
-                            format!("v{}", item.version),
+                            ui::installed_version(&item.version),
                             color(TEXT_MUTED),
                             kelowa_ui::theme::card_surface(),
                         ))
@@ -3617,7 +3623,14 @@ impl KelowaApp {
                         ))
                     })
                     .when_some(installed, |section, item| {
-                        section.child(ui::meta_row("Installed version", item.version))
+                        section.child(ui::meta_row(
+                            "Installed version",
+                            if item.version.is_empty() {
+                                ui::tr("Unknown")
+                            } else {
+                                item.version
+                            },
+                        ))
                     })
                     .when_some(entry.architecture.clone(), |section, architecture| {
                         section.child(ui::meta_row("Architecture", architecture))

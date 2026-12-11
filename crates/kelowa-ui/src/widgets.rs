@@ -89,14 +89,19 @@ pub fn progress_track(fraction: Option<f32>) -> Div {
     let fraction = fraction.unwrap_or(0.0).clamp(0.0, 1.0);
     let width = (fraction * 100.0).max(if fraction > 0.0 { 1.5 } else { 0.0 });
     div()
+        .relative()
         .h(px(6.))
         .w_full()
+        .flex_shrink_0()
         .rounded_full()
         .bg(alpha(TEXT, 0.08))
         .overflow_hidden()
         .child(
             div()
-                .h_full()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
                 .w(relative(width / 100.0))
                 .rounded_full()
                 .bg(color(ACCENT)),

@@ -2048,6 +2048,16 @@ fn github_project_header(
         })
         .cloned();
     if let Some(installed) = installed_status.clone() {
+        let release_operation =
+            app.operation
+                .iter()
+                .chain(app.operation_queue.iter())
+                .find(|operation| {
+                    !operation.finished
+                        && operation
+                            .key
+                            .starts_with(&format!("release:{}:{}:", release.repo, release.tag))
+                });
         let available_update = app
             .updates
             .iter()
@@ -2062,7 +2072,21 @@ fn github_project_header(
             })
             .cloned();
         let has_update = available_update.is_some();
-        if let Some(update) = available_update {
+        if let Some(operation) = release_operation {
+            actions = actions.child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .w(px(210.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(color(kelowa_ui::ACCENT))
+                            .child(ui::tr("Updating")),
+                    )
+                    .child(kelowa_ui::progress_track(operation.fraction)),
+            );
+        } else if let Some(update) = available_update {
             actions = actions.child(
                 ui::button("github-update-installed", "Update", ButtonTone::Primary).on_click(
                     cx.listener(move |app, _, _, cx| {
@@ -2071,7 +2095,9 @@ fn github_project_header(
                     }),
                 ),
             );
-        } else if installed.backend == Backend::AppImage
+        } else if release_operation.is_none()
+            && installed.backend == Backend::AppImage
+            && crate::services::github_version_is_newer(&release.tag, &installed.version)
             && let Some(asset) = preferred_install_asset(app, release)
         {
             let repo = release.repo.clone();
@@ -2097,18 +2123,20 @@ fn github_project_header(
             );
         }
         let for_launch = installed.clone();
-        actions = actions.child(
-            ui::button(
-                "github-open-installed",
-                "Open",
-                if has_update {
-                    ButtonTone::Secondary
-                } else {
-                    ButtonTone::Primary
-                },
-            )
-            .on_click(cx.listener(move |app, _, _, cx| app.launch_installed(&for_launch, cx))),
-        );
+        if release_operation.is_none() {
+            actions = actions.child(
+                ui::button(
+                    "github-open-installed",
+                    "Open",
+                    if has_update {
+                        ButtonTone::Secondary
+                    } else {
+                        ButtonTone::Primary
+                    },
+                )
+                .on_click(cx.listener(move |app, _, _, cx| app.launch_installed(&for_launch, cx))),
+            );
+        }
         if matches!(installed.backend, Backend::Flatpak | Backend::AppImage)
             || kelowa_backends::native::adapter(installed.backend).is_some()
         {
@@ -2243,7 +2271,7 @@ fn github_project_header(
                 .child(ui::backend_tag(Backend::GitHub))
                 .when_some(installed_status, |row, installed| {
                     row.child(ui::installed_tag()).child(ui::tag(
-                        format!("v{}", installed.version),
+                        ui::installed_version(&installed.version),
                         color(kelowa_ui::TEXT_MUTED),
                         kelowa_ui::theme::card_surface(),
                     ))

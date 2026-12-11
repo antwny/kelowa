@@ -12,6 +12,16 @@ pub fn set_language(language: &str) {
     SPANISH.store(language == "es", Ordering::Relaxed);
 }
 
+pub fn installed_version(version: &str) -> String {
+    if version.is_empty() {
+        tr("Unknown")
+    } else if version.starts_with(['v', 'V']) {
+        version.to_string()
+    } else {
+        format!("v{version}")
+    }
+}
+
 pub fn tr(text: &str) -> String {
     if !SPANISH.load(Ordering::Relaxed) {
         return text.to_string();
@@ -64,7 +74,7 @@ pub fn tr(text: &str) -> String {
         "installed" => "Instalada", "downloaded" => "Descargada",
         "installing" => "Instalando", "downloading" => "Descargando",
         "failed" => "Fallida", "cancelled" => "Cancelada", "verified" => "Verificada",
-        "License" => "Licencia", "Version" => "Versión", "Source" => "Origen",
+        "License" => "Licencia", "Version" => "Versión", "Source" => "Origen", "Unknown" => "Desconocida",
         "Description" => "Descripción", "Files" => "Archivos",
         "Recommended" => "Recomendado", "SHA-256 published" => "SHA-256 publicado",
         "Update available" => "Actualización disponible",
