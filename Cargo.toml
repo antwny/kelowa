@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kelowa-core",
+    "crates/kelowa-database",
+    "crates/kelowa-catalog",
+    "crates/kelowa-desktop",
+    "crates/kelowa-backends",
+    "crates/kelowa-ui",
+    "crates/kelowa-app",
+]
+
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.95"
+
+[workspace.dependencies]
+anyhow = "=1.0.104"
+thiserror = "=2.0.21"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "process", "io-util", "sync", "time", "macros", "fs", "signal"] }
+async-channel = "=2.5.0"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
+quick-xml = "=0.38.4"
+flate2 = "=1.1.11"
+ureq = { version = "=3.5.2", features = ["json"] }
+sha2 = "=0.10.9"
+hex = "=0.4.3"
+rusqlite = { version = "=0.37.0", features = ["bundled"] }
+async-trait = "=0.1.92"
+
+kelowa-core = { path = "crates/kelowa-core" }
+kelowa-database = { path = "crates/kelowa-database" }
+kelowa-catalog = { path = "crates/kelowa-catalog" }
+kelowa-desktop = { path = "crates/kelowa-desktop" }
+kelowa-backends = { path = "crates/kelowa-backends" }
+kelowa-ui = { path = "crates/kelowa-ui" }
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+panic = "abort"

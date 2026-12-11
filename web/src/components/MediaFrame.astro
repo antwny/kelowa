@@ -1,0 +1,35 @@
+---
+import type { MediaAsset } from "../config/media";
+type Props = MediaAsset & { eager?: boolean; class?: string };
+const {
+  id,
+  src,
+  srcEs,
+  width,
+  height,
+  alt,
+  eager = false,
+  class: className = "",
+} = Astro.props;
+const base = import.meta.env.BASE_URL;
+const url = (file: string) => `${base}${file.replace(/^\//, "")}`;
+---
+
+<figure
+  class:list={["media-frame", className]}
+  data-media-frame
+  data-media-id={id}
+  data-media-src-en={url(src)}
+  data-media-src-es={url(srcEs || src)}
+>
+  <img
+    src={url(src)}
+    width={width}
+    height={height}
+    alt={alt}
+    loading={eager ? "eager" : "lazy"}
+    fetchpriority={eager ? "high" : "auto"}
+    decoding="async"
+    data-media-asset
+  />
+</figure>

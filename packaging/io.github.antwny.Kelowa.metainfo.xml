@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.antwny.Kelowa</id>
+  <name>Kelowa Store</name>
+  <summary>Discover and manage desktop applications</summary>
+  <url type="homepage">https://github.com/antwny/kelowa</url>
+  <url type="bugtracker">https://github.com/antwny/kelowa/issues</url>
+  <developer id="io.github.antwny"><name>antwny</name></developer>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.5.0" date="2026-12-09">
+      <description>
+        <p>Refresh navigation, app cards, featured content and the Installed grid.</p>
+        <p>Improve search feedback, update handling, package detection and GitHub release installation names.</p>
+      </description>
+    </release>
+    <release version="0.4.1" date="2026-12-06">
+      <description>
+        <p>Fix updates from Kelowa 0.3.0 and improve the update error message.</p>
+        <p>Improve operation cancellation, shutdown and sidebar layout.</p>
+      </description>
+    </release>
+    <release version="0.4.0" date="2026-12-04">
+      <description>
+        <p>Improve operation identity, Flatpak installation scopes and AppImage rollback.</p>
+        <p>Bound external data reads and show catalog errors more clearly.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-12-03">
+      <description>
+        <p>Customize the interface accent color, keep long package names readable, and track installs in a queue with persistent activity history.</p>
+        <p>Flatpak setup is easier, and the new Kelowa website is published on GitHub Pages.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-11-30">
+      <description>
+        <p>Flathub Discover now features a rotating editorial showcase with resilient screenshots, app-derived color palettes, category diversity and improved navigation.</p>
+        <p>This update also improves native update handling, shutdown behavior and locale support.</p>
+      </description>
+    </release>
+  </releases>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <icon type="stock">io.github.antwny.Kelowa</icon>
+  <description><p>Browse application metadata, inspect GitHub releases and manage packages from a native Rust desktop interface.</p></description>
+  <launchable type="desktop-id">io.github.antwny.Kelowa.desktop</launchable>
+  <provides><binary>kelowa</binary></provides>
+  <categories><category>System</category><category>PackageManager</category></categories>
+</component>

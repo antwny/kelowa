@@ -1,0 +1,35 @@
+Name:           kelowa
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Native desktop software catalog and package manager
+License:        GPL-3.0-or-later
+Source0:        %{name}-%{version}.tar.gz
+BuildRequires:  cargo
+BuildRequires:  clang
+BuildRequires:  gcc
+BuildRequires:  make
+BuildRequires:  pkgconfig(xcb)
+BuildRequires:  pkgconfig(xkbcommon-x11)
+BuildRequires:  pkgconfig(fontconfig)
+Requires:       vulkan-loader
+
+%description
+Kelowa Store browses AppStream catalogs and GitHub Releases in a native Rust
+interface and integrates applications with the Linux desktop.
+
+%prep
+%autosetup
+
+%build
+cargo build --release --locked -p kelowa-app
+
+%install
+make install DESTDIR="%{buildroot}" PREFIX="%{_prefix}"
+
+%files
+%{_bindir}/kelowa
+%{_datadir}/applications/io.github.antwny.Kelowa.desktop
+%{_datadir}/icons/hicolor/scalable/apps/io.github.antwny.Kelowa.svg
+%{_datadir}/metainfo/io.github.antwny.Kelowa.metainfo.xml
+%{_datadir}/mime/packages/io.github.antwny.Kelowa.xml
+%license %{_datadir}/licenses/kelowa/COPYING

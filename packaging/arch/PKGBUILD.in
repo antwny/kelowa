@@ -1,0 +1,26 @@
+pkgname=kelowa
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Native desktop software catalog and package manager'
+arch=('x86_64' 'aarch64')
+license=('GPL-3.0-or-later')
+depends=('libxcb' 'libxkbcommon-x11' 'vulkan-icd-loader' 'gcc-libs')
+makedepends=('cargo' 'clang' 'pkgconf' 'fontconfig')
+optdepends=('flatpak: Flatpak integration' 'squashfs-tools: AppImage metadata' 'gtk3: desktop launcher' 'polkit: native package authorization')
+source=("kelowa-$pkgver.tar.gz")
+sha256sums=('@SHA256@')
+
+prepare() {
+    cd "$srcdir/$pkgname-$pkgver"
+    cargo fetch --locked
+}
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    cargo build --release --frozen -p kelowa-app
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    make install DESTDIR="$pkgdir" PREFIX=/usr
+}

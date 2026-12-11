@@ -1,0 +1,12 @@
+/target
+*.db
+*.db-shm
+*.db-wal
+*.log
+/dist
+/web/dist
+/web/node_modules
+/web/.astro
+/web/.openidea/
+/.agents/
+/packaging/out

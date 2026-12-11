@@ -1,0 +1,84 @@
+name: Publish Linux release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  quality:
+    uses: ./.github/workflows/quality.yml
+
+  linux-x86_64:
+    needs: quality
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - name: Install GPUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config clang libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libvulkan-dev libgl1-mesa-dev \
+            libasound2-dev libfontconfig1-dev
+      - name: Build and stage release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          release_version="${RELEASE_TAG#v}"
+          package_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          test "$release_version" = "$package_version"
+          cargo build --locked --release -p kelowa-app
+          strip --strip-unneeded target/release/kelowa
+          ldd target/release/kelowa
+          mkdir -p target/release-package
+          cp target/release/kelowa target/release-package/kelowa
+          printf '%s\n' "$release_version" > target/release-package/VERSION
+          cp docs/kelowa.svg target/release-package/io.github.antwny.Kelowa.svg
+          cp packaging/io.github.antwny.Kelowa.desktop target/release-package/
+          cp packaging/io.github.antwny.Kelowa.metainfo.xml target/release-package/
+          cmp docs/kelowa.svg assets/icons/io.github.antwny.Kelowa.svg
+          tar -czf target/kelowa-linux-x86_64.tar.gz \
+            -C target/release-package kelowa VERSION io.github.antwny.Kelowa.svg \
+            io.github.antwny.Kelowa.desktop io.github.antwny.Kelowa.metainfo.xml
+          packaging/check-updater-compat.sh target/kelowa-linux-x86_64.tar.gz
+          (cd target && sha256sum kelowa-linux-x86_64.tar.gz \
+            > kelowa-linux-x86_64.tar.gz.sha256)
+          target/release/kelowa --version
+      - name: Smoke test dynamic libraries on common distributions
+        run: |
+          set -eu
+          for image in ubuntu:22.04 ubuntu:24.04; do
+            docker run --rm -v "$PWD/target/release/kelowa:/kelowa:ro" "$image" sh -ec '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1
+              ldd /kelowa
+              ! ldd /kelowa | grep -q "not found"
+              /kelowa --version
+            '
+          done
+          docker run --rm -v "$PWD/target/release/kelowa:/kelowa:ro" fedora:latest sh -ec '
+            dnf install -y libxcb libxkbcommon libxkbcommon-x11 vulkan-loader
+            ldd /kelowa
+            ! ldd /kelowa | grep -q "not found"
+            /kelowa --version
+          '
+          docker run --rm -v "$PWD/target/release/kelowa:/kelowa:ro" archlinux:latest sh -ec '
+            pacman -Sy --noconfirm libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader
+            ldd /kelowa
+            ! ldd /kelowa | grep -q "not found"
+            /kelowa --version
+          '
+      - name: Publish stable or pre-release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: docs/releases/${{ github.ref_name }}.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            target/kelowa-linux-x86_64.tar.gz
+            target/kelowa-linux-x86_64.tar.gz.sha256
