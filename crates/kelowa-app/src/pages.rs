@@ -32,7 +32,10 @@ use kelowa_ui::{alpha, color};
 
 pub fn render_page(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let padding = if app.page == Page::Details {
-        16.
+        match app.settings.density {
+            Density::Comfortable => 28.,
+            Density::Compact => 20.,
+        }
     } else {
         density_padding(&app.settings)
     };
@@ -1674,190 +1677,6 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
 
     if let Some(release) = app.github_release.clone() {
         page = page.child(github_project_header(app, &release, cx));
-        let installed = app
-            .installed_for_repo(&release.repo, Some(&release.name))
-            .cloned();
-        if let Some(installed) = installed {
-            let version = installed.version.clone();
-            let for_launch = installed.clone();
-            let for_remove = installed.clone();
-            let can_remove = matches!(
-                installed.backend,
-                Backend::Flatpak | Backend::Apt | Backend::AppImage
-            );
-            page = page.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .flex_wrap()
-                    .p(px(15.))
-                    .rounded(px(13.))
-                    .bg(kelowa_ui::theme::card_surface())
-                    .border_1()
-                    .border_color(kelowa_ui::theme::outline())
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(if app.settings.language == "es" {
-                                        "Instalada en este equipo"
-                                    } else {
-                                        "Installed on this device"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(color(kelowa_ui::TEXT_MUTED))
-                                    .child(version),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap_2()
-                            .child(
-                                ui::button("github-open-installed", "Open", ButtonTone::Secondary)
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.launch_installed(&for_launch, cx)
-                                    })),
-                            )
-                            .when(can_remove, |row| {
-                                row.child(
-                                    ui::button(
-                                        "github-remove-installed",
-                                        "Remove",
-                                        ButtonTone::Ghost,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |app, _, _, cx| {
-                                            app.confirm_remove(for_remove.clone(), cx)
-                                        },
-                                    )),
-                                )
-                            }),
-                    ),
-            );
-        } else if let Some(operation) =
-            app.operation
-                .iter()
-                .chain(app.operation_queue.iter())
-                .find(|operation| {
-                    !operation.finished
-                        && operation
-                            .key
-                            .strip_prefix("release:")
-                            .is_some_and(|key| key.starts_with(&format!("{}:", release.repo)))
-                })
-        {
-            page = page.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap_3()
-                    .p(px(15.))
-                    .rounded(px(13.))
-                    .bg(kelowa_ui::theme::card_surface())
-                    .border_1()
-                    .border_color(kelowa_ui::theme::outline())
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .child(if app.settings.language == "es" {
-                                "Instalación en curso"
-                            } else {
-                                "Installation in progress"
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(color(kelowa_ui::TEXT_MUTED))
-                                    .child(operation.message.clone()),
-                            ),
-                    )
-                    .child(kelowa_ui::progress_track(operation.fraction)),
-            );
-        } else {
-            let install_asset = preferred_install_asset(app, &release);
-            if let Some(asset) = install_asset {
-                let repo = release.repo.clone();
-                let selected_release = release.clone();
-                let name = asset.name.clone();
-                page = page.child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .flex_wrap()
-                        .p(px(15.))
-                        .rounded(px(13.))
-                        .bg(alpha(kelowa_ui::ACCENT, 0.10))
-                        .border_1()
-                        .border_color(alpha(kelowa_ui::ACCENT, 0.24))
-                        .child(
-                            div()
-                                .v_flex()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(ui::tr("Ready to install on this device")),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .min_w(px(0.))
-                                        .line_clamp(2)
-                                        .text_size(px(11.))
-                                        .text_color(color(kelowa_ui::TEXT_MUTED))
-                                        .child(format!(
-                                            "{} · {} · {}",
-                                            asset.kind().label(),
-                                            asset.name,
-                                            human_bytes(asset.size)
-                                        )),
-                                ),
-                        )
-                        .child(
-                            ui::button("github-auto-install", "Install", ButtonTone::Primary)
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.ask_confirmation(
-                                        format!("Install {name}?"),
-                                        format!(
-                                            "GitHub: {}\nVersion: {}\nPackage: {}",
-                                            repo, selected_release.tag, name
-                                        ),
-                                        "Install",
-                                        ConfirmAction::ReleaseAsset {
-                                            repo: repo.clone(),
-                                            release: Box::new(selected_release.clone()),
-                                            name: name.clone(),
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        ),
-                );
-            } else {
-                page = page.child(div().h_flex().items_center().gap_2()
-                .p(px(13.)).rounded(px(12.)).bg(alpha(kelowa_ui::WARNING, 0.08))
-                .border_1().border_color(alpha(kelowa_ui::WARNING, 0.18))
-                .child(ui::icon(IconName::Info, 16., color(kelowa_ui::WARNING)))
-                .child(div().text_size(px(12.)).text_color(color(kelowa_ui::TEXT_MUTED))
-                    .child(ui::tr("No compatible installer is available for this device. You can still download release files."))));
-            }
-        }
         if let Some(repo) = app.github_repo.as_deref()
             && let Some(images) = app.github_screenshots.get(repo).cloned()
             && !images.is_empty()
@@ -1913,6 +1732,7 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.github_release = Some(selected.clone());
                             app.github_release_expanded = false;
+                            app.github_assets_expanded = false;
                             app.release_versions_open = false;
                             cx.notify();
                         }))
@@ -1937,6 +1757,7 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .readmes
             .get(app.github_repo.as_deref().unwrap_or(""))
             .cloned()
+            .filter(|markdown| !markdown.trim().is_empty())
         {
             page = page.child(github_readme_section(app, markdown, cx));
         } else if app
@@ -1969,7 +1790,12 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         {
             page = page.child(app.screenshot_gallery("github-project-screenshots", &images, cx));
         }
-        if let Some(markdown) = app.readmes.get(&repo).cloned() {
+        if let Some(markdown) = app
+            .readmes
+            .get(&repo)
+            .cloned()
+            .filter(|markdown| !markdown.trim().is_empty())
+        {
             page = page.child(github_readme_section(app, markdown, cx));
         }
     }
@@ -2110,15 +1936,16 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     page.into_any_element()
 }
 
-fn github_readme_section(app: &KelowaApp, markdown: String, cx: &mut Context<KelowaApp>) -> Div {
+pub(crate) fn github_readme_section(
+    app: &KelowaApp,
+    markdown: String,
+    cx: &mut Context<KelowaApp>,
+) -> Div {
     let expandable = markdown.chars().count() > 900;
     let expanded = app.github_readme_expanded;
     let mut content = div()
         .w_full()
-        .p(px(18.))
-        .rounded(px(12.))
-        .border_1()
-        .border_color(kelowa_ui::theme::outline())
+        .max_w(px(900.))
         .child(TextView::markdown("github-readme", markdown));
     if expandable && !expanded {
         content = content.max_h(px(420.)).overflow_hidden();
@@ -2161,57 +1988,18 @@ fn github_project_header(
         .map(|r| r.description.clone())
         .unwrap_or_default();
     let stars = repo.as_ref().map(|r| r.stars);
-    let license = repo.as_ref().map(|r| r.license.clone()).unwrap_or_default();
-    let language = repo
-        .as_ref()
-        .map(|r| r.language.clone())
-        .unwrap_or_default();
-    let download_size = preferred_install_asset(app, release)
-        .filter(|asset| asset.size > 0)
-        .map(|asset| human_bytes(asset.size))
-        .unwrap_or_else(|| {
-            if app.settings.language == "es" {
-                "No disponible".into()
-            } else {
-                "Not available".into()
-            }
-        });
-    let license_value = if license.trim().is_empty() {
-        if app.settings.language == "es" {
-            "No declarada".to_string()
-        } else {
-            "Not declared".to_string()
-        }
-    } else {
-        license.clone()
-    };
-    let version = if release.tag.is_empty() {
-        if app.settings.language == "es" {
-            "Sin publicar".to_string()
-        } else {
-            "Not published".to_string()
-        }
-    } else {
-        release.tag.clone()
-    };
-    let total_downloads: u64 = app
-        .release_history
-        .iter()
-        .flat_map(|item| &item.assets)
-        .map(|asset| asset.download_count)
-        .sum();
-    let icon_path = app.github_icons.get(&release.repo).cloned();
+    let license = repo.as_ref().map(|r| r.license.as_str()).unwrap_or("");
     let icon_tile = div()
         .size(px(86.))
         .flex_shrink_0()
-        .rounded(px(18.))
+        .rounded(px(14.))
         .overflow_hidden()
-        .bg(alpha(kelowa_ui::ACCENT, 0.13))
+        .bg(kelowa_ui::theme::card_surface())
         .flex()
         .items_center()
         .justify_center();
-    let icon_tile = if let Some(path) = icon_path {
-        icon_tile.child(img(path).size_full().object_fit(ObjectFit::Cover))
+    let icon_tile = if let Some(path) = app.github_icons.get(&release.repo).cloned() {
+        icon_tile.child(img(path).size_full().object_fit(ObjectFit::Contain))
     } else {
         icon_tile.child(ui::icon(IconName::Github, 32., color(kelowa_ui::TEXT)))
     };
@@ -2219,120 +2007,257 @@ fn github_project_header(
         .as_ref()
         .map(|r| r.html_url.clone())
         .unwrap_or_else(|| format!("https://github.com/{}", release.repo));
+    let mut actions = div().h_flex().flex_wrap().gap_2();
+    let mut secondary = div().v_flex().gap_1().min_w(px(170.)).child(
+        ui::button("github-project-page", "Project page", ButtonTone::Ghost).on_click(cx.listener(
+            move |app, _, _, cx| {
+                app.detail_menu_open = false;
+                if let Err(error) = app.services.open_url(url.clone()) {
+                    app.push_toast(error.user_message(), false, cx);
+                }
+            },
+        )),
+    );
+    let repo_id = release.repo.clone();
+    secondary = secondary.child(
+        ui::button("github-copy-id", "Copy identifier", ButtonTone::Ghost).on_click(cx.listener(
+            move |app, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(repo_id.clone()));
+                app.detail_menu_open = false;
+                cx.notify();
+            },
+        )),
+    );
+    let installed_status = app
+        .installed_for_repo(
+            &release.repo,
+            app.github_selected_repo
+                .as_ref()
+                .map(|repo| repo.name.as_str())
+                .or(Some(release.name.as_str())),
+        )
+        .cloned();
+    let update_status = installed_status
+        .as_ref()
+        .and_then(|installed| {
+            app.updates.iter().find(|update| {
+                update.backend == installed.backend
+                    && update.package == installed.package
+                    && update.scope == installed.scope
+            })
+        })
+        .cloned();
+    if let Some(installed) = installed_status.clone() {
+        let available_update = app
+            .updates
+            .iter()
+            .find(|update| {
+                update.backend == installed.backend
+                    && update.package == installed.package
+                    && update.scope == installed.scope
+                    && matches!(
+                        update.backend,
+                        Backend::Flatpak | Backend::Apt | Backend::Dnf | Backend::Zypper
+                    )
+            })
+            .cloned();
+        let has_update = available_update.is_some();
+        if let Some(update) = available_update {
+            actions = actions.child(
+                ui::button("github-update-installed", "Update", ButtonTone::Primary).on_click(
+                    cx.listener(move |app, _, _, cx| {
+                        app.services.update_item(update.clone());
+                        cx.notify();
+                    }),
+                ),
+            );
+        } else if installed.backend == Backend::AppImage
+            && let Some(asset) = preferred_install_asset(app, release)
+        {
+            let repo = release.repo.clone();
+            let selected_release = release.clone();
+            let asset_name = asset.name;
+            let current_version = installed.version.clone();
+            actions = actions.child(
+                ui::button("github-update-installed", "Update", ButtonTone::Primary).on_click(
+                    cx.listener(move |app, _, _, cx| {
+                        app.ask_confirmation(
+                            format!("Update {}?", repo.rsplit('/').next().unwrap_or(&repo)),
+                            format!("GitHub: {repo}\nVersion: {current_version} → {}\nPackage: {asset_name}", selected_release.tag),
+                            "Update",
+                            ConfirmAction::ReleaseAsset {
+                                repo: repo.clone(),
+                                release: Box::new(selected_release.clone()),
+                                name: asset_name.clone(),
+                            },
+                            cx,
+                        );
+                    }),
+                ),
+            );
+        }
+        let for_launch = installed.clone();
+        actions = actions.child(
+            ui::button(
+                "github-open-installed",
+                "Open",
+                if has_update {
+                    ButtonTone::Secondary
+                } else {
+                    ButtonTone::Primary
+                },
+            )
+            .on_click(cx.listener(move |app, _, _, cx| app.launch_installed(&for_launch, cx))),
+        );
+        if matches!(installed.backend, Backend::Flatpak | Backend::AppImage)
+            || kelowa_backends::native::adapter(installed.backend).is_some()
+        {
+            secondary = secondary.child(
+                ui::button("github-remove-installed", "Remove", ButtonTone::Danger).on_click(
+                    cx.listener(move |app, _, _, cx| {
+                        app.detail_menu_open = false;
+                        app.confirm_remove(installed.clone(), cx)
+                    }),
+                ),
+            );
+        }
+    } else if let Some(operation) =
+        app.operation
+            .iter()
+            .chain(app.operation_queue.iter())
+            .find(|operation| {
+                !operation.finished
+                    && operation
+                        .key
+                        .strip_prefix("release:")
+                        .is_some_and(|key| key.starts_with(&format!("{}:", release.repo)))
+            })
+    {
+        actions = actions.child(
+            div()
+                .v_flex()
+                .gap_1()
+                .w(px(210.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(kelowa_ui::ACCENT))
+                        .child(operation.message.clone()),
+                )
+                .child(kelowa_ui::progress_track(operation.fraction)),
+        );
+    } else if let Some(asset) = preferred_install_asset(app, release) {
+        let repo = release.repo.clone();
+        let selected_release = release.clone();
+        let name = asset.name.clone();
+        actions = actions.child(
+            ui::button("github-auto-install", "Install", ButtonTone::Primary).on_click(
+                cx.listener(move |app, _, _, cx| {
+                    app.ask_confirmation(
+                        format!("Install {name}?"),
+                        format!(
+                            "GitHub: {}\nVersion: {}\nPackage: {}",
+                            repo, selected_release.tag, name
+                        ),
+                        "Install",
+                        ConfirmAction::ReleaseAsset {
+                            repo: repo.clone(),
+                            release: Box::new(selected_release.clone()),
+                            name: name.clone(),
+                        },
+                        cx,
+                    );
+                }),
+            ),
+        );
+    }
+    actions = actions.child(
+        div()
+            .v_flex()
+            .items_end()
+            .gap_1()
+            .child(
+                ui::icon_button_sized("github-more-actions", IconName::Ellipsis, 22.)
+                    .aria_label(ui::tr("More actions"))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.detail_menu_open = !app.detail_menu_open;
+                        cx.notify();
+                    })),
+            )
+            .when(app.detail_menu_open, |menu| {
+                menu.child(
+                    secondary
+                        .p(px(6.))
+                        .rounded(px(9.))
+                        .bg(kelowa_ui::theme::overlay_surface())
+                        .border_1()
+                        .border_color(kelowa_ui::theme::outline()),
+                )
+            }),
+    );
+    let mut metrics = div()
+        .h_flex()
+        .flex_wrap()
+        .gap_4()
+        .py(px(18.))
+        .border_b_1()
+        .border_color(kelowa_ui::theme::outline())
+        .child(ui::detail_metric("GitHub Releases".into(), "Source"));
+    if let Some(asset) = preferred_install_asset(app, release).filter(|asset| asset.size > 0) {
+        metrics = metrics.child(ui::detail_metric(human_bytes(asset.size), "Download size"));
+    }
+    if !license.trim().is_empty() {
+        metrics = metrics.child(ui::detail_metric(license.to_string(), "License"));
+    }
+    if !release.tag.trim().is_empty() {
+        metrics = metrics.child(ui::detail_metric(release.tag.clone(), "Version"));
+    }
+    if let Some(stars) = stars {
+        metrics = metrics.child(ui::detail_metric(format_count(stars), "GitHub stars"));
+    }
+    let downloads: u64 = app
+        .release_history
+        .iter()
+        .flat_map(|item| &item.assets)
+        .map(|asset| asset.download_count)
+        .sum();
+    if downloads > 0 {
+        metrics = metrics.child(ui::detail_metric(
+            format_count(downloads),
+            "Release downloads",
+        ));
+    }
     div()
         .v_flex()
         .w_full()
         .min_w(px(0.))
         .gap_3()
-        .p(px(22.))
-        .rounded(px(16.))
-        .border_1()
-        .border_color(kelowa_ui::theme::outline())
-        .child(
-            div()
-                .h_flex()
-                .gap_4()
-                .flex_wrap()
-                .items_center()
-                .child(icon_tile)
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_1()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(26.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(color(kelowa_ui::TEXT))
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(color(kelowa_ui::TEXT_MUTED))
-                                .child(owner),
-                        ),
-                )
-                .child(
-                    ui::icon_button_sized("github-project-page", IconName::Github, 22.)
-                        .aria_label(ui::tr("Project page"))
-                        .flex_shrink_0()
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            if let Err(error) = app.services.open_url(url.clone()) {
-                                app.push_toast(error.user_message(), false, cx);
-                            }
-                        })),
-                ),
-        )
-        .child(
+        .child(ui::detail_header(
+            icon_tile.into_any_element(),
+            name,
+            owner,
+            description,
             div()
                 .h_flex()
                 .gap_2()
-                .flex_wrap()
                 .child(ui::backend_tag(Backend::GitHub))
-                .when(!language.is_empty(), |row| {
+                .when_some(installed_status, |row, installed| {
+                    row.child(ui::installed_tag()).child(ui::tag(
+                        format!("v{}", installed.version),
+                        color(kelowa_ui::TEXT_MUTED),
+                        kelowa_ui::theme::card_surface(),
+                    ))
+                })
+                .when_some(update_status, |row, update| {
                     row.child(ui::tag(
-                        language,
-                        color(kelowa_ui::TEXT),
-                        alpha(0xFFFFFF, 0.07),
+                        format!("{} · {}", ui::tr("Update available"), update.new_version),
+                        color(kelowa_ui::ACCENT),
+                        alpha(kelowa_ui::ACCENT, 0.12),
                     ))
                 }),
-        )
-        .when(!description.is_empty(), |panel| {
-            panel.child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(px(19.))
-                    .text_color(color(kelowa_ui::TEXT_MUTED))
-                    .child(description),
-            )
-        })
-        .child(
-            div()
-                .h_flex()
-                .gap_4()
-                .flex_wrap()
-                .py(px(18.))
-                .justify_between()
-                .border_b_1()
-                .border_color(kelowa_ui::theme::outline())
-                .child(repo_metric(download_size, "Download size"))
-                .child(repo_metric(license_value, "License"))
-                .child(repo_metric(version, "Version"))
-                .child(repo_metric("GitHub Releases".into(), "Source"))
-                .when_some(stars, |row, count| {
-                    row.child(repo_metric(format_count(count), "GitHub stars"))
-                })
-                .child(repo_metric(
-                    format_count(total_downloads),
-                    "Release downloads",
-                )),
-        )
-}
-
-fn repo_metric(value: String, label: &'static str) -> Div {
-    div()
-        .v_flex()
-        .min_w(px(120.))
-        .gap_1()
-        .items_center()
-        .child(
-            div()
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color(kelowa_ui::TEXT))
-                .child(value),
-        )
-        .child(
-            div()
-                .text_size(px(10.5))
-                .text_color(color(kelowa_ui::TEXT_MUTED))
-                .child(ui::tr(label)),
-        )
+            actions,
+        ))
+        .child(metrics)
 }
 
 fn preferred_install_asset(
@@ -2377,16 +2302,8 @@ fn release_card(
     let body_expanded = app.github_release_expanded;
     let html_url = release.html_url.clone();
     let preferred_asset_name = preferred_install_asset(app, &release).map(|asset| asset.name);
-    let mut card = div()
-        .v_flex()
-        .w_full()
-        .gap_3()
-        .p(px(18.))
-        .rounded(px(14.))
-        .bg(kelowa_ui::theme::card_surface())
-        .border_1()
-        .border_color(kelowa_ui::theme::outline())
-        .child(
+    let mut card =
+        div().v_flex().w_full().gap_3().child(
             div()
                 .h_flex()
                 .justify_between()
@@ -2415,7 +2332,7 @@ fn release_card(
                                 .child(ui::tag(
                                     tag.clone(),
                                     color(kelowa_ui::TEXT),
-                                    alpha(0xFFFFFF, 0.06),
+                                    kelowa_ui::theme::card_surface(),
                                 ))
                                 .when(release.prerelease, |this| {
                                     this.child(ui::tag(
@@ -2483,29 +2400,41 @@ fn release_card(
         }
     }
 
+    if release.assets.is_empty() {
+        return card;
+    }
     card = card.child(
         div()
-            .text_size(px(10.5))
+            .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(color(kelowa_ui::TEXT_MUTED))
-            .child(ui::tr("ASSETS")),
+            .child(ui::tr("Files")),
     );
-
-    if release.assets.is_empty() {
-        card = card.child(
-            div()
-                .text_size(px(11.5))
-                .text_color(color(kelowa_ui::TEXT_MUTED))
-                .child(ui::tr(
-                    "This release does not publish any downloadable assets.",
-                )),
-        );
-    }
-
+    let mut sorted_assets = release.assets.clone();
+    sorted_assets.sort_by_key(|asset| {
+        let compatible = !asset.incompatible_architecture(std::env::consts::ARCH);
+        let installable = app.services.can_install_asset(asset.kind());
+        if preferred_asset_name.as_deref() == Some(asset.name.as_str()) {
+            0
+        } else if compatible && installable {
+            1
+        } else if compatible {
+            2
+        } else {
+            3
+        }
+    });
+    let asset_count = sorted_assets.len();
+    let visible_assets = if app.github_assets_expanded {
+        asset_count
+    } else {
+        8
+    };
     let mut assets = div().v_flex().gap_2().w_full();
-    for asset in release.assets.clone() {
+    for asset in sorted_assets.into_iter().take(visible_assets) {
         let kind = asset.kind();
-        let installable = preferred_asset_name.as_deref() == Some(asset.name.as_str());
+        let installable = app.services.can_install_asset(kind)
+            && !asset.incompatible_architecture(std::env::consts::ARCH);
+        let recommended = preferred_asset_name.as_deref() == Some(asset.name.as_str());
         let provenance = format!(
             "GitHub: {}\nVersion: {}\nSHA-256: {}",
             repo,
@@ -2515,7 +2444,8 @@ fn release_card(
         let asset_name = asset.name.clone();
         let repo_for_install = repo.clone();
         let release_for_install = release.clone();
-        let verified = asset.sha256.is_some();
+        let hash_published = asset.sha256.is_some();
+        let other_architecture = asset.incompatible_architecture(std::env::consts::ARCH);
         let asset_row = div()
             .h_flex()
             .gap_3()
@@ -2523,8 +2453,7 @@ fn release_card(
             .px(px(12.))
             .py(px(9.))
             .rounded(px(10.))
-            .bg(alpha(0xFFFFFF, 0.03))
-            .border_1()
+            .border_b_1()
             .border_color(kelowa_ui::theme::outline())
             .child(ui::icon(
                 IconName::FileText,
@@ -2558,42 +2487,43 @@ fn release_card(
                             .child(ui::tag(
                                 kind.label(),
                                 color(kelowa_ui::TEXT_MUTED),
-                                alpha(0xFFFFFF, 0.05),
+                                kelowa_ui::theme::card_surface(),
                             ))
-                            .when(verified, |this| {
+                            .when(hash_published, |this| {
                                 this.child(ui::tag(
-                                    "SHA-256",
-                                    color(kelowa_ui::SUCCESS),
-                                    alpha(kelowa_ui::SUCCESS, 0.12),
+                                    ui::tr("SHA-256 published"),
+                                    color(kelowa_ui::TEXT_MUTED),
+                                    kelowa_ui::theme::card_surface(),
                                 ))
                             })
-                            .when(!verified, |this| {
+                            .when(other_architecture, |this| {
                                 this.child(ui::tag(
-                                    "No checksum",
+                                    ui::tr("Other architecture"),
                                     color(kelowa_ui::WARNING),
                                     alpha(kelowa_ui::WARNING, 0.12),
                                 ))
                             }),
                     ),
             );
-        let asset_row = if installable {
-            asset_row.child(ui::tag(
-                "Selected for this device",
-                color(kelowa_ui::ACCENT),
-                alpha(kelowa_ui::ACCENT, 0.12),
-            ))
-        } else {
-            asset_row.child(
+        let asset_row = asset_row
+            .when(recommended, |row| {
+                row.child(ui::tag(
+                    ui::tr("Recommended"),
+                    color(kelowa_ui::ACCENT),
+                    alpha(kelowa_ui::ACCENT, 0.12),
+                ))
+            })
+            .child(
                 ui::button(
                     format!("asset-{}", asset.name),
-                    "Download",
+                    if installable { "Install" } else { "Download" },
                     ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     let repo = repo_for_install.clone();
                     let release = release_for_install.clone();
                     let name = asset_name.clone();
-                    let action = "Download";
+                    let action = if installable { "Install" } else { "Download" };
                     app.ask_confirmation(
                         format!("{action} {name}?"),
                         provenance.clone(),
@@ -2606,11 +2536,26 @@ fn release_card(
                         cx,
                     );
                 })),
-            )
-        };
+            );
         assets = assets.child(asset_row);
     }
-    card.child(assets)
+    card.child(assets).when(asset_count > 8, |section| {
+        section.child(
+            ui::button(
+                "github-assets-toggle",
+                if app.github_assets_expanded {
+                    "Show less"
+                } else {
+                    "View all files"
+                },
+                ButtonTone::Ghost,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.github_assets_expanded = !app.github_assets_expanded;
+                cx.notify();
+            })),
+        )
+    })
 }
 
 fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {

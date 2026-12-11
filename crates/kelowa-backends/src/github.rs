@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
@@ -169,11 +169,24 @@ impl GitHubClient {
         }
         let limit = limit.clamp(1, 12);
         let mut image_count = 0;
+        let mut seen = HashSet::new();
         if let Ok(Some(readme)) = self.readme(repo).await {
-            for target in readme.lines().flat_map(readme_image_targets).take(24) {
+            for target in readme
+                .lines()
+                .filter(|line| !line.trim_start().starts_with('>'))
+                .flat_map(|line| {
+                    readme_image_targets(line)
+                        .into_iter()
+                        .filter(move |target| likely_project_screenshot(line, target))
+                })
+                .take(24)
+            {
                 let Some(url) = resolve_image_url(repo, branch, &target) else {
                     continue;
                 };
+                if !seen.insert(url.clone()) {
+                    continue;
+                }
                 if let Ok(bytes) = self.get_bytes(url).await
                     && let Some(extension) = image_extension(&bytes)
                     && extension != "svg"
@@ -218,6 +231,9 @@ impl GitHubClient {
                 "https://raw.githubusercontent.com/{repo}/{}/{path}",
                 urlencode(branch)
             );
+            if !seen.insert(image_url.clone()) {
+                continue;
+            }
             if let Ok(bytes) = self.get_bytes(image_url).await
                 && let Some(extension) = image_extension(&bytes)
                 && extension != "svg"
@@ -232,12 +248,15 @@ impl GitHubClient {
         Ok(())
     }
 
-    /// Prefer the first image advertised near the top of the README, then use
-    /// the repository owner's avatar as a reliable fallback.
+    /// Use only a plausible project icon; a README screenshot, QR code, or
+    /// repository owner's avatar must not impersonate the application icon.
     pub async fn application_icon(&self, repo: &str) -> Result<Option<RepoScreenshot>> {
         let details = self.repository(repo).await?;
         let readme = self.readme(repo).await.ok().flatten().unwrap_or_default();
         for target in readme.lines().take(80).flat_map(readme_image_targets) {
+            if !likely_project_icon(&target) {
+                continue;
+            }
             let Some(url) = resolve_image_url(repo, &details.default_branch, &target) else {
                 continue;
             };
@@ -251,14 +270,7 @@ impl GitHubClient {
                 }));
             }
         }
-        let Ok(bytes) = self.get_bytes(details.owner_avatar).await else {
-            return Ok(None);
-        };
-        Ok(image_extension(&bytes).map(|extension| RepoScreenshot {
-            name: "owner-avatar".into(),
-            extension,
-            bytes,
-        }))
+        Ok(None)
     }
 
     pub async fn releases(&self, repo: &str, limit: usize) -> Result<Vec<Release>> {
@@ -747,6 +759,51 @@ fn is_project_screenshot(path: &str) -> bool {
     image && (screenshot_folder || docs_images)
 }
 
+fn likely_project_screenshot(line: &str, target: &str) -> bool {
+    let context = format!("{} {}", line, target).to_ascii_lowercase();
+    if [
+        "qr",
+        "qrcode",
+        "sponsor",
+        "donate",
+        "badge",
+        "shield",
+        "logo",
+        "avatar",
+        "icon",
+        "banner",
+        "githubusercontent.com/u/",
+    ]
+    .iter()
+    .any(|word| context.contains(word))
+    {
+        return false;
+    }
+    [
+        "screenshot",
+        "screen-shot",
+        "capture",
+        "captura",
+        "demo",
+        "preview",
+        "interface",
+        "screencast",
+        "ui/",
+    ]
+    .iter()
+    .any(|word| context.contains(word))
+}
+
+fn likely_project_icon(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    ["icon", "logo", "app-logo", "application-logo"]
+        .iter()
+        .any(|word| lower.contains(word))
+        && !["badge", "shield", "sponsor", "donate", "qr", "banner"]
+            .iter()
+            .any(|word| lower.contains(word))
+}
+
 fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
@@ -986,6 +1043,28 @@ fn urlencode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readme_gallery_selection_keeps_interface_images_and_rejects_promotions() {
+        assert!(likely_project_screenshot(
+            "![Main interface](docs/screenshots/main.png)",
+            "docs/screenshots/main.png"
+        ));
+        assert!(likely_project_screenshot(
+            "![Demo](assets/vertical.gif)",
+            "assets/vertical.gif"
+        ));
+        assert!(!likely_project_screenshot(
+            "![Sponsor QR](assets/qr.png)",
+            "assets/qr.png"
+        ));
+        assert!(!likely_project_screenshot(
+            "![Logo](assets/logo.png)",
+            "assets/logo.png"
+        ));
+        assert!(likely_project_icon("assets/app-icon.png"));
+        assert!(!likely_project_icon("assets/sponsor-avatar.png"));
+    }
 
     fn one_response(response: &'static str) -> String {
         use std::io::{Read as _, Write as _};

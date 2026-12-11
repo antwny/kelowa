@@ -65,6 +65,19 @@ pub fn tr(text: &str) -> String {
         "installing" => "Instalando", "downloading" => "Descargando",
         "failed" => "Fallida", "cancelled" => "Cancelada", "verified" => "Verificada",
         "License" => "Licencia", "Version" => "Versión", "Source" => "Origen",
+        "Description" => "Descripción", "Files" => "Archivos",
+        "Recommended" => "Recomendado", "SHA-256 published" => "SHA-256 publicado",
+        "Update available" => "Actualización disponible",
+        "Updating" => "Actualizando",
+        "View all files" => "Ver todos los archivos",
+        "This is a prerelease" => "Esta es una versión preliminar",
+        "Other architecture" => "Otra arquitectura",
+        "Package architecture:" => "Arquitectura del paquete:",
+        "Requires" => "Requiere",
+        "Runtime requirement" => "Requisito de ejecución",
+        "More actions" => "Más acciones",
+        "Copy identifier" => "Copiar identificador",
+        "Published SHA-256" => "SHA-256 publicado",
         "Download size" => "Tamaño de descarga", "GitHub stars" => "Estrellas de GitHub",
         "Flathub installs" => "Instalaciones de Flathub", "Project website" => "Sitio del proyecto",
         "View GitHub release" => "Ver versión en GitHub", "GitHub downloads" => "Descargas de GitHub",
@@ -197,6 +210,88 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kelowa_core::model::{AppEntry, Backend, InstalledApp, Update};
 use kelowa_ui::{ACCENT, ERROR, SUCCESS, SURFACE, TEXT, TEXT_MUTED, WARNING, alpha, color};
+
+/// The same header geometry is used by catalogue entries and GitHub projects.
+/// Callers provide their own icon and actions so provider capabilities stay in
+/// the page controller rather than leaking into this visual component.
+pub fn detail_header(
+    icon: AnyElement,
+    name: String,
+    developer: String,
+    summary: String,
+    tags: Div,
+    actions: Div,
+) -> Div {
+    div()
+        .v_flex()
+        .w_full()
+        .min_w(px(0.))
+        .gap_3()
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_4()
+                .child(icon)
+                .child(
+                    div()
+                        .v_flex()
+                        .flex_1()
+                        .min_w(px(180.))
+                        .gap_1()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(29.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(TEXT))
+                                .child(name),
+                        )
+                        .when(!developer.is_empty(), |column| {
+                            column.child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(color(TEXT_MUTED))
+                                    .child(developer),
+                            )
+                        })
+                        .child(tags),
+                )
+                .child(actions),
+        )
+        .when(!summary.trim().is_empty(), |header| {
+            header.child(
+                div()
+                    .max_w(px(760.))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .text_color(color(TEXT_MUTED))
+                    .child(summary),
+            )
+        })
+}
+
+pub fn detail_metric(value: String, caption: &'static str) -> Div {
+    div()
+        .v_flex()
+        .min_w(px(125.))
+        .gap_1()
+        .child(
+            div()
+                .truncate()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(TEXT))
+                .child(value),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(color(TEXT_MUTED))
+                .child(tr(caption)),
+        )
+}
 
 pub const CARD_WIDTH: f32 = 204.0;
 

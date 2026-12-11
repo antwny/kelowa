@@ -72,7 +72,7 @@ impl Tone {
             Tone::Success => (color(SUCCESS), alpha(SUCCESS, 0.14)),
             Tone::Warning => (color(WARNING), alpha(WARNING, 0.14)),
             Tone::Danger => (color(ERROR), alpha(ERROR, 0.14)),
-            Tone::Neutral => (color(TEXT_MUTED), alpha(0xFFFFFF, 0.06)),
+            Tone::Neutral => (color(TEXT_MUTED), alpha(TEXT, 0.06)),
         }
     }
 }
@@ -92,7 +92,7 @@ pub fn progress_track(fraction: Option<f32>) -> Div {
         .h(px(6.))
         .w_full()
         .rounded_full()
-        .bg(alpha(0xFFFFFF, 0.08))
+        .bg(alpha(TEXT, 0.08))
         .overflow_hidden()
         .child(
             div()

@@ -430,6 +430,8 @@ pub struct KelowaApp {
     github_origin: Page,
     pub(crate) release_versions_open: bool,
     pub(crate) github_release_expanded: bool,
+    pub(crate) github_assets_expanded: bool,
+    pub(crate) detail_menu_open: bool,
     pub(crate) github_readme_expanded: bool,
     pub(crate) readmes: HashMap<String, String>,
     pub(crate) readme_pending: HashSet<String>,
@@ -715,6 +717,8 @@ impl KelowaApp {
             github_origin: Page::Discover,
             release_versions_open: false,
             github_release_expanded: false,
+            github_assets_expanded: false,
+            detail_menu_open: false,
             github_readme_expanded: false,
             readmes: HashMap::new(),
             readme_pending: HashSet::new(),
@@ -1807,10 +1811,12 @@ impl KelowaApp {
         {
             self.services.fetch_flatpak_metadata(entry.app_id.clone());
         }
-        if let Some(repo) = entry
-            .homepage
-            .as_deref()
-            .and_then(kelowa_backends::github::repo_from_url)
+        if self.settings.source_enabled(Backend::GitHub)
+            && let Some(repo) = entry
+                .homepage
+                .as_deref()
+                .and_then(kelowa_backends::github::repo_from_url)
+            && !self.github_screenshots.contains_key(&repo)
             && self.github_screenshots_pending.insert(repo.clone())
         {
             self.services.github_screenshots(repo);
@@ -1838,6 +1844,8 @@ impl KelowaApp {
         self.expanded_screenshot = None;
         self.preview_images.clear();
         self.description_expanded = false;
+        self.github_readme_expanded = false;
+        self.detail_menu_open = false;
         self.switch_page_raw(Page::Details);
         cx.notify();
     }
@@ -1852,12 +1860,15 @@ impl KelowaApp {
             .repo_screenshot_index
             .min(paths.len().saturating_sub(1));
         let count = paths.len();
+        let image_width = if count == 1 { 590. } else { 390. };
+        let image_height = if count == 1 { 330. } else { 220. };
         let children = paths.iter().cloned().enumerate().map(|(number, path)| {
             let preview = paths.to_vec();
             div()
                 .id((id, number))
                 .v_flex()
-                .w(px(390.))
+                .w(px(image_width))
+                .max_w_full()
                 .flex_shrink_0()
                 .gap_2()
                 .cursor_pointer()
@@ -1866,20 +1877,15 @@ impl KelowaApp {
                 }))
                 .child(
                     div()
-                        .w(px(390.))
-                        .h(px(220.))
+                        .w(px(image_width))
+                        .max_w_full()
+                        .h(px(image_height))
                         .overflow_hidden()
                         .rounded(px(11.))
                         .bg(alpha(SURFACE, 0.45))
                         .border_1()
                         .border_color(kelowa_ui::theme::outline())
                         .child(img(path).size_full().object_fit(ObjectFit::Contain)),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(color(TEXT_MUTED))
-                        .child(format!("{} / {}", number + 1, count)),
                 )
         });
         let controls = div()
@@ -1933,7 +1939,7 @@ impl KelowaApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(ui::tr("Screenshots")),
                     )
-                    .child(controls),
+                    .when(count > 1, |row| row.child(controls)),
             )
             .child(
                 div()
@@ -2060,12 +2066,20 @@ impl KelowaApp {
     pub(crate) fn installed_for_repo(
         &self,
         repo: &str,
-        _project_name: Option<&str>,
+        project_name: Option<&str>,
     ) -> Option<&InstalledApp> {
         let github_id = crate::services::github_app_id(repo);
-        self.installed.iter().find(|app| {
-            app.app_id.eq_ignore_ascii_case(&github_id) && app.backend == Backend::AppImage
-        })
+        self.installed
+            .iter()
+            .find(|app| app.app_id.eq_ignore_ascii_case(&github_id))
+            .or_else(|| {
+                self.installed.iter().find(|app| {
+                    matches!(
+                        app.backend,
+                        Backend::AppImage | Backend::Apt | Backend::Dnf | Backend::Zypper
+                    ) && crate::services::github_repo_matches_installed(app, repo, project_name)
+                })
+            })
     }
 
     pub(crate) fn icon_for(&self, key: &str, icon: &IconRef) -> Option<PathBuf> {
@@ -2149,6 +2163,8 @@ impl KelowaApp {
         self.github_release = None;
         self.github_repo = None;
         self.github_release_expanded = false;
+        self.github_assets_expanded = false;
+        self.detail_menu_open = false;
         self.github_readme_expanded = false;
         self.github_generation = self.github_generation.wrapping_add(1);
         self.services.github_search(trimmed, self.github_generation);
@@ -2175,6 +2191,8 @@ impl KelowaApp {
         self.repo_gallery_scroll.set_offset(point(px(0.), px(0.)));
         self.release_versions_open = false;
         self.github_release_expanded = false;
+        self.github_assets_expanded = false;
+        self.detail_menu_open = false;
         self.github_readme_expanded = false;
         self.request_readme(repo.clone());
         if self.github_icons_pending.insert(repo.clone()) {
@@ -2787,6 +2805,7 @@ impl KelowaApp {
                 .top_0()
                 .left_0()
                 .size_full()
+                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3130,29 +3149,118 @@ impl KelowaApp {
             .as_ref()
             .and_then(|system| system.backend(Backend::AppImage))
             .is_some_and(|backend| backend.available);
-        let can_manage = matches!(entry.backend, Backend::Flatpak | Backend::Apt)
+        let can_manage = (matches!(entry.backend, Backend::Flatpak)
+            || kelowa_backends::native::adapter(entry.backend).is_some())
+            && self
+                .system
+                .as_ref()
+                .and_then(|system| system.backend(entry.backend))
+                .is_some_and(|backend| backend.available)
             || (entry.backend == Backend::AppImage && appimage_available);
-        let screenshots = self
+        let mut screenshots = self
             .screenshots
             .get(&entry.key)
             .cloned()
             .unwrap_or_default();
+        let related_repo = entry
+            .homepage
+            .as_deref()
+            .and_then(kelowa_backends::github::repo_from_url);
+        if screenshots.is_empty()
+            && let Some(repo) = related_repo.as_deref()
+            && let Some(images) = self.github_screenshots.get(repo)
+        {
+            screenshots = images.clone();
+        }
 
         let mut actions = div().h_flex().gap_2().flex_wrap();
-        if let Some(item) = installed.clone() {
-            let launch = item.clone();
-            actions = actions.child(
-                ui::button("detail-open", "Open", ui::ButtonTone::Primary).on_click(
-                    cx.listener(move |this, _, _, cx| this.launch_installed(&launch, cx)),
+        let mut secondary = div().v_flex().gap_1().min_w(px(170.));
+        let mut has_secondary = false;
+        if !entry.app_id.is_empty() {
+            has_secondary = true;
+            let app_id = entry.app_id.clone();
+            secondary = secondary.child(
+                ui::button("detail-copy-id", "Copy identifier", ui::ButtonTone::Ghost).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(app_id.clone()));
+                        this.detail_menu_open = false;
+                        cx.notify();
+                    }),
                 ),
             );
-            if matches!(
-                item.backend,
-                Backend::Flatpak | Backend::Apt | Backend::AppImage
-            ) {
+        }
+        if let Some(item) = installed.clone() {
+            let available_update = self
+                .updates
+                .iter()
+                .find(|update| {
+                    update.backend == item.backend
+                        && update.package == item.package
+                        && update.scope == item.scope
+                        && matches!(
+                            update.backend,
+                            Backend::Flatpak | Backend::Apt | Backend::Dnf | Backend::Zypper
+                        )
+                })
+                .cloned();
+            let update_key = format!(
+                "update:{}:{}:{}",
+                item.backend.id(),
+                item.scope.as_deref().unwrap_or(""),
+                item.package
+            );
+            let active_update = self
+                .operation
+                .as_ref()
+                .filter(|operation| !operation.finished && operation.key == update_key);
+            let has_update = available_update.is_some();
+            if let Some(operation) = active_update {
                 actions = actions.child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .w(px(210.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(color(ACCENT))
+                                .child(ui::tr("Updating")),
+                        )
+                        .child(kelowa_ui::progress_track(operation.fraction)),
+                );
+            } else if let Some(update) = available_update {
+                actions = actions.child(
+                    ui::button("detail-update", "Update", ui::ButtonTone::Primary).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.services.update_item(update.clone());
+                            cx.notify();
+                        }),
+                    ),
+                );
+            }
+            let launch = item.clone();
+            actions = actions.child(
+                ui::button(
+                    "detail-open",
+                    "Open",
+                    if has_update {
+                        ui::ButtonTone::Secondary
+                    } else {
+                        ui::ButtonTone::Primary
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.launch_installed(&launch, cx))),
+            );
+            if matches!(item.backend, Backend::Flatpak | Backend::AppImage)
+                || kelowa_backends::native::adapter(item.backend).is_some()
+            {
+                has_secondary = true;
+                secondary = secondary.child(
                     ui::button("detail-remove", "Remove", ui::ButtonTone::Danger).on_click(
-                        cx.listener(move |this, _, _, cx| this.confirm_remove(item.clone(), cx)),
+                        cx.listener(move |this, _, _, cx| {
+                            this.detail_menu_open = false;
+                            this.confirm_remove(item.clone(), cx)
+                        }),
                     ),
                 );
             }
@@ -3274,56 +3382,61 @@ impl KelowaApp {
             }
         }
         if let Some(homepage) = entry.homepage.clone() {
-            let project_icon =
-                if entry.backend == Backend::GitHub || homepage.contains("github.com/") {
-                    IconName::Github
-                } else {
-                    IconName::Globe
-                };
-            actions = actions.child(
-                ui::icon_button_sized("detail-homepage", project_icon, 22.)
-                    .aria_label(ui::tr("Project website"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            has_secondary = true;
+            secondary = secondary.child(
+                ui::button("detail-homepage", "Project website", ui::ButtonTone::Ghost).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.detail_menu_open = false;
                         if let Err(error) = this.services.open_url(homepage.clone()) {
                             this.push_toast(error.user_message(), false, cx);
                         }
-                    })),
+                    }),
+                ),
             );
         }
         if let Some(release_url) = entry.release_url.clone() {
-            actions = actions.child(
+            has_secondary = true;
+            secondary = secondary.child(
                 ui::button(
                     "detail-release",
                     "View GitHub release",
                     ui::ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.detail_menu_open = false;
                     if let Err(error) = this.services.open_url(release_url.clone()) {
                         this.push_toast(error.user_message(), false, cx);
                     }
                 })),
             );
         }
-        let metric = |value: String, caption: &'static str| {
-            div()
-                .v_flex()
-                .min_w(px(120.))
-                .gap_1()
-                .items_center()
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(TEXT))
-                        .child(value),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(color(TEXT_MUTED))
-                        .child(ui::tr(caption)),
-                )
-        };
+        if has_secondary {
+            actions = actions.child(
+                div()
+                    .v_flex()
+                    .items_end()
+                    .gap_1()
+                    .child(
+                        ui::icon_button_sized("detail-more-actions", IconName::Ellipsis, 22.)
+                            .aria_label(ui::tr("More actions"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.detail_menu_open = !this.detail_menu_open;
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.detail_menu_open, |menu| {
+                        menu.child(
+                            secondary
+                                .p(px(6.))
+                                .rounded(px(9.))
+                                .bg(kelowa_ui::theme::overlay_surface())
+                                .border_1()
+                                .border_color(kelowa_ui::theme::outline()),
+                        )
+                    }),
+            );
+        }
+        let metric = ui::detail_metric;
         let (remote_size, remote_license) = self
             .flatpak_metadata
             .get(&entry.app_id)
@@ -3338,46 +3451,26 @@ impl KelowaApp {
             .gap_4()
             .flex_wrap()
             .py(px(18.))
-            .justify_between()
             .border_b_1()
             .border_color(kelowa_ui::theme::outline())
-            .child(metric(
-                display_size
-                    .map(kelowa_core::util::human_bytes)
-                    .unwrap_or_else(|| "Not available".into()),
-                "Download size",
-            ))
-            .child(metric(friendly_license(&display_license), "License"))
-            .child(metric(
-                if entry.version.is_empty() {
-                    "Not published".into()
-                } else {
-                    entry.version.clone()
-                },
-                "Version",
-            ))
             .child(metric(entry.backend.label().into(), "Source"));
+        if let Some(size) = display_size {
+            metrics = metrics.child(metric(
+                kelowa_core::util::human_bytes(size),
+                "Download size",
+            ));
+        }
+        if !display_license.trim().is_empty() {
+            metrics = metrics.child(metric(friendly_license(&display_license), "License"));
+        }
+        if !entry.version.trim().is_empty() {
+            metrics = metrics.child(metric(entry.version.clone(), "Version"));
+        }
         if let Some(stars) = entry.stars {
             metrics = metrics.child(metric(format_count(stars), "GitHub stars"));
         }
         if let Some(downloads) = entry.downloads {
             metrics = metrics.child(metric(format_count(downloads), "GitHub downloads"));
-        }
-        if let Some(architecture) = entry.architecture.as_deref() {
-            metrics = metrics.child(metric(architecture.into(), "Architecture"));
-        }
-        if entry.backend == Backend::AppImage {
-            metrics = metrics.child(metric(
-                if entry.sha256.is_some() {
-                    "Available".into()
-                } else {
-                    "Not published".into()
-                },
-                "SHA-256 check",
-            ));
-            if let Some(requirement) = entry.origin.as_deref() {
-                metrics = metrics.child(metric(requirement.to_owned(), "Runtime requirement"));
-            }
         }
         if entry.backend == Backend::Flatpak
             && entry.origin.as_deref() == Some("flathub")
@@ -3385,223 +3478,138 @@ impl KelowaApp {
         {
             metrics = metrics.child(metric(format_count(total), "Flathub installs"));
         }
+        let installed_status = installed.clone();
+        let update_status = installed_status
+            .as_ref()
+            .and_then(|item| {
+                self.updates.iter().find(|update| {
+                    update.backend == item.backend
+                        && update.package == item.package
+                        && update.scope == item.scope
+                })
+            })
+            .cloned();
         let mut page = div()
             .v_flex()
             .w_full()
             .min_w(px(0.))
-            .max_w(px(1080.))
-            .gap(px(22.))
-            .child(
+            .max_w(px(1280.))
+            .gap(px(26.))
+            .child(ui::detail_header(
+                kelowa_ui::app_icon(icon, &entry.name, 86.).into_any_element(),
+                entry.name.clone(),
+                entry.developer.clone(),
+                entry.summary.clone(),
                 div()
                     .h_flex()
-                    .gap_4()
-                    .items_center()
-                    .child(kelowa_ui::app_icon(icon, &entry.name, 86.))
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(29.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(color(TEXT))
-                                    .child(entry.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(color(TEXT_MUTED))
-                                    .child(entry.developer.clone()),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .gap_2()
-                                    .child(ui::backend_tag(entry.backend))
-                                    .when(installed.is_some(), |row| {
-                                        row.child(ui::installed_tag())
-                                    }),
-                            ),
-                    ),
-            )
-            .child(actions)
+                    .gap_2()
+                    .child(ui::backend_tag(entry.backend))
+                    .when_some(installed_status, |row, item| {
+                        row.child(ui::installed_tag()).child(ui::tag(
+                            format!("v{}", item.version),
+                            color(TEXT_MUTED),
+                            kelowa_ui::theme::card_surface(),
+                        ))
+                    })
+                    .when_some(update_status, |row, update| {
+                        row.child(ui::tag(
+                            format!("{} · {}", ui::tr("Update available"), update.new_version),
+                            color(ACCENT),
+                            alpha(ACCENT, 0.12),
+                        ))
+                    }),
+                actions,
+            ))
             .child(metrics);
-        if !screenshots.is_empty() {
-            let previous_enabled = self.screenshot_index > 0;
-            let next_enabled = self.screenshot_index + 1 < screenshots.len();
+        if let Some(architecture) = entry.architecture.as_deref()
+            && architecture != std::env::consts::ARCH
+        {
             page = page.child(
                 div()
-                    .v_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .h_flex()
-                            .justify_between()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(ui::tr("Screenshots")),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .gap_2()
-                                    .when(previous_enabled, |row| {
-                                        row.child(
-                                            ui::icon_button(
-                                                "gallery-previous",
-                                                IconName::ChevronLeft,
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.screenshot_index =
-                                                        this.screenshot_index.saturating_sub(1);
-                                                    this.gallery_scroll
-                                                        .scroll_to_item(this.screenshot_index);
-                                                    cx.notify();
-                                                }),
-                                            ),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(color(TEXT_MUTED))
-                                            .child(format!(
-                                                "{} / {}",
-                                                self.screenshot_index + 1,
-                                                screenshots.len()
-                                            )),
-                                    )
-                                    .when(next_enabled, |row| {
-                                        row.child(
-                                            ui::icon_button("gallery-next", IconName::ChevronRight)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.screenshot_index += 1;
-                                                    this.gallery_scroll
-                                                        .scroll_to_item(this.screenshot_index);
-                                                    cx.notify();
-                                                })),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("detail-gallery")
-                            .track_scroll(&self.gallery_scroll)
-                            .h_flex()
-                            .gap_3()
-                            .w_full()
-                            .overflow_x_scroll()
-                            .restrict_scroll_to_axis()
-                            .pb(px(8.))
-                            .children(screenshots.iter().enumerate().map(|(number, path)| {
-                                let preview = screenshots.clone();
-                                div()
-                                    .id(("screenshot", number))
-                                    .v_flex()
-                                    .w(px(390.))
-                                    .flex_shrink_0()
-                                    .gap_1()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_preview(preview.clone(), number, window, cx);
-                                    }))
-                                    .child(
-                                        div()
-                                            .w(px(390.))
-                                            .h(px(220.))
-                                            .overflow_hidden()
-                                            .rounded(px(10.))
-                                            .bg(alpha(SURFACE, 0.5))
-                                            .child(
-                                                img(path.clone())
-                                                    .size_full()
-                                                    .object_fit(ObjectFit::Contain),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.))
-                                            .text_color(color(TEXT_MUTED))
-                                            .child(format!(
-                                                "{} / {}",
-                                                number + 1,
-                                                screenshots.len()
-                                            )),
-                                    )
-                            })),
-                    ),
+                    .text_size(px(12.))
+                    .text_color(color(TEXT_MUTED))
+                    .child(format!(
+                        "{} {architecture}",
+                        ui::tr("Package architecture:")
+                    )),
             );
+        }
+        if entry.backend == Backend::AppImage
+            && let Some(requirement) = entry.origin.as_deref()
+            && requirement.to_ascii_lowercase().contains("glibc")
+        {
+            page = page.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(color(TEXT_MUTED))
+                    .child(format!(
+                        "{} {}",
+                        ui::tr("Requires"),
+                        requirement.strip_prefix("Requires ").unwrap_or(requirement)
+                    )),
+            );
+        }
+        if !screenshots.is_empty() {
+            page = page.child(self.screenshot_gallery("detail-screenshots", &screenshots, cx));
         } else if !entry.screenshots.is_empty() && !self.screenshots.contains_key(&entry.key) {
             page = page.child(div().child(ui::tr("Loading project screenshots…")));
         }
         page = page
-            .child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .child(
+            .child(div().v_flex().gap_2().when(
+                !entry.description.trim().is_empty()
+                    && entry.description.trim() != entry.summary.trim(),
+                |section| {
+                    let long = entry.description.chars().count() > 360;
+                    let description = if long && !self.description_expanded {
+                        kelowa_core::util::truncate_chars(&entry.description, 360)
+                    } else {
+                        entry.description.clone()
+                    };
+                    section.child(
                         div()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(entry.summary.clone()),
-                    )
-                    .when(!entry.description.is_empty(), |section| {
-                        let long = entry.description.chars().count() > 360;
-                        let description = if long && !self.description_expanded {
-                            kelowa_core::util::truncate_chars(&entry.description, 360)
-                        } else {
-                            entry.description.clone()
-                        };
-                        section.child(
-                            div()
-                                .v_flex()
-                                .gap_3()
-                                .w_full()
-                                .p(px(18.))
-                                .rounded(px(12.))
-                                .border_1()
-                                .border_color(kelowa_ui::theme::outline())
-                                .child(TextView::markdown(
-                                    format!("app-description-{}", entry.key),
-                                    description.replace("• ", "- "),
-                                ))
-                                .when(long, |panel| {
-                                    panel.child(
-                                        ui::button(
-                                            "toggle-description",
-                                            if self.description_expanded {
-                                                "Show less"
-                                            } else {
-                                                "Read more"
-                                            },
-                                            ui::ButtonTone::Ghost,
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.description_expanded =
-                                                    !this.description_expanded;
-                                                cx.notify();
-                                            }),
-                                        ),
+                            .v_flex()
+                            .gap_3()
+                            .w_full()
+                            .max_w(px(860.))
+                            .child(
+                                div()
+                                    .text_size(px(17.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(ui::tr("Description")),
+                            )
+                            .child(TextView::markdown(
+                                format!("app-description-{}", entry.key),
+                                description.replace("• ", "- "),
+                            ))
+                            .when(long, |panel| {
+                                panel.child(
+                                    ui::button(
+                                        "toggle-description",
+                                        if self.description_expanded {
+                                            "Show less"
+                                        } else {
+                                            "Read more"
+                                        },
+                                        ui::ButtonTone::Ghost,
                                     )
-                                }),
-                        )
-                    }),
-            )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.description_expanded = !this.description_expanded;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            }),
+                    )
+                },
+            ))
             .child(
                 div()
                     .v_flex()
                     .gap_1()
-                    .child(ui::meta_row("Package", entry.package.clone()))
+                    .when(!entry.package.is_empty(), |section| {
+                        section.child(ui::meta_row("Package", entry.package.clone()))
+                    })
                     .when(!display_license.is_empty(), |section| {
                         section.child(ui::meta_row(
                             "Declared license",
@@ -3610,41 +3618,48 @@ impl KelowaApp {
                     })
                     .when_some(installed, |section, item| {
                         section.child(ui::meta_row("Installed version", item.version))
-                    }),
+                    })
+                    .when_some(entry.architecture.clone(), |section, architecture| {
+                        section.child(ui::meta_row("Architecture", architecture))
+                    })
+                    .when_some(entry.sha256.clone(), |section, hash| {
+                        section.child(ui::meta_row("Published SHA-256", hash))
+                    })
+                    .when(
+                        entry.backend == Backend::AppImage && entry.origin.is_some(),
+                        |section| {
+                            section.child(ui::meta_row(
+                                "Runtime requirement",
+                                entry
+                                    .origin
+                                    .as_deref()
+                                    .map(|requirement| {
+                                        format!(
+                                            "{} {}",
+                                            ui::tr("Requires"),
+                                            requirement
+                                                .strip_prefix("Requires ")
+                                                .unwrap_or(requirement)
+                                        )
+                                    })
+                                    .unwrap_or_default(),
+                            ))
+                        },
+                    ),
             );
         if let Some(repo) = entry
             .homepage
             .as_deref()
             .and_then(kelowa_backends::github::repo_from_url)
         {
-            if let Some(images) = self.github_screenshots.get(&repo).cloned()
-                && !images.is_empty()
-            {
-                page = page.child(self.screenshot_gallery("detail-repo-screenshots", &images, cx));
-            }
             if let Some(markdown) = self.readmes.get(&repo) {
-                page = page.child(
-                    div()
-                        .v_flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_size(px(17.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("README"),
-                        )
-                        .child(
-                            div()
-                                .p(px(18.))
-                                .rounded(px(12.))
-                                .border_1()
-                                .border_color(kelowa_ui::theme::outline())
-                                .child(TextView::markdown(
-                                    format!("app-readme-{}", entry.key),
-                                    markdown.clone(),
-                                )),
-                        ),
-                );
+                if !markdown.trim().is_empty() && markdown.trim() != entry.description.trim() {
+                    page = page.child(crate::pages::github_readme_section(
+                        self,
+                        markdown.clone(),
+                        cx,
+                    ));
+                }
             } else if self.readme_pending.contains(&repo) {
                 page = page.child(
                     div()
@@ -3720,6 +3735,12 @@ impl Render for KelowaApp {
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.expanded_screenshot.is_none() {
+                    if event.keystroke.key == "escape" && this.detail_menu_open {
+                        this.detail_menu_open = false;
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
                     if event.keystroke.modifiers.alt {
                         match event.keystroke.key.as_str() {
                             "left" => this.go_back(window, cx),

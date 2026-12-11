@@ -151,7 +151,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 let repo = update.package.clone();
                 ui::button(
                     format!("review-update-{}", update.key),
-                    ui::tr("Review releases"),
+                    ui::tr("Update"),
                     ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| app.open_release(repo.clone(), cx)))
@@ -239,10 +239,30 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                 "review-github-release-{}",
                                 crate::services::github_app_id(&repo)
                             ),
-                            ui::tr("Review releases"),
+                            ui::tr("Update"),
                             ButtonTone::Secondary,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
+                            // Preserve the project's display name so the release
+                            // header can match the installed package by identity.
+                            app.github_selected_repo = Some(kelowa_backends::github::Repo {
+                                full_name: repo_for_review.clone(),
+                                name: repo_for_review
+                                    .rsplit('/')
+                                    .next()
+                                    .unwrap_or(&repo_for_review)
+                                    .to_string(),
+                                description: String::new(),
+                                html_url: format!("https://github.com/{repo_for_review}"),
+                                stars: 0,
+                                language: String::new(),
+                                license: String::new(),
+                                topics: Vec::new(),
+                                archived: false,
+                                updated_at: String::new(),
+                                owner_avatar: String::new(),
+                                default_branch: String::new(),
+                            });
                             app.open_release(repo_for_review.clone(), cx);
                         })),
                     ),
