@@ -154,6 +154,15 @@ pub struct AppEntry {
     pub size: Option<u64>,
     #[serde(default)]
     pub origin: Option<String>,
+    /// Catalog that supplied this AppImage variant (distinct from its backend).
+    #[serde(default)]
+    pub catalog_provider: Option<String>,
+    /// AppStream identity shared across package formats, when known.
+    #[serde(default)]
+    pub canonical_app_id: Option<String>,
+    /// Optional filename pattern supplied by the catalog for this architecture.
+    #[serde(default)]
+    pub asset_pattern: Option<String>,
     #[serde(default)]
     pub stars: Option<u64>,
     #[serde(default)]
@@ -206,6 +215,9 @@ impl AppEntry {
             installed_version: None,
             size: None,
             origin: None,
+            catalog_provider: None,
+            canonical_app_id: None,
+            asset_pattern: None,
             stars: None,
             release_url: None,
             updated_at: None,

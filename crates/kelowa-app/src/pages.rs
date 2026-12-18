@@ -611,12 +611,35 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     }
 
     if app.settings.source_enabled(Backend::AppImage) {
-        let mut popular_refs: Vec<&AppEntry> = app.appimage_catalog.iter().collect();
+        let listed_on_flathub = |entry: &AppEntry| {
+            entry.canonical_app_id.as_deref().is_some_and(|id| {
+                app.catalog_recent
+                    .iter()
+                    .any(|flatpak| flatpak.app_id == id)
+                    || app
+                        .flathub_trending
+                        .iter()
+                        .any(|item| item.entry.app_id == id)
+                    || app
+                        .flathub_popular
+                        .iter()
+                        .any(|item| item.entry.app_id == id)
+            })
+        };
+        let mut popular_refs: Vec<&AppEntry> = app
+            .appimage_catalog
+            .iter()
+            .filter(|entry| !listed_on_flathub(entry))
+            .collect();
         popular_refs.sort_by_cached_key(|entry| std::cmp::Reverse(entry.stars.unwrap_or_default()));
         let popular: Vec<AppEntry> = popular_refs.into_iter().take(24).cloned().collect();
         let popular_keys: std::collections::HashSet<&str> =
             popular.iter().map(|entry| entry.key.as_str()).collect();
-        let mut recent_refs: Vec<&AppEntry> = app.appimage_catalog.iter().collect();
+        let mut recent_refs: Vec<&AppEntry> = app
+            .appimage_catalog
+            .iter()
+            .filter(|entry| !listed_on_flathub(entry))
+            .collect();
         recent_refs
             .sort_by_cached_key(|entry| std::cmp::Reverse(entry.updated_at.unwrap_or_default()));
         let recent: Vec<AppEntry> = recent_refs
@@ -1290,6 +1313,36 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     } else {
         let entries = app.search_results.clone();
         page = page.child(card_grid(app, &entries, None, cx));
+    }
+
+    if app.settings.source_enabled(Backend::AppImage) {
+        let needle = query.to_lowercase();
+        let entries: Vec<AppEntry> = app
+            .appimage_catalog
+            .iter()
+            .filter(|entry| {
+                entry.name.to_lowercase().contains(&needle)
+                    || entry.summary.to_lowercase().contains(&needle)
+                    || entry.package.to_lowercase().contains(&needle)
+            })
+            .filter(|entry| {
+                !app.search_results.iter().any(|flatpak| {
+                    entry.canonical_app_id.as_deref() == Some(flatpak.app_id.as_str())
+                })
+            })
+            .take(80)
+            .cloned()
+            .collect();
+        page = page.child(ui::section(
+            "AppImage · AppImage Vault / PkgForge",
+            Some(format!("{} applications", entries.len())),
+            None,
+        ));
+        if app.appimage_catalog_loading {
+            page = page.child(ui::loading("Loading AppImage catalog"));
+        } else if !entries.is_empty() {
+            page = page.child(card_grid(app, &entries, None, cx));
+        }
     }
 
     if app.settings.source_enabled(Backend::GitHub) {
@@ -2474,6 +2527,26 @@ fn release_card(
         let release_for_install = release.clone();
         let hash_published = asset.sha256.is_some();
         let other_architecture = asset.incompatible_architecture(std::env::consts::ARCH);
+        let asset_record = app.downloads.iter().find(|record| record.url == asset.url);
+        let installed_for_asset = asset_record
+            .and_then(|record| {
+                app.installed
+                    .iter()
+                    .find(|item| item.app_id == record.app_id)
+                    .or_else(|| {
+                        app.system_packages
+                            .iter()
+                            .find(|item| item.package == record.app_id)
+                    })
+            })
+            .cloned();
+        let asset_installed = installable
+            && asset_record.is_some_and(|record| record.status == "installed")
+            && installed_for_asset.is_some();
+        let asset_downloaded = !installable
+            && asset_record.is_some_and(|record| {
+                record.status == "downloaded" && std::path::Path::new(&record.path).is_file()
+            });
         let asset_row = div()
             .h_flex()
             .gap_3()
@@ -2544,10 +2617,27 @@ fn release_card(
             .child(
                 ui::button(
                     format!("asset-{}", asset.name),
-                    if installable { "Install" } else { "Download" },
+                    if asset_installed {
+                        "Open"
+                    } else if asset_downloaded {
+                        "Downloaded"
+                    } else if installable {
+                        "Install"
+                    } else {
+                        "Download"
+                    },
                     ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
+                    if asset_installed {
+                        if let Some(installed) = &installed_for_asset {
+                            app.launch_installed(installed, cx);
+                        }
+                        return;
+                    }
+                    if asset_downloaded {
+                        return;
+                    }
                     let repo = repo_for_install.clone();
                     let release = release_for_install.clone();
                     let name = asset_name.clone();

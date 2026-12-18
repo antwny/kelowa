@@ -673,12 +673,40 @@ impl Services {
         }
         let tx = self.tx.clone();
         let cache_file = self.paths.app_cache_dir().join("appimage-catalog.json");
+        let pkgforge_cache = self.paths.app_cache_dir().join("pkgforge-catalog.json");
         self.runtime.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
-                kelowa_catalog::appimage::fetch_catalog(
+                let vault = kelowa_catalog::appimage::fetch_catalog(
                     &cache_file,
                     Duration::from_secs(24 * 60 * 60),
-                )
+                );
+                let pkgforge = kelowa_catalog::pkgforge::fetch_catalog(
+                    &pkgforge_cache,
+                    Duration::from_secs(24 * 60 * 60),
+                );
+                let mut entries = match (vault, pkgforge) {
+                    (Ok(vault), Ok(pkgforge)) => {
+                        let mut by_repo: std::collections::HashMap<String, AppEntry> = vault
+                            .into_iter()
+                            .map(|entry| (entry.package.to_ascii_lowercase(), entry))
+                            .collect();
+                        for entry in pkgforge {
+                            by_repo.insert(entry.package.to_ascii_lowercase(), entry);
+                        }
+                        by_repo.into_values().collect::<Vec<_>>()
+                    }
+                    (Ok(entries), Err(error)) | (Err(error), Ok(entries)) => {
+                        tracing::warn!(%error, "one AppImage catalog is unavailable");
+                        entries
+                    }
+                    (Err(vault), Err(pkgforge)) => {
+                        return Err(kelowa_core::Error::Network(format!(
+                            "AppImage Vault: {vault}; PkgForge: {pkgforge}"
+                        )));
+                    }
+                };
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                Ok(entries)
             })
             .await
             .map_err(|error| format!("AppImage catalog task failed: {error}"))
@@ -1650,11 +1678,14 @@ impl Services {
                 let url = entry
                     .download_url
                     .clone()
-                    .or_else(|| entry.homepage.clone())
-                    .filter(|u| u.starts_with("https://"))?;
+                    .filter(|u| u.starts_with("https://"));
+                if url.is_none() && entry.catalog_provider.as_deref() != Some("PkgForge AnyLinux") {
+                    return None;
+                }
+                let asset_pattern = entry.asset_pattern.clone();
                 let request = AppImageRequest {
                     version: entry.version.clone(),
-                    url,
+                    url: url.unwrap_or_default(),
                     app_id: entry.app_id.clone(),
                     name: entry.name.clone(),
                     summary: entry.summary.clone(),
@@ -1674,6 +1705,34 @@ impl Services {
                     label,
                     move |cancel, progress| async move {
                         let mut request = request;
+                        if request.url.is_empty() {
+                            progress.emit(ProgressEvent::Stage(
+                                "Finding the current AppImage release".into(),
+                            ));
+                            let release = github.latest_release(&catalog_repo).await?;
+                            let asset = release
+                                .assets
+                                .into_iter()
+                                .find(|asset| {
+                                    asset.kind() == kelowa_core::model::AssetKind::AppImage
+                                        && !asset.incompatible_architecture(std::env::consts::ARCH)
+                                        && asset_pattern.as_deref().is_none_or(|pattern| {
+                                            // PkgForge patterns may contain a single glob-like wildcard.
+                                            let (prefix, suffix) =
+                                                pattern.split_once('*').unwrap_or((pattern, ""));
+                                            asset.name.starts_with(prefix)
+                                                && asset.name.ends_with(suffix)
+                                        })
+                                })
+                                .ok_or_else(|| {
+                                    Error::Verification(
+                                        "No compatible AppImage in this release".into(),
+                                    )
+                                })?;
+                            request.url = asset.url;
+                            request.version = release.tag;
+                            request.expected_sha256 = asset.sha256;
+                        }
                         if request.icon_hint.is_none() {
                             let cache = paths.icon_cache_dir();
                             request.icon_hint = tokio::task::spawn_blocking(move || {
@@ -2353,6 +2412,15 @@ impl Services {
                             | kelowa_core::model::AssetKind::Rpm
                             | kelowa_core::model::AssetKind::Flatpak
                     );
+                let mut installed_package = if installing {
+                    let path = report.path.clone();
+                    tokio::task::spawn_blocking(move || local_package_id(kind, &path))
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
                 db.update_download(
                     row_id,
                     if installing {
@@ -2365,47 +2433,85 @@ impl Services {
                     Some(&report.sha256),
                     None,
                 )?;
-                let result = match kind {
-                    kelowa_core::model::AssetKind::Deb if installable => {
-                        let backend = AptBackend;
-                        backend
-                            .install_local(&report.path, &cancel, |event| progress.emit(event))
-                            .await?;
-                        Ok(format!("{name} installed"))
-                    }
-                    kelowa_core::model::AssetKind::Rpm if installable => {
-                        if system.as_ref().and_then(SystemInfo::native_backend)
-                            == Some(Backend::Dnf)
-                        {
-                            kelowa_backends::DnfBackend
+                let result: Result<String> = async {
+                    match kind {
+                        kelowa_core::model::AssetKind::Deb if installable => {
+                            let backend = AptBackend;
+                            backend
                                 .install_local(&report.path, &cancel, |event| progress.emit(event))
                                 .await?;
-                        } else {
-                            kelowa_backends::ZypperBackend
+                            Ok(format!("{name} installed"))
+                        }
+                        kelowa_core::model::AssetKind::Rpm if installable => {
+                            if system.as_ref().and_then(SystemInfo::native_backend)
+                                == Some(Backend::Dnf)
+                            {
+                                kelowa_backends::DnfBackend
+                                    .install_local(&report.path, &cancel, |event| {
+                                        progress.emit(event)
+                                    })
+                                    .await?;
+                            } else {
+                                kelowa_backends::ZypperBackend
+                                    .install_local(&report.path, &cancel, |event| {
+                                        progress.emit(event)
+                                    })
+                                    .await?;
+                            }
+                            Ok(format!("{name} installed"))
+                        }
+                        kelowa_core::model::AssetKind::Flatpak if installable => {
+                            let backend = kelowa_backends::FlatpakBackend::new("flathub");
+                            let previous = backend.installed().await.unwrap_or_default();
+                            backend
                                 .install_local(&report.path, &cancel, |event| progress.emit(event))
                                 .await?;
+                            if let Ok(current) = backend.installed().await {
+                                let added: Vec<_> = current
+                                    .iter()
+                                    .filter(|app| {
+                                        !previous.iter().any(|old| {
+                                            old.app_id == app.app_id && old.scope == app.scope
+                                        })
+                                    })
+                                    .collect();
+                                let identified = if added.len() == 1 {
+                                    Some(added[0])
+                                } else {
+                                    let wanted = identity_key(&name);
+                                    let matching: Vec<_> = current
+                                        .iter()
+                                        .filter(|app| {
+                                            identity_key(&app.name) == wanted
+                                                || identity_key(&app.app_id) == wanted
+                                        })
+                                        .collect();
+                                    (matching.len() == 1).then(|| matching[0])
+                                };
+                                installed_package = identified.map(|app| app.app_id.clone());
+                            }
+                            Ok(format!("{name} installed"))
                         }
-                        Ok(format!("{name} installed"))
+                        _ => Ok(format!(
+                            "Saved to {}{}",
+                            report.path.display(),
+                            if report.verified {
+                                " (checksum verified)"
+                            } else {
+                                " (no checksum published)"
+                            }
+                        )),
                     }
-                    kelowa_core::model::AssetKind::Flatpak if installable => {
-                        kelowa_backends::FlatpakBackend::new("flathub")
-                            .install_local(&report.path, &cancel, |event| progress.emit(event))
-                            .await?;
-                        Ok(format!("{name} installed"))
-                    }
-                    _ => Ok(format!(
-                        "Saved to {}{}",
-                        report.path.display(),
-                        if report.verified {
-                            " (checksum verified)"
-                        } else {
-                            " (no checksum published)"
-                        }
-                    )),
-                };
+                }
+                .await;
                 if installing {
                     match &result {
-                        Ok(_) => db.update_download(row_id, "installed", None, None, None, None)?,
+                        Ok(_) => {
+                            if let Some(package) = installed_package {
+                                db.set_download_app_id(row_id, &package)?;
+                            }
+                            db.update_download(row_id, "installed", None, None, None, None)?;
+                        }
                         Err(error) => {
                             let status = if matches!(error, Error::Cancelled) {
                                 "cancelled"
@@ -2431,6 +2537,28 @@ impl Services {
     pub fn open_url(&self, url: String) -> Result<()> {
         kelowa_desktop::launch::open_url(&url)
     }
+}
+
+fn local_package_id(kind: kelowa_core::model::AssetKind, path: &std::path::Path) -> Option<String> {
+    use kelowa_core::model::AssetKind;
+    let output = match kind {
+        AssetKind::Deb => std::process::Command::new("dpkg-deb")
+            .arg("-f")
+            .arg(path)
+            .arg("Package")
+            .output()
+            .ok()?,
+        AssetKind::Rpm => std::process::Command::new("rpm")
+            .arg("-qp")
+            .arg("--qf")
+            .arg("%{NAME}")
+            .arg(path)
+            .output()
+            .ok()?,
+        _ => return None,
+    };
+    let package = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && kelowa_core::util::is_safe_token(&package)).then_some(package)
 }
 
 fn parse_flathub_stats(json: &serde_json::Value) -> Option<u64> {

@@ -133,20 +133,64 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
         for update in app.updates.clone() {
             let icon = app.icon_for(&update.key, &update.icon);
             let update_for_click = update.clone();
+            let operation_key = format!(
+                "update:{}:{}:{}",
+                update.backend.id(),
+                update.scope.as_deref().unwrap_or(""),
+                update.package
+            );
+            let running = app
+                .operation
+                .as_ref()
+                .filter(|op| !op.finished && op.key == operation_key);
+            let queued = app
+                .operation_queue
+                .iter()
+                .find(|op| op.key == operation_key);
             let action = if matches!(
                 update.backend,
                 Backend::Flatpak | Backend::Apt | Backend::Dnf | Backend::Zypper
             ) {
-                ui::button(
-                    format!("update-{}", update.key),
-                    "Update",
-                    ButtonTone::Primary,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.services.update_item(update_for_click.clone());
-                    cx.notify();
-                }))
-                .into_any_element()
+                if let Some(operation) = running {
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .w(px(160.))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(color(kelowa_ui::TEXT_MUTED))
+                                .child(if app.settings.language == "es" {
+                                    "Actualizando…"
+                                } else {
+                                    "Updating…"
+                                }),
+                        )
+                        .child(kelowa_ui::progress_track(operation.fraction))
+                        .into_any_element()
+                } else if queued.is_some() {
+                    ui::button(
+                        format!("update-{}", update.key),
+                        if app.settings.language == "es" {
+                            "En cola"
+                        } else {
+                            "Queued"
+                        },
+                        ButtonTone::Secondary,
+                    )
+                    .into_any_element()
+                } else {
+                    ui::button(
+                        format!("update-{}", update.key),
+                        "Update",
+                        ButtonTone::Primary,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.services.update_item(update_for_click.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element()
+                }
             } else if update.backend == Backend::GitHub {
                 let repo = update.package.clone();
                 ui::button(

@@ -18,6 +18,22 @@ impl Services {
                 .await;
         }
         let _ = self.tx.send(AppEvent::Installed(installed.clone())).await;
+        let preferred_native = self
+            .system
+            .lock()
+            .ok()
+            .and_then(|system| system.as_ref().and_then(SystemInfo::native_backend));
+        if let Some(backend) = preferred_native
+            && let Some(adapter) = native::adapter(backend)
+            && adapter.available()
+        {
+            match adapter.installed().await {
+                Ok(packages) => {
+                    let _ = self.tx.send(AppEvent::SystemPackages(packages)).await;
+                }
+                Err(error) => tracing::warn!(%error, "cannot refresh installed system packages"),
+            }
+        }
         let (updates, stale) = self.collect_updates(&installed).await;
         if let Err(error) = self.db.replace_updates(&updates) {
             tracing::warn!(%error, "cannot persist available updates");

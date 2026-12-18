@@ -195,6 +195,7 @@ fn to_entry(app: CatalogApp) -> Option<AppEntry> {
             app.name.trim().to_owned()
         },
     );
+    entry.catalog_provider = Some("AppImage Vault".into());
     entry.summary = app.desc.chars().take(400).collect();
     entry.description = entry.summary.clone();
     entry.developer = if app.owner.trim().is_empty() {

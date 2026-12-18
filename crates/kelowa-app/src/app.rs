@@ -409,6 +409,8 @@ pub struct KelowaApp {
     pub(crate) installed_sort: ListSort,
     pub(crate) installed_grid: bool,
     pub(crate) installed_limit: usize,
+    pub(crate) installed_filter: String,
+    pub(crate) installed_search: Entity<InputState>,
     pub(crate) hovered_card: Option<String>,
     pub(crate) downloads_sort: ListSort,
     pub(crate) system: Option<SystemInfo>,
@@ -549,6 +551,8 @@ impl KelowaApp {
             InputState::new(window, cx)
                 .placeholder("Search GitHub projects, e.g. zed-industries/zed")
         });
+        let installed_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search installed apps"));
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe(
@@ -697,6 +701,8 @@ impl KelowaApp {
             installed_sort: ListSort::Recent,
             installed_grid: false,
             installed_limit: 100,
+            installed_filter: "all".into(),
+            installed_search,
             hovered_card: None,
             downloads_sort: ListSort::Recent,
             system: None,
@@ -2011,15 +2017,33 @@ impl KelowaApp {
     }
 
     pub(crate) fn installed_for_entry(&self, entry: &AppEntry) -> Option<&InstalledApp> {
-        self.installed
+        self.system_packages
             .iter()
-            .filter(|app| app.app_id == entry.app_id && app.backend == entry.backend)
-            .filter(|app| {
-                entry.backend == Backend::Flatpak
-                    || entry.backend == Backend::AppImage
-                    || app.package == entry.package
+            .find(|app| app.backend == entry.backend && app.package == entry.package)
+            .or_else(|| {
+                self.installed
+                    .iter()
+                    .filter(|app| app.app_id == entry.app_id && app.backend == entry.backend)
+                    .filter(|app| {
+                        entry.backend == Backend::Flatpak
+                            || entry.backend == Backend::AppImage
+                            || app.package == entry.package
+                    })
+                    .min_by_key(|app| app.scope.as_deref() != Some("user"))
             })
-            .min_by_key(|app| app.scope.as_deref() != Some("user"))
+            .or_else(|| {
+                // Native packages often publish a desktop ID instead of their
+                // package name. Match the launcher only when its identity is exact.
+                (kelowa_backends::native::adapter(entry.backend).is_some())
+                    .then(|| {
+                        self.installed.iter().find(|app| {
+                            app.backend == Backend::Desktop
+                                && (app.app_id.eq_ignore_ascii_case(&entry.app_id)
+                                    || app.name.eq_ignore_ascii_case(&entry.name))
+                        })
+                    })
+                    .flatten()
+            })
     }
 
     pub(crate) fn catalog_entry_for_installed(&self, installed: &InstalledApp) -> Option<AppEntry> {
@@ -2069,11 +2093,43 @@ impl KelowaApp {
             .iter()
             .find(|app| app.app_id.eq_ignore_ascii_case(&github_id))
             .or_else(|| {
+                let prefix = format!("https://github.com/{repo}/releases/download/");
+                self.downloads
+                    .iter()
+                    .filter(|record| {
+                        record.status == "installed"
+                            && record
+                                .url
+                                .to_ascii_lowercase()
+                                .starts_with(&prefix.to_ascii_lowercase())
+                    })
+                    .find_map(|record| {
+                        self.system_packages
+                            .iter()
+                            .find(|app| app.package == record.app_id)
+                            .or_else(|| {
+                                self.installed
+                                    .iter()
+                                    .find(|app| app.app_id == record.app_id)
+                            })
+                    })
+            })
+            .or_else(|| {
                 self.installed.iter().find(|app| {
                     matches!(
                         app.backend,
-                        Backend::AppImage | Backend::Apt | Backend::Dnf | Backend::Zypper
+                        Backend::AppImage
+                            | Backend::Flatpak
+                            | Backend::Apt
+                            | Backend::Dnf
+                            | Backend::Zypper
+                            | Backend::Desktop
                     ) && crate::services::github_repo_matches_installed(app, repo, project_name)
+                })
+            })
+            .or_else(|| {
+                self.system_packages.iter().find(|app| {
+                    crate::services::github_repo_matches_installed(app, repo, project_name)
                 })
             })
     }
@@ -3527,6 +3583,62 @@ impl KelowaApp {
                 actions,
             ))
             .child(metrics);
+        let identity = entry.canonical_app_id.as_deref().unwrap_or(&entry.app_id);
+        let mut seen_alternatives = std::collections::HashSet::new();
+        let alternatives: Vec<AppEntry> = self
+            .appimage_catalog
+            .iter()
+            .chain(self.catalog_recent.iter())
+            .chain(self.search_results.iter())
+            .chain(self.category_entries.iter())
+            .filter(|candidate| {
+                candidate.key != entry.key
+                    && candidate
+                        .canonical_app_id
+                        .as_deref()
+                        .unwrap_or(&candidate.app_id)
+                        == identity
+            })
+            .filter(|candidate| seen_alternatives.insert(candidate.key.clone()))
+            .take(6)
+            .cloned()
+            .collect();
+        if !alternatives.is_empty() {
+            let mut sources = div().h_flex().gap_2().flex_wrap();
+            sources = sources.child(ui::tag(
+                format!(
+                    "{} · {}",
+                    entry.backend.label(),
+                    entry.catalog_provider.as_deref().unwrap_or("Catalog")
+                ),
+                color(ACCENT),
+                alpha(ACCENT, 0.12),
+            ));
+            for alternative in alternatives {
+                let label = format!(
+                    "{} · {}",
+                    alternative.backend.label(),
+                    alternative.catalog_provider.as_deref().unwrap_or("Catalog")
+                );
+                sources = sources.child(
+                    ui::button(
+                        format!("source-{}", alternative.key),
+                        label,
+                        ui::ButtonTone::Secondary,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.select(alternative.clone(), cx)),
+                    ),
+                );
+            }
+            page = page.child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .child(ui::tr("Installation source"))
+                    .child(sources),
+            );
+        }
         if let Some(architecture) = entry.architecture.as_deref()
             && architecture != std::env::consts::ARCH
         {
@@ -3638,8 +3750,24 @@ impl KelowaApp {
                     .when_some(entry.sha256.clone(), |section, hash| {
                         section.child(ui::meta_row("Published SHA-256", hash))
                     })
+                    .when_some(entry.catalog_provider.clone(), |section, provider| {
+                        section.child(ui::meta_row("Catalog", provider))
+                    })
                     .when(
-                        entry.backend == Backend::AppImage && entry.origin.is_some(),
+                        entry.catalog_provider.as_deref() == Some("PkgForge AnyLinux"),
+                        |section| {
+                            section.child(ui::meta_row(
+                                "Distribution",
+                                entry.origin.clone().unwrap_or_else(|| "Unverified".into()),
+                            ))
+                        },
+                    )
+                    .when(
+                        entry.backend == Backend::AppImage
+                            && entry
+                                .origin
+                                .as_deref()
+                                .is_some_and(|origin| origin.contains("glibc")),
                         |section| {
                             section.child(ui::meta_row(
                                 "Runtime requirement",

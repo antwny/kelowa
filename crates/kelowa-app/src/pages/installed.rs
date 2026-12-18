@@ -1,260 +1,293 @@
 use super::*;
+use gpui_kit::component::input::Input;
 
 pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
-    let mut page = div()
-        .v_flex()
-        .gap(px(24.))
-        .w_full()
-        .min_w(px(0.))
-        .max_w(px(920.));
-    let flatpak = app
-        .installed
+    let spanish = app.settings.language == "es";
+    let system = app
+        .system_packages
         .iter()
-        .filter(|app| app.backend == Backend::Flatpak)
+        .filter(|item| item.backend.needs_privilege())
         .count();
-    let system_packages = app
-        .installed
-        .iter()
-        .filter(|app| app.backend.needs_privilege())
-        .count();
-    let appimages = app
-        .installed
-        .iter()
-        .filter(|app| app.backend == Backend::AppImage)
-        .count();
-
+    let categories = [
+        (
+            "all",
+            if spanish { "Todas" } else { "All" },
+            app.installed.len(),
+            None,
+        ),
+        (
+            "flatpak",
+            "Flatpak",
+            app.installed
+                .iter()
+                .filter(|i| i.backend == Backend::Flatpak)
+                .count(),
+            Some(Backend::Flatpak),
+        ),
+        (
+            "appimage",
+            "AppImage",
+            app.installed
+                .iter()
+                .filter(|i| i.backend == Backend::AppImage)
+                .count(),
+            Some(Backend::AppImage),
+        ),
+        (
+            "native",
+            if spanish { "Sistema" } else { "System" },
+            system,
+            None,
+        ),
+        (
+            "desktop",
+            ".desktop",
+            app.installed
+                .iter()
+                .filter(|i| i.backend == Backend::Desktop)
+                .count(),
+            Some(Backend::Desktop),
+        ),
+    ];
+    let mut page = div().v_flex().gap(px(16.)).w_full().min_w(px(0.));
     page = page.child(
         div()
-            .h_flex()
-            .flex_wrap()
-            .gap_3()
-            .w_full()
-            .child(ui::stat(
-                ui::tr("Managed applications"),
-                app.installed.len().to_string(),
-                Tone::Success,
-            ))
-            .child(ui::stat("Flatpak", flatpak.to_string(), Tone::Accent))
-            .child(ui::stat(
-                "System packages",
-                system_packages.to_string(),
-                Tone::Warning,
-            ))
-            .child(ui::stat("AppImage", appimages.to_string(), Tone::Neutral)),
+            .text_size(px(24.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(kelowa_ui::TEXT))
+            .child(ui::tr("Installed")),
     );
 
-    page = page.child(
-        div()
-            .h_flex()
-            .justify_between()
-            .gap_4()
-            .p(px(13.))
-            .rounded(px(11.))
-            .bg(alpha(0xFFFFFF, 0.03))
-            .border_1()
-            .border_color(kelowa_ui::theme::outline())
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(color(kelowa_ui::TEXT))
-                            .child(ui::tr("Show every system package")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(color(kelowa_ui::TEXT_MUTED))
-                            .child(ui::tr("Include libraries and command-line tools reported by installed package managers.")),
-                    ),
+    let mut filters = div().h_flex().flex_wrap().gap_2().w_full();
+    for (id, label, count, backend) in categories {
+        let selected = app.installed_filter == id;
+        let label = format!("{}  {}", count, label);
+        filters = filters.child(
+            ui::button(
+                format!("installed-filter-{id}"),
+                label,
+                if selected {
+                    ButtonTone::Primary
+                } else {
+                    ButtonTone::Secondary
+                },
             )
-            .child(ui::switch(
-                "toggle-system-packages",
-                app.show_system_packages,
-                cx.listener(|app, _, _, cx| {
-                    app.show_system_packages = !app.show_system_packages;
-                    app.installed_limit = 100;
-                    if app.show_system_packages && !app.system_packages_loaded {
-                        app.services.load_system_packages();
-                    }
-                    cx.notify();
-                }),
-            )),
-    );
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.installed_filter = id.into();
+                if id == "native" && !app.system_packages_loaded {
+                    app.show_system_packages = true;
+                    app.services.load_system_packages();
+                } else if id != "native" {
+                    app.show_system_packages = false;
+                }
+                cx.notify();
+            })),
+        );
+        let _ = backend;
+    }
+    page = page.child(filters);
 
-    page = page.child(
-        div()
+    let toolbar = div()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .w_full()
+        .child(Input::new(&app.installed_search))
+        .child(
+            ui::button(
+                "installed-view-list",
+                "☰",
+                if !app.installed_grid {
+                    ButtonTone::Secondary
+                } else {
+                    ButtonTone::Ghost
+                },
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.installed_grid = false;
+                cx.notify();
+            })),
+        )
+        .child(
+            ui::button(
+                "installed-view-grid",
+                "▦",
+                if app.installed_grid {
+                    ButtonTone::Secondary
+                } else {
+                    ButtonTone::Ghost
+                },
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.installed_grid = true;
+                cx.notify();
+            })),
+        )
+        .child(
+            ui::button(
+                "installed-sort",
+                format!("{}: {}", ui::tr("Sort"), app.installed_sort.label(spanish)),
+                ButtonTone::Ghost,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.installed_sort = app.installed_sort.next();
+                cx.notify();
+            })),
+        )
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(color(kelowa_ui::TEXT_MUTED))
+                        .child(ui::tr("All system packages")),
+                )
+                .child(ui::switch(
+                    "toggle-system-packages",
+                    app.show_system_packages,
+                    cx.listener(|app, _, _, cx| {
+                        app.show_system_packages = !app.show_system_packages;
+                        if app.show_system_packages && !app.system_packages_loaded {
+                            app.services.load_system_packages();
+                        }
+                        cx.notify();
+                    }),
+                )),
+        );
+    page = page.child(toolbar);
+
+    let query = app.installed_search.read(cx).value().to_lowercase();
+    let mut source: Vec<InstalledApp> =
+        if app.installed_filter == "native" || app.show_system_packages {
+            app.system_packages.clone()
+        } else {
+            app.installed.clone()
+        };
+    source.retain(|item| {
+        let filter = match app.installed_filter.as_str() {
+            "flatpak" => item.backend == Backend::Flatpak,
+            "appimage" => item.backend == Backend::AppImage,
+            "desktop" => item.backend == Backend::Desktop,
+            "native" => item.backend.needs_privilege(),
+            _ => true,
+        };
+        filter
+            && (query.is_empty()
+                || item.name.to_lowercase().contains(&query)
+                || item.app_id.to_lowercase().contains(&query)
+                || item.backend.label().to_lowercase().contains(&query))
+    });
+    source.sort_by_cached_key(|item| match app.installed_sort {
+        ListSort::Recent => (
+            String::new(),
+            std::cmp::Reverse(item.installed_at.unwrap_or(0)),
+            item.name.to_lowercase(),
+        ),
+        ListSort::Name => (
+            item.name.to_lowercase(),
+            std::cmp::Reverse(0),
+            String::new(),
+        ),
+        ListSort::Source => (
+            item.backend.label().to_lowercase(),
+            std::cmp::Reverse(0),
+            item.name.to_lowercase(),
+        ),
+    });
+    if source.is_empty() {
+        return page
+            .child(
+                if app.installed_filter == "native" && !app.system_packages_loaded {
+                    ui::loading("Reading package databases").into_any_element()
+                } else if query.is_empty() {
+                    kelowa_ui::empty_state(
+                        IconName::Package,
+                        ui::tr("Nothing installed yet"),
+                        ui::tr("Applications installed on this system appear here."),
+                    )
+                    .into_any_element()
+                } else {
+                    kelowa_ui::empty_state_plain(
+                        ui::tr("No applications found"),
+                        ui::tr("Try another name or identifier."),
+                    )
+                    .into_any_element()
+                },
+            )
+            .into_any_element();
+    }
+    let mut rows = div().v_flex().gap(px(5.)).w_full();
+    let mut cards = div().h_flex().flex_wrap().gap(px(10.)).w_full();
+    for item in source.iter().take(app.installed_limit) {
+        let detail = app.catalog_entry_for_installed(item);
+        let icon = app.icon_for(&item.key, &item.icon);
+        let open_item = item.clone();
+        let remove_item = item.clone();
+        let can_remove = matches!(
+            item.backend,
+            Backend::Flatpak
+                | Backend::AppImage
+                | Backend::Apt
+                | Backend::Pacman
+                | Backend::Dnf
+                | Backend::Zypper
+        );
+        let actions = div()
             .h_flex()
-            .justify_end()
             .gap_2()
             .child(
                 ui::button(
-                    "installed-list-view",
-                    if app.settings.language == "es" {
-                        "Filas"
-                    } else {
-                        "Rows"
-                    },
-                    if app.installed_grid {
-                        ButtonTone::Ghost
-                    } else {
-                        ButtonTone::Secondary
-                    },
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.installed_grid = false;
-                    cx.notify();
-                })),
-            )
-            .child(
-                ui::button(
-                    "installed-grid-view",
-                    if app.settings.language == "es" {
-                        "Cuadrícula"
-                    } else {
-                        "Grid"
-                    },
-                    if app.installed_grid {
-                        ButtonTone::Secondary
-                    } else {
-                        ButtonTone::Ghost
-                    },
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.installed_grid = true;
-                    cx.notify();
-                })),
-            )
-            .child(
-                ui::button(
-                    "installed-sort",
-                    format!(
-                        "{}: {}",
-                        if app.settings.language == "es" {
-                            "Ordenar"
-                        } else {
-                            "Sort"
-                        },
-                        app.installed_sort.label(app.settings.language == "es")
-                    ),
+                    format!("open-{}", item.key),
+                    ui::tr("Open"),
                     ButtonTone::Secondary,
                 )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.installed_sort = app.installed_sort.next();
-                    app.installed_limit = 100;
-                    cx.notify();
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.launch_installed(&open_item, cx);
                 })),
-            ),
-    );
-    let mut rows = div().v_flex().gap_2().w_full();
-    let mut cards = div().h_flex().flex_wrap().gap_3().w_full();
-    let mut source: Vec<&InstalledApp> = if app.show_system_packages {
-        app.system_packages.iter().collect()
-    } else {
-        app.installed.iter().collect()
-    };
-    match app.installed_sort {
-        ListSort::Recent => source.sort_by_cached_key(|item| {
-            (
-                std::cmp::Reverse(item.installed_at.unwrap_or(0)),
-                item.name.to_lowercase(),
             )
-        }),
-        ListSort::Name => source.sort_by_cached_key(|item| item.name.to_lowercase()),
-        ListSort::Source => {
-            source.sort_by_cached_key(|item| (item.backend.label(), item.name.to_lowercase()))
-        }
-    }
-
-    if source.is_empty() {
-        return page.child(if app.show_system_packages && !app.system_packages_loaded {
-            ui::loading("Reading package databases").into_any_element()
+            .when(can_remove, |bar| {
+                bar.child(
+                    ui::button(
+                        format!("remove-{}", item.key),
+                        ui::tr("Remove"),
+                        ButtonTone::Danger,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.confirm_remove(remove_item.clone(), cx);
+                    })),
+                )
+            });
+        let element = if app.installed_grid {
+            ui::installed_card(format!("installed-card-{}", item.key), item, icon, actions)
         } else {
-            kelowa_ui::empty_state(
-                IconName::Package,
-                ui::tr("Nothing installed yet"),
-                ui::tr("Applications you install through Kelowa, Flatpak or your package manager appear here with their real version and size."),
-            ).into_any_element()
-        }).into_any_element();
-    } else {
-        for item in source.iter().take(app.installed_limit).copied() {
-            let icon = app.icon_for(&item.key, &item.icon);
-            let item_for_launch = item.clone();
-            let item_for_remove = item.clone();
-            let detail_entry = app.catalog_entry_for_installed(item);
-            let managed = matches!(
-                item.backend,
-                Backend::Flatpak
-                    | Backend::Apt
-                    | Backend::Pacman
-                    | Backend::Dnf
-                    | Backend::Zypper
-                    | Backend::AppImage
-            );
-            let actions = div()
-                .h_flex()
-                .gap_2()
-                .when(!app.show_system_packages, |row| {
-                    row.child(
-                        ui::button(
-                            format!("launch-{}", item.key),
-                            "Open",
-                            ButtonTone::Secondary,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            cx.stop_propagation();
-                            app.launch_installed(&item_for_launch, cx)
-                        })),
-                    )
-                })
-                .when(managed, |this| {
-                    this.child(
-                        ui::button(format!("remove-{}", item.key), "Remove", ButtonTone::Ghost)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                cx.stop_propagation();
-                                app.confirm_remove(item_for_remove.clone(), cx);
-                            })),
-                    )
-                });
-            if app.installed_grid {
-                let card =
-                    ui::installed_card(format!("installed-card-{}", item.key), item, icon, actions)
-                        .when_some(detail_entry, |card, entry| {
-                            card.cursor_pointer().on_click(
-                                cx.listener(move |app, _, _, cx| app.select(entry.clone(), cx)),
-                            )
-                        });
-                cards = cards.child(card);
-            } else {
-                let row = ui::app_row(format!("installed-{}", item.key), item, icon, actions)
-                    .when_some(detail_entry, |row, entry| {
-                        row.cursor_pointer().on_click(
-                            cx.listener(move |app, _, _, cx| app.select(entry.clone(), cx)),
-                        )
-                    });
-                rows = rows.child(row);
-            }
+            ui::app_row(format!("installed-{}", item.key), item, icon, actions)
+        };
+        let element = element.when_some(detail, |element, entry| {
+            element
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| app.select(entry.clone(), cx)))
+        });
+        if app.installed_grid {
+            cards = cards.child(element);
+        } else {
+            rows = rows.child(element);
         }
     }
     page = page.child(if app.installed_grid { cards } else { rows });
     if source.len() > app.installed_limit {
         page = page.child(
-            ui::button(
-                "installed-more",
-                if app.settings.language == "es" {
-                    "Mostrar más"
-                } else {
-                    "Show more"
-                },
-                ButtonTone::Secondary,
-            )
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.installed_limit += 100;
-                cx.notify();
-            })),
+            ui::button("installed-more", ui::tr("Show more"), ButtonTone::Secondary).on_click(
+                cx.listener(|app, _, _, cx| {
+                    app.installed_limit += 100;
+                    cx.notify();
+                }),
+            ),
         );
     }
     page.into_any_element()
