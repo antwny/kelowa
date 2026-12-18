@@ -1823,43 +1823,16 @@ fn category_icon(group: &str) -> IconName {
     }
 }
 
-fn category_search_field(
-    app: &KelowaApp,
-    input: &Entity<InputState>,
-    id: &'static str,
-    cx: &mut Context<KelowaApp>,
-) -> Div {
-    let value = input.read(cx).value().to_string();
-    let mut field = div()
-        .h_flex()
-        .h(px(38.))
-        .min_w(px(250.))
-        .flex_1()
-        .gap(px(8.))
-        .px(px(10.))
-        .rounded(px(8.))
-        .bg(kelowa_ui::theme::card_surface())
-        .border_1()
-        .border_color(kelowa_ui::theme::outline())
-        .focus(|style| style.border_color(color(kelowa_ui::theme::accent(&app.settings.accent))))
-        .child(ui::icon(
-            IconName::Search,
-            15.,
-            color(kelowa_ui::TEXT_MUTED),
-        ))
-        .child(div().flex_1().min_w(px(0.)).child(Input::new(input)));
-    if !value.is_empty() {
-        let clear_input = input.clone();
-        field = field.child(
-            ui::icon_button(format!("{id}-clear"), IconName::X)
-                .size(px(24.))
-                .aria_label(ui::tr("Clear search"))
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    clear_input.update(cx, |state, cx| state.set_value("", window, cx));
-                })),
-        );
-    }
-    field
+fn search_field(input: &Entity<InputState>) -> Div {
+    div().flex_1().min_w(px(250.)).child(
+        Input::new(input)
+            .prefix(ui::icon(
+                IconName::Search,
+                15.,
+                color(kelowa_ui::TEXT_MUTED),
+            ))
+            .cleanable(true),
+    )
 }
 
 fn entry_identity(entry: &AppEntry) -> String {
@@ -1974,8 +1947,20 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         page = page.child(
             div()
                 .h_flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(12.))
+                .child(
+                    ui::icon_button("categories-back", IconName::ChevronLeft)
+                        .aria_label(ui::tr("All categories"))
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.category = None;
+                            app.category_subcategory = None;
+                            app.category_app_search
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            cx.notify();
+                        })),
+                )
                 .child(ui::icon(
                     category_icon(&category),
                     26.,
@@ -2006,12 +1991,7 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.))
-                .child(category_search_field(
-                    app,
-                    &app.category_app_search,
-                    "category-app-search",
-                    cx,
-                ))
+                .child(search_field(&app.category_app_search))
                 .child(
                     ui::button(
                         "category-source-all",
@@ -2314,12 +2294,7 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .flex_wrap()
             .items_center()
             .gap(px(9.))
-            .child(category_search_field(
-                app,
-                &app.category_search,
-                "category-search",
-                cx,
-            ))
+            .child(search_field(&app.category_search))
             .child(
                 div()
                     .text_size(px(11.))
@@ -4385,7 +4360,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                     } else {
                         "Check for updates"
                     },
-                    ButtonTone::Primary,
+                    ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.about_update_status = Some((
@@ -4420,8 +4395,6 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         .p(px(7.))
                         .rounded(px(9.))
                         .bg(kelowa_ui::theme::card_surface())
-                        .border_1()
-                        .border_color(kelowa_ui::theme::outline())
                         .child(ui::icon(
                             if *ok { IconName::Check } else { IconName::Info },
                             15.,

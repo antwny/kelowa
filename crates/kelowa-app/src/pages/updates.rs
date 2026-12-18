@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::input::Input;
 use kelowa_core::model::Update;
 
 fn tr<'a>(spanish: bool, es: &'a str, en: &'a str) -> &'a str {
@@ -655,17 +654,12 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 .count(),
         ),
     ];
-    let mut toolbar = div().h_flex().flex_wrap().items_center().gap(px(7.)).child(
-        div().flex_1().min_w(px(220.)).child(
-            Input::new(&app.updates_search)
-                .prefix(ui::icon(
-                    IconName::Search,
-                    15.,
-                    color(kelowa_ui::TEXT_MUTED),
-                ))
-                .cleanable(true),
-        ),
-    );
+    let mut toolbar = div()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(7.))
+        .child(search_field(&app.updates_search));
     for (id, title, count) in filters {
         if count == 0 && id != "all" {
             continue;

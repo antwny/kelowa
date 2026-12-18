@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::input::Input;
 
 pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let spanish = app.settings.language == "es";
@@ -50,13 +49,6 @@ pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> Any
         ),
     ];
     let mut page = div().v_flex().gap(px(16.)).w_full().min_w(px(0.));
-    page = page.child(
-        div()
-            .text_size(px(24.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(color(kelowa_ui::TEXT))
-            .child(ui::tr("Installed")),
-    );
 
     let mut filters = div().h_flex().flex_wrap().gap_2().w_full();
     for (id, label, count, backend) in categories {
@@ -67,9 +59,9 @@ pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> Any
                 format!("installed-filter-{id}"),
                 label,
                 if selected {
-                    ButtonTone::Primary
-                } else {
                     ButtonTone::Secondary
+                } else {
+                    ButtonTone::Ghost
                 },
             )
             .on_click(cx.listener(move |app, _, _, cx| {
@@ -93,7 +85,7 @@ pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> Any
         .items_center()
         .gap_2()
         .w_full()
-        .child(Input::new(&app.installed_search))
+        .child(search_field(&app.installed_search))
         .child(
             ui::button(
                 "installed-view-list",

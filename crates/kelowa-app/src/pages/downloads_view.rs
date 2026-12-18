@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::input::Input;
 use kelowa_core::model::IconRef;
 use kelowa_database::{DownloadRow, OperationRow};
 
@@ -593,17 +592,7 @@ pub(super) fn downloads(
                     cx.notify();
                 })),
             )
-            .child(
-                div().flex_1().min_w(px(205.)).child(
-                    Input::new(search)
-                        .prefix(ui::icon(
-                            IconName::Search,
-                            16.,
-                            color(kelowa_ui::TEXT_MUTED),
-                        ))
-                        .cleanable(true),
-                ),
-            )
+            .child(search_field(search))
             .child(
                 ui::button(
                     "downloads-sort",
