@@ -352,7 +352,7 @@ fn main() {
     // Without an asset source GPUI resolves every `IconName` to an empty
     // path, which left navigation, toolbar and status icons blank.
     application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             kelowa_ui::theme::register_fonts(cx);

@@ -102,6 +102,13 @@ pub(crate) enum CategorySort {
     RecentlyUpdated,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogSourceFilter {
+    All,
+    Flatpak,
+    AppImage,
+}
+
 impl CategorySort {
     pub(crate) fn next(self) -> Self {
         match self {
@@ -336,6 +343,10 @@ pub(crate) enum ConfirmAction {
     },
     LocalFile(PathBuf),
     DeleteDownloads,
+    DeleteDownloadFile(i64),
+    RemoveDownloadRecord(i64),
+    ClearDownloadHistory,
+    ClearOperationHistory,
     CloseAfterOperation,
     CancelOperation,
 }
@@ -371,6 +382,8 @@ pub struct KelowaApp {
 
     pub(crate) catalog_recent: Vec<AppEntry>,
     pub(crate) catalog_categories: Vec<(String, usize)>,
+    pub(crate) catalog_category_identities: HashMap<String, HashSet<String>>,
+    pub(crate) catalog_identities: HashSet<String>,
     pub(crate) catalog_count: usize,
     pub(crate) catalog_loading: Option<String>,
     pub(crate) catalog_error: Option<String>,
@@ -403,6 +416,16 @@ pub struct KelowaApp {
     pub(crate) installed: Vec<InstalledApp>,
     pub(crate) updates: Vec<Update>,
     pub(crate) updates_stale: bool,
+    pub(crate) updates_checking: bool,
+    pub(crate) updates_loaded: bool,
+    pub(crate) updates_last_checked: Option<std::time::SystemTime>,
+    pub(crate) updates_selected: HashSet<String>,
+    pub(crate) updates_filter: &'static str,
+    pub(crate) updates_search: Entity<InputState>,
+    pub(crate) updates_sort: &'static str,
+    pub(crate) updates_expanded: Option<String>,
+    pub(crate) updates_show_reviews: bool,
+    pub(crate) updates_limit: usize,
     pub(crate) system_packages: Vec<InstalledApp>,
     pub(crate) system_packages_loaded: bool,
     pub(crate) show_system_packages: bool,
@@ -413,12 +436,21 @@ pub struct KelowaApp {
     pub(crate) installed_search: Entity<InputState>,
     pub(crate) hovered_card: Option<String>,
     pub(crate) downloads_sort: ListSort,
+    pub(crate) downloads_search: Entity<InputState>,
+    pub(crate) downloads_files_search: Entity<InputState>,
+    pub(crate) downloads_filter: &'static str,
+    pub(crate) downloads_tab: &'static str,
+    pub(crate) downloads_menu: Option<i64>,
+    pub(crate) downloads_details: Option<i64>,
+    pub(crate) downloads_options_open: bool,
+    pub(crate) downloads_limit: usize,
     pub(crate) system: Option<SystemInfo>,
     pub(crate) remotes: Vec<FlatpakRemote>,
     pub(crate) remotes_loaded: bool,
     pub(crate) downloads: Vec<DownloadRow>,
     pub(crate) operation_queue: Vec<OperationState>,
     pub(crate) operation_history: Vec<OperationRow>,
+    pub(crate) operation_status_counts: HashMap<String, usize>,
 
     pub(crate) github_query: Entity<InputState>,
     pub(crate) github_results: Vec<Repo>,
@@ -459,10 +491,20 @@ pub struct KelowaApp {
     pub(crate) selected: Option<AppEntry>,
     pub(crate) category: Option<String>,
     pub(crate) category_entries: Vec<AppEntry>,
+    pub(crate) category_view_key: Option<String>,
+    pub(crate) category_view_entries: Vec<AppEntry>,
+    pub(crate) category_view_total: usize,
+    pub(crate) category_view_subcategories: Vec<String>,
+    pub(crate) category_icons_requested: HashSet<String>,
+    pub(crate) appimage_catalog_revision: u64,
     pub(crate) category_sort: CategorySort,
     pub(crate) category_loading: bool,
     pub(crate) category_generation: u64,
     pub(crate) category_error: Option<String>,
+    pub(crate) category_source: CatalogSourceFilter,
+    pub(crate) category_search: Entity<InputState>,
+    pub(crate) category_app_search: Entity<InputState>,
+    pub(crate) category_subcategory: Option<String>,
     pub(crate) icons: HashMap<String, PathBuf>,
     pub(crate) screenshots: HashMap<String, Vec<PathBuf>>,
     flathub_stats: HashMap<String, u64>,
@@ -473,7 +515,7 @@ pub struct KelowaApp {
     gallery_scroll: ScrollHandle,
     repo_screenshot_index: usize,
     repo_gallery_scroll: ScrollHandle,
-    page_scroll: ScrollHandle,
+    pub(crate) page_scroll: ScrollHandle,
     expanded_screenshot: Option<usize>,
     preview_images: Vec<PathBuf>,
     preview_focus: FocusHandle,
@@ -553,6 +595,41 @@ impl KelowaApp {
         });
         let installed_search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search installed apps"));
+        let downloads_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if settings.language == "es" {
+                "Buscar actividad…"
+            } else {
+                "Search activity…"
+            })
+        });
+        let downloads_files_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if settings.language == "es" {
+                "Buscar archivos…"
+            } else {
+                "Search files…"
+            })
+        });
+        let updates_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if settings.language == "es" {
+                "Buscar actualizaciones…"
+            } else {
+                "Search updates…"
+            })
+        });
+        let category_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if settings.language == "es" {
+                "Buscar categorías..."
+            } else {
+                "Search categories..."
+            })
+        });
+        let category_app_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if settings.language == "es" {
+                "Buscar aplicaciones..."
+            } else {
+                "Search applications..."
+            })
+        });
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe(
@@ -651,6 +728,8 @@ impl KelowaApp {
             hovered_nav: None,
             catalog_recent: Vec::new(),
             catalog_categories: Vec::new(),
+            catalog_category_identities: HashMap::new(),
+            catalog_identities: HashSet::new(),
             catalog_count: 0,
             catalog_loading: None,
             catalog_error: None,
@@ -695,6 +774,16 @@ impl KelowaApp {
             installed: Vec::new(),
             updates: Vec::new(),
             updates_stale: false,
+            updates_checking: false,
+            updates_loaded: false,
+            updates_last_checked: None,
+            updates_selected: HashSet::new(),
+            updates_filter: "all",
+            updates_search,
+            updates_sort: "name",
+            updates_expanded: None,
+            updates_show_reviews: false,
+            updates_limit: 100,
             system_packages: Vec::new(),
             system_packages_loaded: false,
             show_system_packages: false,
@@ -705,12 +794,21 @@ impl KelowaApp {
             installed_search,
             hovered_card: None,
             downloads_sort: ListSort::Recent,
+            downloads_search,
+            downloads_files_search,
+            downloads_filter: "all",
+            downloads_tab: "activity",
+            downloads_menu: None,
+            downloads_details: None,
+            downloads_options_open: false,
+            downloads_limit: 100,
             system: None,
             remotes: Vec::new(),
             remotes_loaded: false,
             downloads: Vec::new(),
             operation_queue: Vec::new(),
             operation_history: Vec::new(),
+            operation_status_counts: HashMap::new(),
             github_query,
             github_results: Vec::new(),
             github_selected_repo: None,
@@ -748,10 +846,20 @@ impl KelowaApp {
             selected: None,
             category: None,
             category_entries: Vec::new(),
+            category_view_key: None,
+            category_view_entries: Vec::new(),
+            category_view_total: 0,
+            category_view_subcategories: Vec::new(),
+            category_icons_requested: HashSet::new(),
+            appimage_catalog_revision: 0,
             category_sort: CategorySort::Name,
             category_loading: false,
             category_generation: 0,
             category_error: None,
+            category_source: CatalogSourceFilter::All,
+            category_search,
+            category_app_search,
+            category_subcategory: None,
             icons: HashMap::new(),
             screenshots: HashMap::new(),
             flathub_stats: HashMap::new(),
@@ -944,16 +1052,29 @@ impl KelowaApp {
                     db.catalog_count().unwrap_or(0),
                     db.recently_updated(48).unwrap_or_default(),
                     db.categories().unwrap_or_default(),
+                    db.category_identity_index().unwrap_or_default(),
+                    db.catalog_identities().unwrap_or_default(),
                     db.installed().unwrap_or_default(),
                     db.updates().unwrap_or_default(),
                 )
             })
             .await;
-            if let Ok((count, recent, categories, installed, updates)) = result {
+            if let Ok((
+                count,
+                recent,
+                categories,
+                category_identities,
+                catalog_identities,
+                installed,
+                updates,
+            )) = result
+            {
                 let _ = tx
                     .send(AppEvent::CatalogReady {
                         recent,
                         categories,
+                        category_identities,
+                        catalog_identities,
                         count,
                     })
                     .await;
@@ -990,10 +1111,17 @@ impl KelowaApp {
             AppEvent::CatalogReady {
                 recent,
                 categories,
+                category_identities,
+                catalog_identities,
                 count,
             } => {
                 self.catalog_recent = recent.clone();
                 self.catalog_categories = categories;
+                self.catalog_category_identities = category_identities
+                    .into_iter()
+                    .map(|(group, ids)| (group, ids.into_iter().collect()))
+                    .collect();
+                self.catalog_identities = catalog_identities.into_iter().collect();
                 self.catalog_count = count;
                 self.catalog_loading = None;
                 self.catalog_error = None;
@@ -1090,6 +1218,7 @@ impl KelowaApp {
                         }
                         self.services.fetch_icons(icons);
                         self.appimage_catalog = entries;
+                        self.appimage_catalog_revision += 1;
                     }
                     Err(error) => self.appimage_catalog_error = Some(error),
                 }
@@ -1150,9 +1279,7 @@ impl KelowaApp {
                         Ok(entries) => {
                             self.category_error = None;
                             self.category_entries = entries;
-                            let visible: Vec<AppEntry> =
-                                self.category_entries.iter().take(48).cloned().collect();
-                            self.services.fetch_icons(visible);
+                            self.category_view_key = None;
                         }
                         Err(error) => self.category_error = Some(error),
                     }
@@ -1186,6 +1313,13 @@ impl KelowaApp {
                 self.system_packages_loaded = true;
             }
             AppEvent::Updates(list, stale) => {
+                self.updates_loaded = true;
+                if !stale {
+                    self.updates_last_checked = Some(std::time::SystemTime::now());
+                }
+                self.updates_checking = false;
+                let available: HashSet<String> = list.iter().map(|item| item.key.clone()).collect();
+                self.updates_selected.retain(|key| available.contains(key));
                 self.updates = list;
                 self.updates_stale = stale;
             }
@@ -1445,8 +1579,9 @@ impl KelowaApp {
             AppEvent::Downloads(list) => {
                 self.downloads = list;
             }
-            AppEvent::OperationHistory(list) => {
+            AppEvent::OperationHistory(list, counts) => {
                 self.operation_history = list;
+                self.operation_status_counts = counts;
             }
             AppEvent::GithubResults(generation, list) => {
                 if generation == self.github_generation {
@@ -2448,6 +2583,10 @@ impl KelowaApp {
                 ConfirmAction::DeleteDownloads => {
                     self.services.clear_downloads();
                 }
+                ConfirmAction::DeleteDownloadFile(id) => self.services.delete_download(id),
+                ConfirmAction::RemoveDownloadRecord(id) => self.services.forget_download(id),
+                ConfirmAction::ClearDownloadHistory => self.services.clear_download_history(),
+                ConfirmAction::ClearOperationHistory => self.services.clear_operation_history(),
                 ConfirmAction::CancelOperation => {
                     self.services.cancel_operation();
                 }
@@ -2562,12 +2701,16 @@ impl KelowaApp {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let collapsed = self.sidebar_collapsed;
         let width = if collapsed { 72.0 } else { self.sidebar_width };
-        let updates = self.updates.len();
-        let downloads_needing_attention = self
-            .downloads
+        let updates = self
+            .updates
             .iter()
-            .filter(|row| matches!(row.status.as_str(), "downloading" | "installing" | "failed"))
+            .filter(|update| {
+                update.backend != Backend::GitHub || update.github_asset_name.is_some()
+            })
             .count();
+        let downloads_needing_attention =
+            usize::from(self.operation.as_ref().is_some_and(|op| !op.finished))
+                + self.operation_queue.len();
 
         let mut nav = div().v_flex().w_full().gap(px(2.)).mt(px(6.));
         let mut bottom_nav = div().v_flex().w_full();
@@ -3813,8 +3956,17 @@ impl KelowaApp {
         page.into_any_element()
     }
 
-    pub(crate) fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        crate::pages::render_page(self, cx)
+    pub(crate) fn body(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        crate::pages::render_page(self, window, cx)
+    }
+
+    pub(crate) fn content_area_width(&self, viewport_width: f32) -> f32 {
+        let sidebar_width = if self.sidebar_collapsed {
+            72.
+        } else {
+            self.sidebar_width
+        };
+        (viewport_width - sidebar_width - 64.).max(330.)
     }
 }
 
@@ -3827,9 +3979,13 @@ impl Render for KelowaApp {
         // blur of the desktop underneath; otherwise this remains an honest,
         // readable transparent fallback rather than a disabled switch.
         kelowa_ui::theme::set_glass(self.settings.window_opacity, frosted_glass);
-        let body = self.body(cx);
+        let body = self.body(window, cx);
         let show_scroll_top = self.page_scroll.offset().y < px(-80.);
-        let operation = self.operation_bar(cx);
+        let operation = if self.page == Page::Downloads {
+            None
+        } else {
+            self.operation_bar(cx)
+        };
         let toasts = self.toasts(cx);
         let confirmation = self.confirmation_dialog(cx);
         let hovered_tooltip = if self.sidebar_collapsed {
@@ -3985,6 +4141,11 @@ impl Render for KelowaApp {
                                         .min_w(px(0.))
                                         .track_scroll(&self.page_scroll)
                                         .overflow_y_scroll()
+                                        .on_scroll(cx.listener(|this, _, _, cx| {
+                                            if this.page == Page::Categories && this.category.is_some() {
+                                                cx.notify();
+                                            }
+                                        }))
                                         .child(body),
                                 )
                                 .when_some(operation, |this, operation| this.child(operation)),

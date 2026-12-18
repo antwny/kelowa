@@ -308,6 +308,10 @@ pub struct Update {
     pub size: Option<u64>,
     #[serde(default)]
     pub icon: IconRef,
+    #[serde(default)]
+    pub github_release: Option<Release>,
+    #[serde(default)]
+    pub github_asset_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,11 +340,9 @@ pub struct Asset {
 }
 
 impl Asset {
-    /// Hints can exclude a known mismatch. Binary headers determine whether installation proceeds.
-    pub fn incompatible_architecture(&self, host: &str) -> bool {
+    fn filename_architectures(&self) -> Vec<&'static str> {
         let name = self.name.to_ascii_lowercase().replace("x86_64", "amd64");
-        let architectures = name
-            .split(|c: char| !c.is_ascii_alphanumeric())
+        name.split(|c: char| !c.is_ascii_alphanumeric())
             .filter_map(|token| match token {
                 "amd64" | "x64" => Some("x86_64"),
                 "arm64" | "aarch64" => Some("aarch64"),
@@ -349,7 +351,17 @@ impl Asset {
                 "riscv64" => Some("riscv64"),
                 _ => None,
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    /// An automatic replacement needs an explicit architecture match in the asset name.
+    pub fn explicitly_matches_architecture(&self, host: &str) -> bool {
+        self.filename_architectures().contains(&host)
+    }
+
+    /// Hints can exclude a known mismatch. Binary headers determine whether installation proceeds.
+    pub fn incompatible_architecture(&self, host: &str) -> bool {
+        let architectures = self.filename_architectures();
         !architectures.is_empty() && !architectures.contains(&host)
     }
 

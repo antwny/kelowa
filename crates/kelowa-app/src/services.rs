@@ -163,17 +163,48 @@ pub(crate) fn repo_identity_key(repo: &str) -> String {
 /// Compare GitHub release tags with installed versions using the same rule as
 /// the update feed, so the detail page cannot offer an already installed tag.
 pub(crate) fn github_version_is_newer(latest: &str, current: &str) -> bool {
-    let numbers = |version: &str| {
-        let version = version.trim_start_matches(['v', 'V']);
-        version.as_bytes().first()?.is_ascii_digit().then(|| {
-            version
-                .split(|ch: char| !ch.is_ascii_digit())
-                .take(3)
-                .map(|part| part.parse::<u64>().unwrap_or(0))
-                .collect::<Vec<_>>()
-        })
+    fn parts(value: &str) -> Option<(Vec<u64>, bool)> {
+        let value = value.trim().trim_start_matches(['v', 'V']);
+        let value = value.split('+').next()?;
+        let mut numeric = Vec::new();
+        let mut suffix = false;
+        for part in value.split(['.', '-']) {
+            if let Ok(number) = part.parse::<u64>() {
+                numeric.push(number);
+            } else if !part.is_empty() && !numeric.is_empty() {
+                suffix = true;
+            } else {
+                return None;
+            }
+        }
+        (!numeric.is_empty()).then_some((numeric, suffix))
+    }
+    let (Some((mut latest, latest_pre)), Some((mut current, current_pre))) =
+        (parts(latest), parts(current))
+    else {
+        return false;
     };
-    matches!((numbers(latest), numbers(current)), (Some(latest), Some(current)) if latest > current)
+    let len = latest.len().max(current.len());
+    latest.resize(len, 0);
+    current.resize(len, 0);
+    if latest_pre && current_pre {
+        return false;
+    }
+    latest > current || (latest == current && current_pre && !latest_pre)
+}
+
+fn github_tag_is_prerelease(tag: &str) -> bool {
+    tag.to_ascii_lowercase().split(['-', '.', '_']).any(|part| {
+        matches!(
+            part,
+            "alpha" | "beta" | "rc" | "preview" | "nightly" | "dev"
+        ) || ["alpha", "beta", "rc", "preview", "nightly"]
+            .iter()
+            .any(|prefix| {
+                part.starts_with(prefix)
+                    && part[prefix.len()..].chars().all(|ch| ch.is_ascii_digit())
+            })
+    })
 }
 
 pub(crate) fn github_repo_matches_installed(
@@ -224,6 +255,8 @@ pub enum AppEvent {
     CatalogReady {
         recent: Vec<AppEntry>,
         categories: Vec<(String, usize)>,
+        category_identities: Vec<(String, Vec<String>)>,
+        catalog_identities: Vec<String>,
         count: usize,
     },
     CatalogError(String),
@@ -320,7 +353,10 @@ pub enum AppEvent {
     /// A termination signal asked Kelowa to close after cancelling safely.
     QuitRequested,
     Downloads(Vec<DownloadRow>),
-    OperationHistory(Vec<kelowa_database::OperationRow>),
+    OperationHistory(
+        Vec<kelowa_database::OperationRow>,
+        std::collections::HashMap<String, usize>,
+    ),
     GithubResults(u64, Vec<Repo>),
     GithubTrending(std::result::Result<Vec<TrendingRepo>, String>),
     GithubMonthlyTrending(std::result::Result<Vec<TrendingRepo>, String>),
@@ -721,15 +757,25 @@ impl Services {
             let count = db.catalog_count().unwrap_or(0);
             let recent = db.recently_updated(48).unwrap_or_default();
             let categories = db.categories().unwrap_or_default();
-            (count, recent, categories)
+            let category_identities = db.category_identity_index().unwrap_or_default();
+            let catalog_identities = db.catalog_identities().unwrap_or_default();
+            (
+                count,
+                recent,
+                categories,
+                category_identities,
+                catalog_identities,
+            )
         })
         .await;
-        if let Ok((count, recent, categories)) = result {
+        if let Ok((count, recent, categories, category_identities, catalog_identities)) = result {
             let _ = self
                 .tx
                 .send(AppEvent::CatalogReady {
                     recent,
                     categories,
+                    category_identities,
+                    catalog_identities,
                     count,
                 })
                 .await;
@@ -890,11 +936,24 @@ impl Services {
                 .await
                 .unwrap_or_default()
         };
+        let (category_identities, catalog_identities) = {
+            let db = self.db.clone();
+            tokio::task::spawn_blocking(move || {
+                (
+                    db.category_identity_index().unwrap_or_default(),
+                    db.catalog_identities().unwrap_or_default(),
+                )
+            })
+            .await
+            .unwrap_or_default()
+        };
         let _ = self
             .tx
             .send(AppEvent::CatalogReady {
                 recent: recent.clone(),
                 categories,
+                category_identities,
+                catalog_identities,
                 count: entry_count,
             })
             .await;
@@ -953,10 +1012,14 @@ impl Services {
     }
 
     pub fn load_downloads(self: &Arc<Self>) {
+        self.load_downloads_limit(100);
+    }
+
+    pub fn load_downloads_limit(self: &Arc<Self>, limit: usize) {
         let db = self.db.clone();
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let history = tokio::task::spawn_blocking(move || db.download_history(60))
+            let history = tokio::task::spawn_blocking(move || db.download_history(limit))
                 .await
                 .unwrap_or(Ok(Vec::new()))
                 .unwrap_or_default();
@@ -965,19 +1028,31 @@ impl Services {
     }
 
     pub fn load_operation_history(self: &Arc<Self>) {
+        self.load_operation_history_limit(100);
+    }
+
+    pub fn load_operation_history_limit(self: &Arc<Self>, limit: usize) {
         let db = self.db.clone();
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let rows = tokio::task::spawn_blocking(move || db.operation_history(40))
-                .await
-                .ok()
-                .and_then(|result| result.ok())
-                .unwrap_or_default();
-            let _ = tx.send(AppEvent::OperationHistory(rows)).await;
+            let rows = tokio::task::spawn_blocking(move || {
+                Ok::<_, kelowa_core::Error>((
+                    db.operation_history(limit)?,
+                    db.operation_status_counts()?,
+                ))
+            })
+            .await
+            .ok()
+            .and_then(|result| result.ok())
+            .unwrap_or_default();
+            let _ = tx.send(AppEvent::OperationHistory(rows.0, rows.1)).await;
         });
     }
 
     pub fn clear_downloads(self: &Arc<Self>) {
+        if self.operation_active() {
+            return;
+        }
         let db = self.db.clone();
         let tx = self.tx.clone();
         let paths = self.paths.clone();
@@ -1015,7 +1090,102 @@ impl Services {
         });
     }
 
+    /// Remove completed download records without touching any file.
+    pub fn clear_download_history(self: &Arc<Self>) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                for row in db.download_history(usize::MAX)? {
+                    if !matches!(row.status.as_str(), "downloading" | "installing") {
+                        db.delete_download(row.id)?;
+                    }
+                }
+                db.download_history(100)
+            })
+            .await;
+            match result {
+                Ok(Ok(rows)) => {
+                    let _ = tx.send(AppEvent::Downloads(rows)).await;
+                }
+                _ => {
+                    let _ = tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: "Could not clear download history".into(),
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
+    pub fn clear_operation_history(self: &Arc<Self>) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                db.clear_finished_operations()?;
+                Ok::<_, kelowa_core::Error>((
+                    db.operation_history(100)?,
+                    db.operation_status_counts()?,
+                ))
+            })
+            .await;
+            match result {
+                Ok(Ok((rows, counts))) => {
+                    let _ = tx.send(AppEvent::OperationHistory(rows, counts)).await;
+                }
+                _ => {
+                    let _ = tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: "Could not clear operation history".into(),
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
+    pub fn forget_download(self: &Arc<Self>, id: i64) {
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                if let Some(row) = db
+                    .download_history(usize::MAX)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                {
+                    if matches!(row.status.as_str(), "downloading" | "installing") {
+                        return Err(kelowa_core::Error::Other("Download is still active".into()));
+                    }
+                    db.delete_download(id)?;
+                }
+                db.download_history(100)
+            })
+            .await;
+            match result {
+                Ok(Ok(rows)) => {
+                    let _ = tx.send(AppEvent::Downloads(rows)).await;
+                }
+                _ => {
+                    let _ = tx
+                        .send(AppEvent::Toast {
+                            ok: false,
+                            message: "Could not remove download record".into(),
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
     pub fn delete_download(self: &Arc<Self>, id: i64) {
+        if self.operation_active() {
+            return;
+        }
         let db = self.db.clone();
         let tx = self.tx.clone();
         let root = self.paths.downloads_dir();
@@ -1087,7 +1257,7 @@ impl Services {
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let name = category.clone();
-            let result = tokio::task::spawn_blocking(move || db.by_category(&category, 120))
+            let result = tokio::task::spawn_blocking(move || db.by_category_group(&category))
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.user_message()));
@@ -1882,6 +2052,35 @@ impl Services {
     }
 
     pub fn update_item(self: &Arc<Self>, update: Update) -> Option<u64> {
+        if update.backend == Backend::GitHub {
+            let release = update.github_release?;
+            let asset_name = update.github_asset_name?;
+            if release.tag != update.new_version || release.repo != update.package {
+                return None;
+            }
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| asset.name == asset_name)?;
+            if asset.kind() != kelowa_core::model::AssetKind::AppImage
+                || !asset.explicitly_matches_architecture(std::env::consts::ARCH)
+                || !self.can_install_asset(asset.kind())
+            {
+                return None;
+            }
+            let icon_hint = match update.icon {
+                IconRef::Local(path) => Some(PathBuf::from(path)),
+                _ => None,
+            };
+            return self.install_release_asset_inner(
+                update.package,
+                release,
+                asset_name,
+                icon_hint,
+                true,
+                Some(update.name),
+            );
+        }
         let name = update.name.clone();
         let operation_key = format!(
             "update:{}:{}:{}",
@@ -2232,6 +2431,18 @@ impl Services {
         asset_name: String,
         icon_hint: Option<PathBuf>,
     ) -> Option<u64> {
+        self.install_release_asset_inner(repo, release, asset_name, icon_hint, false, None)
+    }
+
+    fn install_release_asset_inner(
+        self: &Arc<Self>,
+        repo: String,
+        release: Release,
+        asset_name: String,
+        icon_hint: Option<PathBuf>,
+        updating: bool,
+        installed_name: Option<String>,
+    ) -> Option<u64> {
         let asset = release
             .assets
             .into_iter()
@@ -2252,12 +2463,15 @@ impl Services {
         let app_id = github_app_id(&repo);
         // Release titles often contain only a version (for example v0.50.1).
         // The repository identifies the application; the tag is its version.
-        let name = repo.rsplit('/').next().unwrap_or(&repo).to_string();
+        let name =
+            installed_name.unwrap_or_else(|| repo.rsplit('/').next().unwrap_or(&repo).to_string());
         let db = self.db.clone();
         let paths = self.paths.clone();
         let github = self.github.clone();
         let system = self.system.lock().ok().and_then(|slot| slot.clone());
-        let label = if installable {
+        let label = if installable && updating {
+            format!("Updating {name}")
+        } else if installable {
             format!("Installing {name}")
         } else {
             format!("Downloading {asset_name}")
@@ -2266,8 +2480,25 @@ impl Services {
         Some(
             self.start_operation_key(operation_key, label, move |cancel, progress| async move {
                 if installable && kind == kelowa_core::model::AssetKind::AppImage {
-                    let icon_hint = if icon_hint.is_some() {
-                        icon_hint
+                    let existing = if updating {
+                        let id = app_id.clone();
+                        tokio::task::spawn_blocking(move || {
+                            kelowa_desktop::scan_desktop_entries()
+                                .into_iter()
+                                .find(|entry| entry.managed_by_kelowa && entry.app_id() == id)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    let existing_icon = existing.as_ref().and_then(|entry| {
+                        let path = PathBuf::from(&entry.icon);
+                        path.is_file().then_some(path)
+                    });
+                    let icon_hint = if icon_hint.is_some() || existing_icon.is_some() {
+                        icon_hint.or(existing_icon)
                     } else if let Ok(Some(image)) = github.application_icon(&repo).await {
                         let cache = paths.app_cache_dir().join("repo-icons");
                         std::fs::create_dir_all(&cache).ok().and_then(|_| {
@@ -2297,8 +2528,14 @@ impl Services {
                         url: asset.url.clone(),
                         app_id: app_id.clone(),
                         name: name.clone(),
-                        summary: String::new(),
-                        categories: Vec::new(),
+                        summary: existing
+                            .as_ref()
+                            .map(|entry| entry.comment.clone())
+                            .unwrap_or_default(),
+                        categories: existing
+                            .as_ref()
+                            .map(|entry| entry.categories.clone())
+                            .unwrap_or_default(),
                         expected_sha256: asset.sha256.clone(),
                         icon_hint,
                     };
@@ -2336,7 +2573,11 @@ impl Services {
                         asset.sha256.as_deref(),
                         None,
                     )?;
-                    return Ok(format!("{name} installed"));
+                    return Ok(if updating {
+                        format!("{name} updated")
+                    } else {
+                        format!("{name} installed")
+                    });
                 }
                 let file_name = kelowa_core::util::safe_file_name(&asset.name);
                 let destination = paths
@@ -2636,9 +2877,10 @@ pub fn event_channel() -> (Sender<AppEvent>, Receiver<AppEvent>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        LocalPackageKind, github_app_id, github_repo_matches_installed, github_version_is_newer,
-        identity_key, install_operation_key, parse_flathub_stats, release_asset_matches_repo,
-        release_operation_matches_entry, remove_download_file, repo_identity_key,
+        LocalPackageKind, github_app_id, github_repo_matches_installed, github_tag_is_prerelease,
+        github_version_is_newer, identity_key, install_operation_key, parse_flathub_stats,
+        release_asset_matches_repo, release_operation_matches_entry, remove_download_file,
+        repo_identity_key,
     };
     use kelowa_core::model::{AppEntry, Backend, IconRef, InstalledApp};
 
@@ -2709,6 +2951,14 @@ mod tests {
         assert!(!github_version_is_newer("v1.2.4", ""));
         assert!(!github_version_is_newer("v1.2.4", "Unknown"));
         assert!(github_version_is_newer("v1.2.4", "1.2.3"));
+        assert!(github_version_is_newer("v1.2.3.1", "1.2.3"));
+        assert!(github_version_is_newer("v1.2.3", "v1.2.3-rc1"));
+        assert!(!github_version_is_newer("v1.2.3-beta2", "v1.2.3"));
+        assert!(!github_version_is_newer("v1.2.3-beta2", "v1.2.3-beta1"));
+        assert!(!github_version_is_newer("v1.2.3", "v1.2.3.1"));
+        assert!(github_version_is_newer("2026-12-18", "2026-12-17"));
+        assert!(github_tag_is_prerelease("v1.2.3-beta2"));
+        assert!(!github_tag_is_prerelease("2026-12-18"));
     }
 
     #[test]

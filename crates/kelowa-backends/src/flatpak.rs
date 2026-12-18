@@ -155,6 +155,8 @@ impl FlatpakBackend {
                     new_version: new_version.clone(),
                     size: columns.get(4).and_then(|value| parse_flatpak_size(value)),
                     icon: IconRef::None,
+                    github_release: None,
+                    github_asset_name: None,
                 });
             }
         }

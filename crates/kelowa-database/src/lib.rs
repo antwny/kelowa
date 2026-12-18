@@ -418,6 +418,60 @@ impl Database {
         Ok(entries)
     }
 
+    /// Read candidates through the category index, then apply the shared
+    /// taxonomy to handle entries with multiple or unknown tags correctly.
+    pub fn by_category_group(&self, group: &str) -> Result<Vec<AppEntry>> {
+        let conn = self.lock();
+        let mut categories_stmt = conn
+            .prepare("SELECT DISTINCT category FROM catalog_categories WHERE backend = 'flatpak'")
+            .map_err(db_err)?;
+        let categories = categories_stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut ids = Vec::new();
+        for category in categories {
+            let category = category.map_err(db_err)?;
+            if kelowa_core::category::parent(&category) == Some(group)
+                || (group == "Other" && kelowa_core::category::parent(&category).is_none())
+            {
+                ids.push(category);
+            }
+        }
+        if ids.is_empty() && group != "Other" {
+            return Ok(Vec::new());
+        }
+        let placeholders = if ids.is_empty() {
+            "NULL".to_owned()
+        } else {
+            vec!["?"; ids.len()].join(",")
+        };
+        let sql = if group == "Other" {
+            format!(
+                "SELECT DISTINCT catalog.data FROM catalog LEFT JOIN catalog_categories cc ON cc.key = catalog.key WHERE catalog.backend = 'flatpak' AND (cc.category IN ({placeholders}) OR cc.key IS NULL)"
+            )
+        } else {
+            format!(
+                "SELECT DISTINCT catalog.data FROM catalog JOIN catalog_categories cc ON cc.key = catalog.key WHERE catalog.backend = 'flatpak' AND cc.category IN ({placeholders})"
+            )
+        };
+        let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(ids.iter()), |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(db_err)?;
+        let mut entries = Vec::new();
+        for row in rows {
+            if let Ok(entry) = serde_json::from_str::<AppEntry>(&row.map_err(db_err)?)
+                && kelowa_core::category::groups(entry.categories.iter().map(String::as_str))
+                    .contains(&group)
+            {
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
+
     pub fn recently_updated(&self, limit: usize) -> Result<Vec<AppEntry>> {
         let conn = self.lock();
         let mut stmt = conn
@@ -441,14 +495,135 @@ impl Database {
     pub fn categories(&self) -> Result<Vec<(String, usize)>> {
         let conn = self.lock();
         let mut stmt = conn
-            .prepare("SELECT category, COUNT(*) FROM catalog_categories GROUP BY category ORDER BY COUNT(*) DESC, category")
-            .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
+            .prepare("SELECT data FROM catalog WHERE backend = 'flatpak'")
+            .map_err(db_err)?;
         let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut groups: std::collections::BTreeMap<String, std::collections::HashSet<String>> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            let Ok(entry) = serde_json::from_str::<AppEntry>(&row.map_err(db_err)?) else {
+                continue;
+            };
+            let identity = entry
+                .canonical_app_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty())
+                .unwrap_or(&entry.app_id)
+                .trim()
+                .to_lowercase();
+            for parent in kelowa_core::category::groups(entry.categories.iter().map(String::as_str))
+            {
+                groups
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .insert(identity.clone());
+            }
+        }
+        let mut result: Vec<_> = groups
+            .into_iter()
+            .map(|(group, apps)| (group, apps.len()))
+            .collect();
+        let mut categories = conn
+            .prepare(
+                "SELECT category, COUNT(DISTINCT key) FROM catalog_categories GROUP BY category",
+            )
+            .map_err(db_err)?;
+        let rows = categories
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+                Ok((row.get::<_, String>(0)?, row.get::<_, usize>(1)?))
             })
-            .map_err(|e| kelowa_core::Error::Database(e.to_string()))?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        for row in rows {
+            let (category, count) = row.map_err(db_err)?;
+            if kelowa_core::category::parent(&category).is_some_and(|parent| parent != category)
+                || kelowa_core::category::parent(&category).is_none()
+            {
+                result.push((category, count));
+            }
+        }
+        result.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        Ok(result)
+    }
+
+    /// Per-parent stable application identities used to combine source counts
+    /// without summing overlapping subcategories or installation variants.
+    pub fn category_identity_index(&self) -> Result<Vec<(String, Vec<String>)>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare("SELECT data FROM catalog WHERE backend = 'flatpak'")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut groups: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            let Ok(entry) = serde_json::from_str::<AppEntry>(&row.map_err(db_err)?) else {
+                continue;
+            };
+            let identity = entry
+                .canonical_app_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .unwrap_or(&entry.app_id)
+                .trim()
+                .to_lowercase();
+            if identity.is_empty() {
+                continue;
+            }
+            for parent in kelowa_core::category::groups(entry.categories.iter().map(String::as_str))
+            {
+                groups
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .insert(identity.clone());
+            }
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(group, identities)| (group, identities.into_iter().collect()))
+            .collect())
+    }
+
+    /// All identities in the active Flatpak catalog, including apps without
+    /// category metadata, for the catalog-wide total.
+    pub fn catalog_identities(&self) -> Result<Vec<String>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare("SELECT data FROM catalog WHERE backend = 'flatpak'")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut identities = std::collections::BTreeSet::new();
+        for row in rows {
+            let Ok(entry) = serde_json::from_str::<AppEntry>(&row.map_err(db_err)?) else {
+                continue;
+            };
+            let identity = entry
+                .canonical_app_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .unwrap_or(&entry.app_id)
+                .trim()
+                .to_lowercase();
+            if !identity.is_empty() {
+                identities.insert(identity);
+            }
+        }
+        Ok(identities.into_iter().collect())
+    }
+
+    pub fn category_count(&self, category: &str) -> Result<usize> {
+        self.lock()
+            .query_row(
+                "SELECT COUNT(*) FROM catalog_categories WHERE category = ?1",
+                params![category],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count.max(0) as usize)
             .map_err(db_err)
     }
 
@@ -748,6 +923,27 @@ impl Database {
         rows.collect::<std::result::Result<Vec<_>, _>>()
             .map_err(db_err)
     }
+
+    pub fn operation_status_counts(&self) -> Result<std::collections::HashMap<String, usize>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare("SELECT status, COUNT(*) FROM operations GROUP BY status")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, usize>(1)?))
+            })
+            .map_err(db_err)?;
+        rows.collect::<std::result::Result<std::collections::HashMap<_, _>, _>>()
+            .map_err(db_err)
+    }
+
+    pub fn clear_finished_operations(&self) -> Result<usize> {
+        self.lock().execute(
+            "DELETE FROM operations WHERE status IN ('completed', 'failed', 'cancelled', 'interrupted')",
+            [],
+        ).map_err(db_err)
+    }
 }
 
 fn unix_now() -> i64 {
@@ -872,6 +1068,90 @@ mod tests {
     }
 
     #[test]
+    fn category_group_counts_deduplicate_apps_across_subcategories() {
+        let db = Database::open_memory().unwrap();
+        let mut first = sample();
+        first.categories = vec!["Utility".into(), "Calculator".into()];
+        let mut second = AppEntry::new(
+            Backend::Flatpak,
+            "org.example.archive",
+            "org.example.archive",
+            "Archive",
+        );
+        second.categories = vec!["Utility".into(), "Archiving".into()];
+        db.replace_backend_catalog(Backend::Flatpak, &[first, second])
+            .unwrap();
+        let categories = db.categories().unwrap();
+        assert_eq!(
+            categories
+                .iter()
+                .find(|(name, _)| name == "Utility")
+                .map(|(_, count)| *count),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn unknown_tags_do_not_move_categorized_apps_into_other() {
+        let db = Database::open_memory().unwrap();
+        let mut known = sample();
+        known.categories = vec!["Utility".into(), "Calculator".into(), "Qt".into()];
+        let mut unknown = AppEntry::new(
+            Backend::Flatpak,
+            "org.example.odd",
+            "org.example.odd",
+            "Odd",
+        );
+        unknown.categories = vec!["Qt".into(), "GTK".into()];
+        db.replace_backend_catalog(Backend::Flatpak, &[known.clone(), unknown])
+            .unwrap();
+        let counts = db.categories().unwrap();
+        assert_eq!(
+            counts
+                .iter()
+                .find(|(group, _)| group == "Utility")
+                .map(|(_, count)| *count),
+            Some(1)
+        );
+        assert_eq!(
+            counts
+                .iter()
+                .find(|(group, _)| group == "Other")
+                .map(|(_, count)| *count),
+            Some(1)
+        );
+        assert_eq!(
+            db.category_identity_index()
+                .unwrap()
+                .into_iter()
+                .find(|(group, _)| group == "Other")
+                .unwrap()
+                .1,
+            vec!["org.example.odd"]
+        );
+        assert_eq!(db.by_category_group("Other").unwrap().len(), 1);
+        assert_eq!(db.by_category_group("Utility").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn category_group_query_returns_all_members_once() {
+        let db = Database::open_memory().unwrap();
+        let mut app = sample();
+        app.categories = vec!["Utility".into(), "Calculator".into()];
+        let mut uncategorized = AppEntry::new(
+            Backend::Flatpak,
+            "org.example.uncategorized",
+            "org.example.uncategorized",
+            "Uncategorized",
+        );
+        uncategorized.categories.clear();
+        db.replace_backend_catalog(Backend::Flatpak, &[app, uncategorized])
+            .unwrap();
+        assert_eq!(db.by_category_group("Utility").unwrap().len(), 1);
+        assert_eq!(db.by_category_group("Other").unwrap().len(), 1);
+    }
+
+    #[test]
     fn migrates_existing_category_memberships() {
         let file = tempfile::NamedTempFile::new().unwrap();
         {
@@ -930,5 +1210,21 @@ mod tests {
         db.update_download(history[0].id, "installed", None, None, None, None)
             .unwrap();
         assert_eq!(db.download_history(10).unwrap()[0].status, "installed");
+    }
+
+    #[test]
+    fn clearing_finished_operations_preserves_active_work() {
+        let db = Database::open_memory().unwrap();
+        db.record_operation("Finished", "completed", 1).unwrap();
+        db.record_operation("Running", "running", 1).unwrap();
+        db.record_operation("Queued", "queued", 1).unwrap();
+        assert_eq!(
+            db.operation_status_counts().unwrap().get("completed"),
+            Some(&1)
+        );
+        assert_eq!(db.clear_finished_operations().unwrap(), 1);
+        let history = db.operation_history(10).unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(history.iter().all(|row| row.status != "completed"));
     }
 }

@@ -205,8 +205,8 @@ fn to_entry(app: CatalogApp) -> Option<AppEntry> {
     };
     entry.license = app.license.unwrap_or_default();
     entry.version = app.version;
-    entry.categories = if app.category.is_empty() {
-        vec!["Other".into()]
+    entry.categories = if app.category.trim().is_empty() {
+        Vec::new()
     } else {
         vec![app.category]
     };

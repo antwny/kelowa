@@ -101,6 +101,8 @@ impl AptBackend {
                 new_version,
                 size: None,
                 icon: IconRef::None,
+                github_release: None,
+                github_asset_name: None,
             });
         }
         Ok(updates)

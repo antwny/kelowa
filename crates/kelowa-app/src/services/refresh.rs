@@ -2,6 +2,18 @@
 
 use super::*;
 
+fn unique_compatible_appimage_asset<'a>(
+    release: &'a kelowa_core::model::Release,
+    host: &str,
+) -> Option<&'a kelowa_core::model::Asset> {
+    let mut matches = release.assets.iter().filter(|asset| {
+        asset.kind() == kelowa_core::model::AssetKind::AppImage
+            && asset.explicitly_matches_architecture(host)
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
 impl Services {
     /// Rebuilds the installed and updates lists from every available source.
     pub async fn refresh_state(self: &Arc<Self>) {
@@ -195,6 +207,7 @@ impl Services {
             }
         }
         if settings.source_enabled(Backend::GitHub) {
+            let installed_downloads = self.db.download_history(2000).unwrap_or_default();
             let mut feeds = tokio::task::JoinSet::new();
             for app in installed
                 .iter()
@@ -206,14 +219,58 @@ impl Services {
                 let app = app.clone();
                 let show_prereleases = settings.show_prereleases;
                 feeds.spawn_blocking(move || {
-                    let tag = github_feed_latest(&repo, show_prereleases)?;
-                    github_version_is_newer(&tag, &app.version).then_some((app, repo, tag))
+                    let tag = github_feed_latest(&repo, show_prereleases);
+                    (app, repo, tag)
                 });
             }
             while let Some(result) = feeds.join_next().await {
-                let Ok(Some((app, repo, tag))) = result else {
+                let Ok((app, repo, maybe_tag)) = result else {
+                    stale = true;
                     continue;
                 };
+                let Some(tag) = maybe_tag else {
+                    stale = true;
+                    updates.extend(
+                        previous
+                            .iter()
+                            .filter(|u| u.backend == Backend::GitHub && u.app_id == app.app_id)
+                            .cloned(),
+                    );
+                    continue;
+                };
+                if !github_version_is_newer(&tag, &app.version) {
+                    continue;
+                }
+                let previous_asset = installed_downloads.iter().find(|row| {
+                    row.app_id == app.app_id
+                        && row.status == "installed"
+                        && row.name.to_ascii_lowercase().ends_with(".appimage")
+                });
+                let release = if previous_asset.is_some() {
+                    match self.github.releases(&repo, 10).await {
+                        Ok(releases) => releases.into_iter().find(|release| {
+                            release.tag == tag && (settings.show_prereleases || !release.prerelease)
+                        }),
+                        Err(error) => {
+                            stale = true;
+                            tracing::warn!(%repo, %error, "cannot inspect GitHub release assets");
+                            previous
+                                .iter()
+                                .find(|update| {
+                                    update.backend == Backend::GitHub
+                                        && update.app_id == app.app_id
+                                        && update.new_version == tag
+                                })
+                                .and_then(|update| update.github_release.clone())
+                        }
+                    }
+                } else {
+                    None
+                };
+                let asset_name = release.as_ref().and_then(|release| {
+                    unique_compatible_appimage_asset(release, std::env::consts::ARCH)
+                        .map(|asset| asset.name.clone())
+                });
                 updates.push(Update {
                     key: format!("github:{}", app.app_id),
                     app_id: app.app_id.clone(),
@@ -223,8 +280,17 @@ impl Services {
                     package: repo,
                     current_version: app.version,
                     new_version: tag,
-                    size: None,
+                    size: asset_name.as_ref().and_then(|name| {
+                        release
+                            .as_ref()?
+                            .assets
+                            .iter()
+                            .find(|a| &a.name == name)
+                            .map(|a| a.size)
+                    }),
                     icon: app.icon.clone(),
+                    github_release: if asset_name.is_some() { release } else { None },
+                    github_asset_name: asset_name,
                 });
             }
         }
@@ -289,7 +355,7 @@ fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
                     if attr.key.as_ref() == b"href" {
                         let href = std::str::from_utf8(attr.value.as_ref()).ok()?;
                         if let Some(tag) = href.split("/releases/tag/").nth(1)
-                            && (show_prereleases || !tag.contains('-'))
+                            && (show_prereleases || !github_tag_is_prerelease(tag))
                         {
                             return Some(tag.to_string());
                         }
@@ -308,6 +374,39 @@ fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_asset_requires_one_compatible_appimage() {
+        use kelowa_core::model::{Asset, Release};
+        let asset = |name: &str| Asset {
+            name: name.into(),
+            url: format!("https://github.com/o/r/releases/download/v2/{name}"),
+            size: 10,
+            sha256: None,
+            content_type: String::new(),
+            download_count: 0,
+        };
+        let mut release = Release {
+            repo: "o/r".into(),
+            tag: "v2".into(),
+            name: "v2".into(),
+            body: String::new(),
+            published_at: String::new(),
+            html_url: String::new(),
+            prerelease: false,
+            assets: vec![asset("app-x86_64.AppImage"), asset("app-arm64.AppImage")],
+        };
+        assert_eq!(
+            unique_compatible_appimage_asset(&release, "x86_64").map(|a| a.name.as_str()),
+            Some("app-x86_64.AppImage")
+        );
+        release.assets.push(asset("app-amd64.AppImage"));
+        assert!(unique_compatible_appimage_asset(&release, "x86_64").is_none());
+        release.assets.clear();
+        assert!(unique_compatible_appimage_asset(&release, "x86_64").is_none());
+        release.assets.push(asset("app.AppImage"));
+        assert!(unique_compatible_appimage_asset(&release, "x86_64").is_none());
+    }
 
     #[test]
     fn self_updated_appimage_does_not_keep_the_installers_version() {

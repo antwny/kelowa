@@ -53,6 +53,17 @@ pub fn tr(text: &str) -> String {
         "Completed" => "Completadas", "Failed" => "Fallidas",
         "No applications in this category" => "No hay aplicaciones en esta categoría",
         "Try another Flathub category or use global search." => "Prueba otra categoría de Flathub o usa la búsqueda global.",
+        "All sources" => "Todas las fuentes", "All" => "Todas",
+        "No indexed AppImage entries have matching category metadata." => "No hay entradas AppImage indexadas con metadatos de categoría coincidentes.",
+        "Try clearing the search or selecting another source." => "Prueba a limpiar la búsqueda o elegir otra fuente.",
+        "AppImage catalog unavailable" => "Catálogo AppImage no disponible",
+        "Loading AppImage catalog" => "Cargando catálogo AppImage",
+        "GitHub Releases are available through search; this source has no indexed category catalog." => "GitHub Releases está disponible mediante la búsqueda; esta fuente no tiene un catálogo indexado por categorías.",
+        "Search GitHub" => "Buscar en GitHub",
+        "GitHub search" => "Buscar en GitHub",
+        "Grid view" => "Vista de cuadrícula", "List view" => "Vista de lista",
+        "Loading application catalogs" => "Cargando catálogos de aplicaciones",
+        "Search categories..." => "Buscar categorías...", "Search applications..." => "Buscar aplicaciones...",
         "Search and inspect PKGBUILDs from global search." => "Busca e inspecciona PKGBUILDs desde la búsqueda global.",
         "Detection is available; package management is not implemented." => "La detección está disponible; la gestión de paquetes aún no.",
         "Search only" => "Solo búsqueda",
@@ -134,6 +145,13 @@ pub fn tr(text: &str) -> String {
         "Queued" => "En espera", "completed" => "Completada", "interrupted" => "Interrumpida",
         "Kelowa closed before this operation finished" => "Kelowa se cerró antes de terminar esta operación",
         "Operation cancelled" => "Operación cancelada",
+        "Starting" => "Iniciando",
+        "Preparing" => "Preparando",
+        "Downloading" => "Descargando",
+        "Installing" => "Instalando",
+        "Removing" => "Desinstalando",
+        "Verifying" => "Verificando",
+        "Finishing" => "Finalizando",
         "Interrupted when Kelowa closed" => "Interrumpida al cerrarse Kelowa",
         "Setting up Flathub" => "Preparando Flathub",
         "Updating Kelowa" => "Actualizando Kelowa",
@@ -218,8 +236,8 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use kelowa_core::model::{AppEntry, Backend, InstalledApp, Update};
-use kelowa_ui::{ACCENT, ERROR, SUCCESS, SURFACE, TEXT, TEXT_MUTED, WARNING, alpha, color};
+use kelowa_core::model::{AppEntry, Backend, InstalledApp};
+use kelowa_ui::{ACCENT, ERROR, TEXT, TEXT_MUTED, alpha, color};
 
 /// The same header geometry is used by catalogue entries and GitHub projects.
 /// Callers provide their own icon and actions so provider capabilities stay in
@@ -546,6 +564,114 @@ pub fn app_card(
         .into_any_element()
 }
 
+/// Compact horizontal application tile used by category browsing.
+#[allow(clippy::too_many_arguments)]
+pub fn app_card_compact(
+    entry: &AppEntry,
+    icon_path: Option<PathBuf>,
+    selected: bool,
+    _hovered: bool,
+    list_view: bool,
+    action: Option<AnyElement>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let background = if selected {
+        alpha(ACCENT, 0.08)
+    } else {
+        kelowa_ui::theme::card_surface()
+    };
+    let icon = kelowa_ui::app_icon(icon_path, &entry.name, 48.);
+    let provider = entry
+        .catalog_provider
+        .as_ref()
+        .or(entry.origin.as_ref())
+        .cloned();
+    div()
+        .id(format!("category-app-{}", entry.key))
+        .h_flex()
+        .when(list_view, |card| card.w_full().h(px(96.)))
+        .when(!list_view, |card| card.w(px(330.)).h(px(116.)))
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(12.))
+        .p(px(14.))
+        .rounded(px(10.))
+        .bg(background)
+        .border_1()
+        .border_color(kelowa_ui::theme::app_card_outline())
+        .cursor_pointer()
+        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+        .on_click(on_click)
+        .on_hover(on_hover)
+        .child(icon)
+        .child(
+            div()
+                .v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .gap(px(4.))
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(TEXT))
+                        .child(entry.name.clone()),
+                )
+                .when(!entry.summary.trim().is_empty(), |this| {
+                    this.child(
+                        div()
+                            .w_full()
+                            .max_h(if list_view { px(18.) } else { px(30.) })
+                            .overflow_hidden()
+                            .text_size(px(11.))
+                            .text_color(color(TEXT_MUTED))
+                            .child(entry.summary.clone()),
+                    )
+                })
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .w_full()
+                        .child(
+                            div()
+                                .h_flex()
+                                .min_w(px(0.))
+                                .gap(px(4.))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(color(TEXT_MUTED))
+                                        .child(entry.backend.label()),
+                                )
+                                .when_some(provider, |row, provider| {
+                                    row.child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(color(TEXT_MUTED))
+                                            .child("·"),
+                                    )
+                                    .child(
+                                        div()
+                                            .max_w(px(130.))
+                                            .truncate()
+                                            .text_size(px(10.))
+                                            .text_color(color(TEXT_MUTED))
+                                            .child(provider.clone()),
+                                    )
+                                }),
+                        )
+                        .when_some(action, |this, action| this.child(action)),
+                ),
+        )
+        .into_any_element()
+}
+
 /// A wide row used for installed packages, updates and downloads.
 pub fn app_row(
     id: impl Into<ElementId>,
@@ -695,75 +821,6 @@ pub fn installed_card(
         .child(actions)
 }
 
-pub fn update_row(
-    id: impl Into<ElementId>,
-    update: &Update,
-    icon_path: Option<PathBuf>,
-    action: impl IntoElement,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h_flex()
-        .flex_wrap()
-        .w_full()
-        .min_w(px(0.))
-        .gap_3()
-        .px(px(14.))
-        .py(px(11.))
-        .rounded(px(12.))
-        .bg(kelowa_ui::theme::card_surface())
-        .border_1()
-        .border_color(kelowa_ui::theme::outline())
-        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
-        .child(kelowa_ui::app_icon(icon_path, &update.name, 48.))
-        .child(
-            div()
-                .v_flex()
-                .flex_1()
-                .min_w(px(0.))
-                .gap_1()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color(TEXT))
-                        .child(update.name.clone()),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .text_size(px(11.5))
-                        .text_color(color(TEXT_MUTED))
-                        .child(update.current_version.clone())
-                        .child(icon(IconName::ArrowRight, 11., color(TEXT_MUTED)))
-                        .child(
-                            div()
-                                .text_color(color(SUCCESS))
-                                .child(update.new_version.clone()),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .h_flex()
-                .gap_2()
-                .flex_shrink_0()
-                .child(backend_tag(update.backend))
-                .when_some(update.scope.as_ref(), |row, scope| {
-                    row.child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(color(TEXT_MUTED))
-                            .child(tr(scope)),
-                    )
-                })
-                .child(action),
-        )
-}
-
 /// Section heading used inside pages.
 pub fn section(
     title: impl Into<SharedString>,
@@ -910,52 +967,6 @@ pub fn panel() -> Div {
         .bg(kelowa_ui::theme::card_surface())
         .border_1()
         .border_color(kelowa_ui::theme::outline())
-}
-
-pub fn stat(label: impl Into<SharedString>, value: impl Into<SharedString>, tone: Tone) -> Div {
-    let (fg, _) = tone.colors();
-    let label = tr(label.into().as_ref());
-    div()
-        .v_flex()
-        .flex_1()
-        .gap_1()
-        .p(px(14.))
-        .rounded(px(12.))
-        .bg(kelowa_ui::theme::card_surface())
-        .border_1()
-        .border_color(kelowa_ui::theme::outline())
-        .child(
-            div()
-                .text_size(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(fg)
-                .child(value.into()),
-        )
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(color(TEXT_MUTED))
-                .child(label),
-        )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    Accent,
-    Success,
-    Warning,
-    Neutral,
-}
-
-impl Tone {
-    pub fn colors(self) -> (Hsla, Hsla) {
-        match self {
-            Tone::Accent => (color(ACCENT), color(SURFACE)),
-            Tone::Success => (color(SUCCESS), color(SURFACE)),
-            Tone::Warning => (color(WARNING), color(SURFACE)),
-            Tone::Neutral => (color(TEXT_MUTED), color(SURFACE)),
-        }
-    }
 }
 
 /// A loading row with a real spinner.

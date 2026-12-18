@@ -3,6 +3,7 @@
 //! Every page renders from state that came from a real backend. Loading and
 //! empty states are explicit; no placeholder catalog is ever shown.
 
+mod downloads_view;
 mod installed;
 mod updates;
 use installed::installed;
@@ -14,6 +15,8 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::color_picker::ColorSelect;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::TextView;
 
@@ -24,13 +27,17 @@ use kelowa_core::model::{AppEntry, Backend, InstalledApp};
 use kelowa_core::util::{human_bytes, truncate_chars};
 
 use crate::app::{
-    CategorySort, ConfirmAction, DiscoverCarousel, KelowaApp, ListSort, Page, density_padding,
-    format_count,
+    CatalogSourceFilter, CategorySort, ConfirmAction, DiscoverCarousel, KelowaApp, ListSort, Page,
+    density_padding, format_count,
 };
-use crate::ui::{self, ButtonTone, Tone};
+use crate::ui::{self, ButtonTone};
 use kelowa_ui::{alpha, color};
 
-pub fn render_page(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
+pub fn render_page(
+    app: &mut KelowaApp,
+    window: &Window,
+    cx: &mut Context<KelowaApp>,
+) -> AnyElement {
     let padding = if app.page == Page::Details {
         match app.settings.density {
             Density::Comfortable => 28.,
@@ -47,7 +54,7 @@ pub fn render_page(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEleme
         Page::Updates => updates(app, cx),
         Page::Github => github(app, cx),
         Page::Sources => sources(app, cx),
-        Page::Downloads => downloads(app, cx),
+        Page::Downloads => downloads_view::downloads(app, window, cx),
         Page::Settings => settings(app, cx),
         Page::About => about(app, cx),
         Page::Details => app.detail_page(cx),
@@ -80,14 +87,64 @@ fn grid() -> Div {
     div().h_flex().flex_wrap().gap_3().w_full()
 }
 
+/// Keep only the rows near the page viewport in GPUI's element tree. Card
+/// heights are fixed, so spacers preserve the document's scroll geometry.
+fn category_result_grid(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> Div {
+    let list = app.settings.category_list_view;
+    let viewport = app.page_scroll.bounds().size;
+    let available_width = (f32::from(viewport.width) - 64.).max(330.);
+    let columns = if list {
+        1
+    } else {
+        ((available_width + 12.) / 342.).floor().max(1.) as usize
+    };
+    let row_height = if list { 104. } else { 128. };
+    let row_count = app.category_view_entries.len().div_ceil(columns);
+    let top = (-f32::from(app.page_scroll.offset().y)).max(0.);
+    let viewport_height = f32::from(viewport.height).max(600.);
+    // The toolbar and subcategory strip precede the grid. Overestimating
+    // their height gives a generous overscan without any blank rows.
+    let first_row = (((top - 600.).max(0.) / row_height) as usize).saturating_sub(8);
+    let last_row = (((top + viewport_height + 600.) / row_height) as usize + 8).min(row_count);
+    let first = (first_row * columns).min(app.category_view_entries.len());
+    let last = (last_row * columns).min(app.category_view_entries.len());
+    let pending: Vec<_> = app.category_view_entries[first..last]
+        .iter()
+        .filter(|entry| app.category_icons_requested.insert(entry.key.clone()))
+        .cloned()
+        .collect();
+    if !pending.is_empty() {
+        app.services.fetch_icons(pending);
+    }
+    div()
+        .v_flex()
+        .w_full()
+        .when(first_row > 0, |column| {
+            column.child(div().h(px(first_row as f32 * row_height)))
+        })
+        .child(card_grid(
+            app,
+            &app.category_view_entries[first..last],
+            None,
+            true,
+            cx,
+        ))
+        .when(last_row < row_count, |column| {
+            column.child(div().h(px((row_count - last_row) as f32 * row_height)))
+        })
+}
+
 fn card_grid(
     app: &KelowaApp,
     entries: &[AppEntry],
     carousel: Option<DiscoverCarousel>,
+    compact: bool,
     cx: &mut Context<KelowaApp>,
 ) -> Div {
     let mut grid = if carousel.is_some() {
         div().h_flex().gap_3().w_full().min_w(px(0.)).pb(px(8.))
+    } else if compact && app.settings.category_list_view {
+        div().v_flex().gap_2().w_full().min_w(px(0.))
     } else {
         grid()
     };
@@ -181,6 +238,29 @@ fn card_grid(
                     )
                     .into_any_element(),
             )
+        } else if let Some(update) = app
+            .updates
+            .iter()
+            .find(|update| {
+                update.backend == entry.backend
+                    && (update.app_id == entry.app_id
+                        || (!entry.package.is_empty() && update.package == entry.package))
+            })
+            .cloned()
+        {
+            Some(
+                ui::button(
+                    format!("update-{}", entry.key),
+                    "Update",
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.services.update_item(update.clone());
+                    cx.notify();
+                }))
+                .into_any_element(),
+            )
         } else if let Some(installed) = app.installed_for_entry(entry).cloned() {
             Some(
                 ui::button(format!("open-{}", entry.key), "Open", ButtonTone::Secondary)
@@ -218,7 +298,11 @@ fn card_grid(
                 ui::button(
                     format!("install-{}", entry.key),
                     "Install",
-                    ButtonTone::Primary,
+                    if compact {
+                        ButtonTone::Secondary
+                    } else {
+                        ButtonTone::Primary
+                    },
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     cx.stop_propagation();
@@ -229,21 +313,40 @@ fn card_grid(
         } else {
             None
         };
-        grid = grid.child(ui::app_card(
-            entry,
-            icon,
-            selected,
-            app.hovered_card.as_deref() == Some(entry.key.as_str()),
-            action,
-            cx.listener(move |app, _, _, cx| app.select(entry_for_click.clone(), cx)),
-            cx.listener({
-                let key = entry.key.clone();
-                move |app, hovered: &bool, _, cx| {
-                    app.hovered_card = hovered.then(|| key.clone());
-                    cx.notify();
-                }
-            }),
-        ));
+        grid = grid.child(if compact {
+            ui::app_card_compact(
+                entry,
+                icon,
+                selected,
+                app.hovered_card.as_deref() == Some(entry.key.as_str()),
+                app.settings.category_list_view,
+                action,
+                cx.listener(move |app, _, _, cx| app.select(entry_for_click.clone(), cx)),
+                cx.listener({
+                    let key = entry.key.clone();
+                    move |app, hovered: &bool, _, cx| {
+                        app.hovered_card = hovered.then(|| key.clone());
+                        cx.notify();
+                    }
+                }),
+            )
+        } else {
+            ui::app_card(
+                entry,
+                icon,
+                selected,
+                app.hovered_card.as_deref() == Some(entry.key.as_str()),
+                action,
+                cx.listener(move |app, _, _, cx| app.select(entry_for_click.clone(), cx)),
+                cx.listener({
+                    let key = entry.key.clone();
+                    move |app, hovered: &bool, _, cx| {
+                        app.hovered_card = hovered.then(|| key.clone());
+                        cx.notify();
+                    }
+                }),
+            )
+        });
     }
     if let Some(key) = carousel {
         div().w_full().min_w(px(0.)).child(
@@ -539,6 +642,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             app,
             &entries,
             Some(DiscoverCarousel::Essential),
+            false,
             cx,
         ));
     }
@@ -580,6 +684,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 app,
                 &entries,
                 Some(DiscoverCarousel::Trending),
+                false,
                 cx,
             ));
         } else if let Some(error) = &app.flathub_trending_error {
@@ -606,6 +711,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             app,
             &entries,
             Some(DiscoverCarousel::RecentlyUpdated),
+            false,
             cx,
         ));
     }
@@ -670,6 +776,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 app,
                 &popular,
                 Some(DiscoverCarousel::AppImagePopular),
+                false,
                 cx,
             ));
         } else if let Some(error) = &app.appimage_catalog_error {
@@ -698,6 +805,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 app,
                 &recent,
                 Some(DiscoverCarousel::AppImageRecent),
+                false,
                 cx,
             ));
         }
@@ -1312,7 +1420,7 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         );
     } else {
         let entries = app.search_results.clone();
-        page = page.child(card_grid(app, &entries, None, cx));
+        page = page.child(card_grid(app, &entries, None, false, cx));
     }
 
     if app.settings.source_enabled(Backend::AppImage) {
@@ -1341,7 +1449,7 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         if app.appimage_catalog_loading {
             page = page.child(ui::loading("Loading AppImage catalog"));
         } else if !entries.is_empty() {
-            page = page.child(card_grid(app, &entries, None, cx));
+            page = page.child(card_grid(app, &entries, None, false, cx));
         }
     }
 
@@ -1556,149 +1664,922 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     page.into_any_element()
 }
 
+fn category_group(id: &str) -> &'static str {
+    kelowa_core::category::parent(id).unwrap_or("Other")
+}
+
+fn category_group_label(group: &str, es: bool) -> &'static str {
+    match (group, es) {
+        ("Utility", true) => "Utilidades",
+        ("Utility", false) => "Utilities",
+        ("Game", true) => "Juegos",
+        ("Game", false) => "Games",
+        ("Network", true) => "Internet",
+        ("Network", false) => "Internet",
+        ("AudioVideo", true) => "Audio y video",
+        ("AudioVideo", false) => "Audio & video",
+        ("Music", true) => "Música",
+        ("Music", false) => "Music",
+        ("Player", true) => "Reproductores",
+        ("Player", false) => "Players",
+        ("Recorder", true) => "Grabación",
+        ("Recorder", false) => "Recording",
+        ("Video", true) => "Video",
+        ("Video", false) => "Video",
+        ("Midi", true) => "MIDI",
+        ("Midi", false) => "MIDI",
+        ("Audio", true) => "Audio",
+        ("Audio", false) => "Audio",
+        ("Math", true) => "Matemáticas",
+        ("Math", false) => "Mathematics",
+        ("Astronomy", true) => "Astronomía",
+        ("Astronomy", false) => "Astronomy",
+        ("Physics", true) => "Física",
+        ("Physics", false) => "Physics",
+        ("Database", true) => "Bases de datos",
+        ("Database", false) => "Databases",
+        ("Debugger", true) => "Depuración",
+        ("Debugger", false) => "Debugging",
+        ("RevisionControl", true) => "Control de versiones",
+        ("RevisionControl", false) => "Version control",
+        ("Building", true) => "Compilación",
+        ("Building", false) => "Build tools",
+        ("WordProcessor", true) => "Procesadores de texto",
+        ("WordProcessor", false) => "Word processors",
+        ("Spreadsheet", true) => "Hojas de cálculo",
+        ("Spreadsheet", false) => "Spreadsheets",
+        ("Presentation", true) => "Presentaciones",
+        ("Presentation", false) => "Presentations",
+        ("ProjectManagement", true) => "Gestión de proyectos",
+        ("ProjectManagement", false) => "Project management",
+        ("Publishing", true) => "Publicación",
+        ("Publishing", false) => "Publishing",
+        ("Office", true) => "Ofimática",
+        ("Office", false) => "Office",
+        ("Development", true) => "Desarrollo",
+        ("Development", false) => "Development",
+        ("Graphics", true) => "Gráficos",
+        ("Graphics", false) => "Graphics",
+        ("Education", true) => "Educación",
+        ("Education", false) => "Education",
+        ("Science", true) => "Ciencia",
+        ("Science", false) => "Science",
+        ("System", true) => "Sistema",
+        ("System", false) => "System",
+        ("Other", true) => "Otras",
+        ("Other", false) => "Other",
+        (_, true) => "Otros",
+        (_, false) => "Other",
+    }
+}
+
+fn category_display(id: &str, es: bool) -> String {
+    known_category_translation(id, es)
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let mut out = String::new();
+            for (index, ch) in id.chars().enumerate() {
+                if index > 0
+                    && ch.is_uppercase()
+                    && !id.chars().nth(index - 1).unwrap_or(' ').is_uppercase()
+                {
+                    out.push(' ');
+                }
+                out.push(ch);
+            }
+            out.replace("2 D", "2D").replace("I R C", "IRC")
+        })
+}
+
+fn known_category_translation(id: &str, es: bool) -> Option<&'static str> {
+    Some(match (id, es) {
+        ("Utility", true) => "Utilidades",
+        ("Utility", false) => "Utilities",
+        ("ActionGame", true) => "Acción",
+        ("ActionGame", false) => "Action",
+        ("ArcadeGame", true) => "Arcade",
+        ("ArcadeGame", false) => "Arcade",
+        ("StrategyGame", true) => "Estrategia",
+        ("StrategyGame", false) => "Strategy",
+        ("Game", true) => "Juegos",
+        ("Game", false) => "Games",
+        ("AudioVideo", true) => "Audio y video",
+        ("AudioVideo", false) => "Audio & video",
+        ("Calculator", true) => "Calculadoras",
+        ("Calculator", false) => "Calculators",
+        ("Archiving", true) => "Compresión y archivos",
+        ("Archiving", false) => "File archiving",
+        ("Compression", true) => "Compresión",
+        ("Compression", false) => "Compression",
+        ("TextEditor", true) => "Editores de texto",
+        ("TextEditor", false) => "Text editors",
+        ("IDE", true) => "Entornos de desarrollo",
+        ("IDE", false) => "Development environments",
+        ("InstantMessaging", true) => "Mensajería instantánea",
+        ("InstantMessaging", false) => "Instant messaging",
+        ("Emulator", true) => "Emuladores",
+        ("Emulator", false) => "Emulators",
+        ("LogicGame", true) => "Puzles",
+        ("LogicGame", false) => "Puzzle games",
+        ("Simulation", true) => "Simulación",
+        ("Simulation", false) => "Simulation",
+        ("BoardGame", true) => "Juegos de mesa",
+        ("BoardGame", false) => "Board games",
+        ("AdventureGame", true) => "Aventura",
+        ("AdventureGame", false) => "Adventure",
+        ("RolePlaying", true) => "Juegos de rol",
+        ("RolePlaying", false) => "Role playing",
+        ("CardGame", true) => "Juegos de cartas",
+        ("CardGame", false) => "Card games",
+        ("WebBrowser", true) => "Navegadores",
+        ("WebBrowser", false) => "Web browsers",
+        ("Email", true) => "Correo electrónico",
+        ("Email", false) => "Email",
+        ("News", true) => "Noticias",
+        ("News", false) => "News",
+        ("Telephony", true) => "Telefonía",
+        ("Telephony", false) => "Telephony",
+        ("IRCClient", true) => "Clientes IRC",
+        ("IRCClient", false) => "IRC clients",
+        ("AudioVideoEditing", true) => "Edición de audio y video",
+        ("AudioVideoEditing", false) => "Audio & video editing",
+        _ => return None,
+    })
+}
+
+fn category_icon(group: &str) -> IconName {
+    match group {
+        "Game" => IconName::Gamepad2,
+        "Network" => IconName::Globe,
+        "AudioVideo" => IconName::AudioLines,
+        "Office" => IconName::FileText,
+        "Development" => IconName::Code,
+        "Graphics" => IconName::Palette,
+        "Education" => IconName::GraduationCap,
+        "Science" => IconName::FlaskConical,
+        "System" => IconName::Settings,
+        "Other" => IconName::Shapes,
+        _ => IconName::Wrench,
+    }
+}
+
+fn category_search_field(
+    app: &KelowaApp,
+    input: &Entity<InputState>,
+    id: &'static str,
+    cx: &mut Context<KelowaApp>,
+) -> Div {
+    let value = input.read(cx).value().to_string();
+    let mut field = div()
+        .h_flex()
+        .h(px(38.))
+        .min_w(px(250.))
+        .flex_1()
+        .gap(px(8.))
+        .px(px(10.))
+        .rounded(px(8.))
+        .bg(kelowa_ui::theme::card_surface())
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+        .focus(|style| style.border_color(color(kelowa_ui::theme::accent(&app.settings.accent))))
+        .child(ui::icon(
+            IconName::Search,
+            15.,
+            color(kelowa_ui::TEXT_MUTED),
+        ))
+        .child(div().flex_1().min_w(px(0.)).child(Input::new(input)));
+    if !value.is_empty() {
+        let clear_input = input.clone();
+        field = field.child(
+            ui::icon_button(format!("{id}-clear"), IconName::X)
+                .size(px(24.))
+                .aria_label(ui::tr("Clear search"))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    clear_input.update(cx, |state, cx| state.set_value("", window, cx));
+                })),
+        );
+    }
+    field
+}
+
+fn entry_identity(entry: &AppEntry) -> String {
+    entry
+        .canonical_app_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or(&entry.app_id)
+        .trim()
+        .to_lowercase()
+}
+
 fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
-    let mut page = div().v_flex().gap(px(20.)).w_full().min_w(px(0.));
+    let spanish = app.settings.language == "es";
+    let mut page = div().v_flex().gap(px(12.)).w_full().min_w(px(0.));
     if let Some(category) = app.category.clone() {
-        let label = kelowa_catalog::flathub::category_label(&category);
+        let query = app.category_app_search.read(cx).value().to_lowercase();
+        let label = category_group_label(&category, spanish);
+        let view_key = format!(
+            "{category:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{query}",
+            app.category_source,
+            app.category_subcategory,
+            app.category_sort,
+            app.category_generation,
+            app.appimage_catalog_revision,
+            app.settings.source_enabled(Backend::Flatpak),
+            app.settings.source_enabled(Backend::AppImage),
+            app.category_loading,
+        );
+        if app.category_view_key.as_deref() != Some(&view_key) {
+            let mut entries = app.category_entries.clone();
+            if app.category_source != CatalogSourceFilter::Flatpak {
+                entries.extend(
+                    app.appimage_catalog
+                        .iter()
+                        .filter(|entry| {
+                            kelowa_core::category::groups(
+                                entry.categories.iter().map(String::as_str),
+                            )
+                            .contains(&category.as_str())
+                        })
+                        .cloned(),
+                );
+            }
+            let source_matches = |entry: &AppEntry| {
+                (match app.category_source {
+                    CatalogSourceFilter::All => true,
+                    CatalogSourceFilter::Flatpak => entry.backend == Backend::Flatpak,
+                    CatalogSourceFilter::AppImage => entry.backend == Backend::AppImage,
+                }) && app.settings.source_enabled(entry.backend)
+            };
+            let mut subcategories: Vec<String> = entries
+                .iter()
+                .filter(|entry| source_matches(entry))
+                .flat_map(|entry| entry.categories.iter())
+                .filter(|id| {
+                    kelowa_core::category::parent(id) == Some(category.as_str()) && *id != &category
+                })
+                .cloned()
+                .collect();
+            subcategories.sort();
+            subcategories.dedup();
+            let mut total_seen = std::collections::HashSet::new();
+            let mut filtered_seen = std::collections::HashSet::new();
+            entries.retain(|entry| {
+                if !source_matches(entry) {
+                    return false;
+                }
+                let identity = entry_identity(entry);
+                total_seen.insert(identity.clone());
+                let category_ok = app
+                    .category_subcategory
+                    .as_ref()
+                    .is_none_or(|sub| entry.categories.iter().any(|id| id == sub));
+                let query_ok = query.is_empty()
+                    || entry.name.to_lowercase().contains(&query)
+                    || entry.app_id.to_lowercase().contains(&query)
+                    || entry.summary.to_lowercase().contains(&query)
+                    || entry.description.to_lowercase().contains(&query);
+                category_ok && query_ok && filtered_seen.insert(identity)
+            });
+            match app.category_sort {
+                CategorySort::Name => entries.sort_by_cached_key(|entry| entry.name.to_lowercase()),
+                CategorySort::RecentlyUpdated => entries
+                    .sort_by_key(|entry| std::cmp::Reverse(entry.updated_at.unwrap_or_default())),
+            }
+            app.category_view_total = total_seen.len();
+            app.category_view_subcategories = subcategories;
+            app.category_view_entries = entries;
+            app.category_view_key = Some(view_key);
+        }
+        let visible_count = app.category_view_entries.len();
+        let category_total = app.category_view_total;
+        let category_count_caption = if app.category_source == CatalogSourceFilter::AppImage
+            && app.appimage_catalog_loading
+            && app.appimage_catalog.is_empty()
+        {
+            ui::tr("Loading AppImage catalog")
+        } else if app.category_subcategory.is_some() || !query.is_empty() {
+            if spanish {
+                format!("{visible_count} de {category_total} aplicaciones")
+            } else {
+                format!("{visible_count} of {category_total} applications")
+            }
+        } else if spanish {
+            format!("{category_total} aplicaciones")
+        } else {
+            format!("{category_total} applications")
+        };
+        let subcategories = app.category_view_subcategories.clone();
+
+        page = page.child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(12.))
+                .child(ui::icon(
+                    category_icon(&category),
+                    26.,
+                    color(kelowa_ui::TEXT_MUTED),
+                ))
+                .child(
+                    div()
+                        .v_flex()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(21.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(kelowa_ui::TEXT))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(color(kelowa_ui::TEXT_MUTED))
+                                .child(category_count_caption),
+                        ),
+                ),
+        );
         page = page.child(
             div()
                 .h_flex()
                 .flex_wrap()
-                .justify_between()
-                .gap_3()
                 .items_center()
+                .gap(px(8.))
+                .child(category_search_field(
+                    app,
+                    &app.category_app_search,
+                    "category-app-search",
+                    cx,
+                ))
                 .child(
-                    ui::button("category-back", "All categories", ButtonTone::Ghost).on_click(
-                        cx.listener(|app, _, _, cx| {
-                            app.remember_navigation();
-                            app.category = None;
-                            app.category_entries.clear();
-                            app.category_loading = false;
+                    ui::button(
+                        "category-source-all",
+                        ui::tr("All sources"),
+                        if app.category_source == CatalogSourceFilter::All {
+                            ButtonTone::Secondary
+                        } else {
+                            ButtonTone::Ghost
+                        },
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.category_source = CatalogSourceFilter::All;
+                        cx.notify();
+                    })),
+                )
+                .when(app.settings.source_enabled(Backend::Flatpak), |row| {
+                    row.child(
+                        ui::button(
+                            "category-source-flatpak",
+                            "Flathub",
+                            if app.category_source == CatalogSourceFilter::Flatpak {
+                                ButtonTone::Secondary
+                            } else {
+                                ButtonTone::Ghost
+                            },
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.category_source = CatalogSourceFilter::Flatpak;
                             cx.notify();
-                        }),
-                    ),
+                        })),
+                    )
+                })
+                .when(app.settings.source_enabled(Backend::AppImage), |row| {
+                    row.child(
+                        ui::button(
+                            "category-source-appimage",
+                            "AppImage",
+                            if app.category_source == CatalogSourceFilter::AppImage {
+                                ButtonTone::Secondary
+                            } else {
+                                ButtonTone::Ghost
+                            },
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.category_source = CatalogSourceFilter::AppImage;
+                            cx.notify();
+                        })),
+                    )
+                })
+                .when(app.settings.source_enabled(Backend::GitHub), |row| {
+                    row.child(
+                        ui::button(
+                            "category-source-github",
+                            ui::tr("GitHub search"),
+                            ButtonTone::Ghost,
+                        )
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            let query = app.category_app_search.read(cx).value().to_string();
+                            app.github_query
+                                .update(cx, |state, cx| state.set_value(query, window, cx));
+                            app.navigate(Page::Github, window, cx);
+                            app.run_github_search(cx);
+                        })),
+                    )
+                })
+                .child(
+                    ui::button(
+                        "category-sort",
+                        format!("{}: {}", ui::tr("Sort"), app.category_sort.label(spanish)),
+                        ButtonTone::Secondary,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.category_sort = app.category_sort.next();
+                        cx.notify();
+                    })),
                 )
                 .child(
                     div()
                         .h_flex()
-                        .items_center()
-                        .gap_3()
+                        .gap(px(2.))
+                        .p(px(2.))
+                        .rounded(px(8.))
+                        .bg(kelowa_ui::theme::card_surface())
                         .child(
                             div()
-                                .text_size(px(11.5))
-                                .text_color(color(kelowa_ui::TEXT_MUTED))
-                                .child(format!("{} applications", app.category_entries.len())),
+                                .rounded(px(6.))
+                                .when(!app.settings.category_list_view, |tab| {
+                                    tab.bg(alpha(
+                                        kelowa_ui::theme::accent(&app.settings.accent),
+                                        0.12,
+                                    ))
+                                })
+                                .child(
+                                    ui::icon_button("category-grid-view", IconName::LayoutGrid)
+                                        .aria_label(ui::tr("Grid view"))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.settings.category_list_view = false;
+                                            app.persist(window, cx);
+                                            cx.notify();
+                                        })),
+                                ),
                         )
                         .child(
-                            ui::button(
-                                "category-sort",
-                                format!(
-                                    "{}: {}",
-                                    ui::tr("Sort"),
-                                    app.category_sort.label(app.settings.language == "es")
+                            div()
+                                .rounded(px(6.))
+                                .when(app.settings.category_list_view, |tab| {
+                                    tab.bg(alpha(
+                                        kelowa_ui::theme::accent(&app.settings.accent),
+                                        0.12,
+                                    ))
+                                })
+                                .child(
+                                    ui::icon_button("category-list-view", IconName::List)
+                                        .aria_label(ui::tr("List view"))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.settings.category_list_view = true;
+                                            app.persist(window, cx);
+                                            cx.notify();
+                                        })),
                                 ),
-                                ButtonTone::Secondary,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.category_sort = app.category_sort.next();
-                                cx.notify();
-                            })),
                         ),
                 ),
         );
-        page = page.child(ui::section(label, None, None));
-        if let Some(error) = &app.category_error {
-            page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Danger));
-        } else if app.category_loading {
+        if !subcategories.is_empty() {
+            let mut filters = div().h_flex().flex_wrap().gap(px(6.));
+            filters = filters.child(
+                ui::button(
+                    "category-sub-all",
+                    ui::tr("All"),
+                    if app.category_subcategory.is_none() {
+                        ButtonTone::Secondary
+                    } else {
+                        ButtonTone::Ghost
+                    },
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.category_subcategory = None;
+                    cx.notify();
+                })),
+            );
+            for sub in subcategories {
+                let active = app.category_subcategory.as_deref() == Some(sub.as_str());
+                let caption = category_display(&sub, spanish);
+                filters = filters.child(
+                    ui::button(
+                        format!("category-sub-{sub}"),
+                        caption,
+                        if active {
+                            ButtonTone::Secondary
+                        } else {
+                            ButtonTone::Ghost
+                        },
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.category_subcategory = Some(sub.clone());
+                        cx.notify();
+                    })),
+                );
+            }
+            page = page.child(filters);
+        }
+        if app.category_loading {
             page = page.child(ui::loading("Loading applications in this category"));
-        } else if app.category_entries.is_empty() {
+        } else if app.category_source == CatalogSourceFilter::AppImage
+            && app.appimage_catalog_loading
+            && app.appimage_catalog.is_empty()
+        {
+            page = page.child(ui::loading("Loading AppImage catalog"));
+        } else if app.category_source == CatalogSourceFilter::AppImage
+            && app.appimage_catalog_error.is_some()
+            && app.appimage_catalog.is_empty()
+        {
             page = page.child(kelowa_ui::empty_state(
-                IconName::LayoutGrid,
+                IconName::Image,
+                ui::tr("AppImage catalog unavailable"),
+                app.appimage_catalog_error.clone().unwrap_or_default(),
+            ));
+        } else if app.category_view_entries.is_empty() {
+            page = page.child(kelowa_ui::empty_state(
+                IconName::Search,
                 ui::tr("No applications in this category"),
-                ui::tr("Try another Flathub category or use global search."),
+                if app.category_source == CatalogSourceFilter::AppImage {
+                    ui::tr("No indexed AppImage entries have matching category metadata.")
+                } else {
+                    ui::tr("Try clearing the search or selecting another source.")
+                },
             ));
         } else {
-            let mut entries: Vec<&AppEntry> = app.category_entries.iter().collect();
-            match app.category_sort {
-                CategorySort::Name => entries.sort_by_cached_key(|entry| entry.name.to_lowercase()),
-                CategorySort::RecentlyUpdated => entries.sort_by_cached_key(|entry| {
-                    std::cmp::Reverse(entry.updated_at.unwrap_or_default())
-                }),
-            }
-            let entries: Vec<AppEntry> = entries.into_iter().cloned().collect();
-            page = page.child(card_grid(app, &entries, None, cx));
+            page = page.child(category_result_grid(app, cx));
+        }
+        if let Some(error) = &app.category_error {
+            page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Danger));
         }
         return page.into_any_element();
     }
 
-    if app.catalog_categories.is_empty() {
-        return page
-            .child(kelowa_ui::empty_state(
-                IconName::LayoutGrid,
-                ui::tr("No categories yet"),
-                ui::tr("Categories are derived from the Flathub AppStream catalog. They appear once the catalog has been downloaded."),
-            ))
-            .into_any_element();
+    let has_flatpak_categories = app.settings.source_enabled(Backend::Flatpak)
+        && app.category_source != CatalogSourceFilter::AppImage
+        && !app.catalog_categories.is_empty();
+    let has_appimage_categories = app.settings.source_enabled(Backend::AppImage)
+        && app.category_source != CatalogSourceFilter::Flatpak
+        && !app.appimage_catalog.is_empty();
+    if !has_flatpak_categories && !has_appimage_categories {
+        if (app.category_source != CatalogSourceFilter::AppImage && app.catalog_loading.is_some())
+            || (app.category_source != CatalogSourceFilter::Flatpak && app.appimage_catalog_loading)
+        {
+            return page
+                .child(ui::loading("Loading application catalogs"))
+                .into_any_element();
+        }
+        if app.category_source == CatalogSourceFilter::AppImage
+            && let Some(error) = &app.appimage_catalog_error
+        {
+            return page
+                .child(kelowa_ui::empty_state(
+                    IconName::Image,
+                    ui::tr("AppImage catalog unavailable"),
+                    error.clone(),
+                ))
+                .child(
+                    ui::button(
+                        "retry-appimage-category-catalog",
+                        ui::tr("Retry"),
+                        ButtonTone::Secondary,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.appimage_catalog_loading = true;
+                        app.appimage_catalog_error = None;
+                        app.services.load_appimage_catalog();
+                        cx.notify();
+                    })),
+                )
+                .into_any_element();
+        }
+        if app.category_source == CatalogSourceFilter::Flatpak
+            && let Some(error) = &app.catalog_error
+        {
+            return page
+                .child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Danger))
+                .into_any_element();
+        }
+        return page.child(kelowa_ui::empty_state(IconName::LayoutGrid, ui::tr("No categories yet"), ui::tr("Categories are derived from the Flathub AppStream catalog. They appear once the catalog has been downloaded."))).into_any_element();
     }
-
+    let mut total_identities = if app.category_source == CatalogSourceFilter::AppImage {
+        std::collections::HashSet::new()
+    } else if app.settings.source_enabled(Backend::Flatpak) {
+        app.catalog_identities.clone()
+    } else {
+        std::collections::HashSet::new()
+    };
+    if app.category_source != CatalogSourceFilter::Flatpak
+        && app.settings.source_enabled(Backend::AppImage)
+    {
+        total_identities.extend(
+            app.appimage_catalog
+                .iter()
+                .map(entry_identity)
+                .filter(|identity| !identity.is_empty()),
+        );
+    }
+    let category_catalog_count = total_identities.len();
+    let category_count_caption =
+        if app.category_source != CatalogSourceFilter::Flatpak && app.appimage_catalog_loading {
+            if spanish {
+                "Cargando catálogo AppImage…".to_owned()
+            } else {
+                "Loading AppImage catalog…".to_owned()
+            }
+        } else if app.category_source == CatalogSourceFilter::All
+            && app.appimage_catalog_error.is_some()
+        {
+            if spanish {
+                format!("{category_catalog_count} aplicaciones · AppImage no disponible")
+            } else {
+                format!("{category_catalog_count} apps · AppImage unavailable")
+            }
+        } else if app.category_source == CatalogSourceFilter::All
+            && !app.appimage_catalog.is_empty()
+            && app.settings.source_enabled(Backend::AppImage)
+        {
+            if spanish {
+                format!("{category_catalog_count} aplicaciones disponibles")
+            } else {
+                format!("{category_catalog_count} applications available")
+            }
+        } else {
+            format!(
+                "{} {}",
+                category_catalog_count,
+                if spanish {
+                    "aplicaciones disponibles"
+                } else {
+                    "applications available"
+                }
+            )
+        };
     page = page.child(
         div()
-            .text_size(px(11.5))
-            .text_color(color(kelowa_ui::TEXT_MUTED))
-            .child(format!(
-                "{} groups across {} Flathub applications",
-                app.catalog_categories.len(),
-                app.catalog_count
-            )),
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(9.))
+            .child(category_search_field(
+                app,
+                &app.category_search,
+                "category-search",
+                cx,
+            ))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(kelowa_ui::TEXT_MUTED))
+                    .child(category_count_caption),
+            )
+            .child(
+                ui::button(
+                    "category-source-all",
+                    ui::tr("All sources"),
+                    if app.category_source == CatalogSourceFilter::All {
+                        ButtonTone::Secondary
+                    } else {
+                        ButtonTone::Ghost
+                    },
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.category_source = CatalogSourceFilter::All;
+                    cx.notify();
+                })),
+            )
+            .when(app.settings.source_enabled(Backend::Flatpak), |row| {
+                row.child(
+                    ui::button(
+                        "category-source-flatpak",
+                        "Flathub",
+                        if app.category_source == CatalogSourceFilter::Flatpak {
+                            ButtonTone::Secondary
+                        } else {
+                            ButtonTone::Ghost
+                        },
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.category_source = CatalogSourceFilter::Flatpak;
+                        cx.notify();
+                    })),
+                )
+            })
+            .when(app.settings.source_enabled(Backend::AppImage), |row| {
+                row.child(
+                    ui::button(
+                        "category-source-appimage",
+                        "AppImage",
+                        if app.category_source == CatalogSourceFilter::AppImage {
+                            ButtonTone::Secondary
+                        } else {
+                            ButtonTone::Ghost
+                        },
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.category_source = CatalogSourceFilter::AppImage;
+                        cx.notify();
+                    })),
+                )
+            })
+            .when(app.settings.source_enabled(Backend::GitHub), |row| {
+                row.child(
+                    ui::button(
+                        "categories-github-search",
+                        ui::tr("GitHub search"),
+                        ButtonTone::Ghost,
+                    )
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        let query = app.category_search.read(cx).value().to_string();
+                        app.github_query
+                            .update(cx, |state, cx| state.set_value(query, window, cx));
+                        app.navigate(Page::Github, window, cx);
+                        app.run_github_search(cx);
+                    })),
+                )
+            }),
     );
-    let mut tiles = grid();
-    for (id, count) in app.catalog_categories.clone() {
-        let label = kelowa_catalog::flathub::category_label(&id);
-        let id_for_click = id.clone();
+    let mut tiles = grid().gap(px(12.));
+    let mut category_data: Vec<(String, String, usize)> = app
+        .catalog_categories
+        .iter()
+        .filter(|(_id, _)| {
+            app.settings.source_enabled(Backend::Flatpak)
+                && app.category_source != CatalogSourceFilter::AppImage
+        })
+        .filter(|(id, _)| kelowa_core::category::parent(id).is_none_or(|parent| parent != id))
+        .map(|(id, count)| (id.clone(), category_group(id).to_owned(), *count))
+        .collect();
+
+    let mut group_identities =
+        std::collections::HashMap::<String, std::collections::HashSet<String>>::new();
+    if app.settings.source_enabled(Backend::Flatpak)
+        && app.category_source != CatalogSourceFilter::AppImage
+    {
+        for (group, identities) in &app.catalog_category_identities {
+            group_identities
+                .entry(group.clone())
+                .or_default()
+                .extend(identities.iter().cloned());
+        }
+    }
+    let mut image_categories =
+        std::collections::HashMap::<String, std::collections::HashSet<String>>::new();
+    if app.settings.source_enabled(Backend::AppImage)
+        && app.category_source != CatalogSourceFilter::Flatpak
+    {
+        for entry in &app.appimage_catalog {
+            let identity = entry_identity(entry);
+            if identity.is_empty() {
+                continue;
+            }
+            for group in kelowa_core::category::groups(entry.categories.iter().map(String::as_str))
+            {
+                group_identities
+                    .entry(group.to_owned())
+                    .or_default()
+                    .insert(identity.clone());
+            }
+            for id in &entry.categories {
+                if kelowa_core::category::parent(id).is_some_and(|parent| parent != id) {
+                    image_categories
+                        .entry(id.clone())
+                        .or_default()
+                        .insert(identity.clone());
+                }
+            }
+        }
+    }
+    for (id, identities) in image_categories {
+        if let Some((_, _, count)) = category_data
+            .iter_mut()
+            .find(|(existing, _, _)| existing == &id)
+        {
+            *count = count.saturating_add(identities.len());
+        } else {
+            category_data.push((id.clone(), category_group(&id).to_owned(), identities.len()));
+        }
+    }
+    for (group, identities) in &group_identities {
+        category_data.push((group.clone(), group.clone(), identities.len()));
+    }
+
+    let mains = [
+        "Utility",
+        "Game",
+        "Network",
+        "AudioVideo",
+        "Office",
+        "Development",
+        "Graphics",
+        "Education",
+        "Science",
+        "System",
+        "Other",
+    ];
+    let focus_accent = color(kelowa_ui::theme::accent(&app.settings.accent));
+    for main in mains {
+        let members: Vec<_> = category_data
+            .iter()
+            .filter(|(_, group, count)| *group == main && *count > 0)
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let label = category_group_label(main, spanish);
+        let query = app.category_search.read(cx).value().to_lowercase();
+        if !query.is_empty()
+            && !label.to_lowercase().contains(&query)
+            && !members.iter().any(|(id, _, _)| {
+                category_display(id, spanish)
+                    .to_lowercase()
+                    .contains(&query)
+            })
+        {
+            continue;
+        }
+        let count: usize = members
+            .iter()
+            .find(|(id, _, _)| id == main)
+            .map(|(_, _, count)| *count)
+            .unwrap_or_else(|| members.iter().map(|(_, _, count)| count).sum());
+        let category = main.to_owned();
         tiles = tiles.child(
             div()
-                .id(format!("category-{id}"))
-                .v_flex()
-                .w(px(204.))
-                .h(px(104.))
-                .gap_2()
-                .p(px(14.))
-                .rounded(px(13.))
+                .id(format!("category-{main}"))
+                .role(Role::Button)
+                .tab_index(0)
+                .h_flex()
+                .items_center()
+                .gap(px(12.))
+                .w(px(248.))
+                .h(px(86.))
+                .flex_shrink_0()
+                .p(px(16.))
+                .rounded(px(11.))
                 .bg(kelowa_ui::theme::card_surface())
                 .border_1()
                 .border_color(kelowa_ui::theme::outline())
                 .cursor_pointer()
                 .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
-                .on_click(cx.listener(move |app, _, _, cx| {
+                .active(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+                .focus(|style| style.border_1().border_color(focus_accent))
+                .on_click(cx.listener(move |app, _, window, cx| {
                     app.remember_navigation();
-                    app.category = Some(id_for_click.clone());
+                    app.category = Some(category.clone());
                     app.category_entries.clear();
+                    app.category_subcategory = None;
+                    app.category_app_search
+                        .update(cx, |state, cx| state.set_value("", window, cx));
                     app.category_loading = true;
                     app.category_error = None;
                     app.category_generation = app.services.next_generation();
                     app.services
-                        .load_category(id_for_click.clone(), app.category_generation);
+                        .load_category(category.clone(), app.category_generation);
                     cx.notify();
                 }))
                 .child(
                     div()
-                        .h_flex()
-                        .justify_between()
-                        .child(ui::icon(IconName::Layers, 16., color(kelowa_ui::ACCENT)))
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(color(kelowa_ui::TEXT_MUTED))
-                                .child(format!("{count}")),
-                        ),
+                        .size(px(40.))
+                        .flex_shrink_0()
+                        .rounded(px(8.))
+                        .bg(kelowa_ui::theme::card_hover_surface())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(ui::icon(
+                            category_icon(main),
+                            26.,
+                            color(kelowa_ui::TEXT_MUTED),
+                        )),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(kelowa_ui::TEXT))
-                        .child(label),
-                ),
+                        .v_flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(5.))
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color(kelowa_ui::TEXT))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(color(kelowa_ui::TEXT_MUTED))
+                                .child(format!(
+                                    "{count} {}",
+                                    if spanish {
+                                        "aplicaciones"
+                                    } else {
+                                        "applications"
+                                    }
+                                )),
+                        ),
+                )
+                .child(ui::icon(
+                    IconName::ChevronRight,
+                    15.,
+                    color(kelowa_ui::TEXT_MUTED),
+                )),
         );
     }
     page.child(tiles).into_any_element()
@@ -3019,569 +3900,6 @@ fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     page.into_any_element()
 }
 
-fn downloads(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
-    let mut page = div().v_flex().gap(px(18.)).w_full().min_w(px(0.));
-    let active_operation = app
-        .operation
-        .as_ref()
-        .filter(|operation| !operation.finished);
-    let in_progress = app
-        .downloads
-        .iter()
-        .filter(|row| matches!(row.status.as_str(), "downloading" | "installing"))
-        .count();
-    let completed = app
-        .downloads
-        .iter()
-        .filter(|row| matches!(row.status.as_str(), "verified" | "downloaded" | "installed"))
-        .count();
-    let failed = app
-        .downloads
-        .iter()
-        .filter(|row| row.status == "failed")
-        .count();
-    page = page.child(
-        div()
-            .h_flex()
-            .flex_wrap()
-            .justify_between()
-            .gap_4()
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(color(kelowa_ui::TEXT_MUTED))
-                    .child(if app.settings.language == "es" {
-                        format!(
-                            "{} eventos recientes · {}",
-                            app.downloads.len(),
-                            app.services.paths.downloads_dir().display()
-                        )
-                    } else {
-                        format!(
-                            "{} recent events · {}",
-                            app.downloads.len(),
-                            app.services.paths.downloads_dir().display()
-                        )
-                    }),
-            )
-            .child(
-                ui::button(
-                    "choose-local-package",
-                    "Install local file",
-                    ButtonTone::Primary,
-                )
-                .on_click(cx.listener(|app, _, _, cx| app.open_local_file_picker(cx))),
-            )
-            .child(
-                ui::button(
-                    "open-downloads",
-                    "Open downloads folder",
-                    ButtonTone::Secondary,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if let Err(error) = app.services.open_downloads_directory() {
-                        app.push_toast(error.user_message(), false, cx);
-                    }
-                })),
-            )
-            .when(
-                app.downloads
-                    .iter()
-                    .any(|item| !matches!(item.status.as_str(), "downloading" | "installing")),
-                |row| {
-                    row.child(
-                        ui::button("clear-downloads", "Delete all downloads", ButtonTone::Ghost)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.confirm_delete_downloads(cx);
-                            })),
-                    )
-                },
-            ),
-    );
-
-    if active_operation.is_some()
-        || !app.operation_queue.is_empty()
-        || !app.operation_history.is_empty()
-    {
-        let mut activity = div().v_flex().gap_2().w_full();
-        if let Some(operation) = active_operation {
-            let id = operation.id;
-            activity = activity.child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .w_full()
-                    .p(px(12.))
-                    .rounded(px(10.))
-                    .bg(alpha(kelowa_ui::ACCENT, 0.08))
-                    .border_1()
-                    .border_color(alpha(kelowa_ui::ACCENT, 0.25))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap_3()
-                            .child(ui::icon(IconName::Download, 15., color(kelowa_ui::ACCENT)))
-                            .child(
-                                div()
-                                    .v_flex()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(operation.label.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(color(kelowa_ui::TEXT_MUTED))
-                                            .child(operation.message.clone()),
-                                    ),
-                            )
-                            .when_some(operation.fraction, |row, fraction| {
-                                row.child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .child(format!("{:.0}%", fraction * 100.)),
-                                )
-                            })
-                            .child(
-                                ui::button(
-                                    format!("cancel-operation-{id}"),
-                                    if app.settings.language == "es" {
-                                        "Cancelar"
-                                    } else {
-                                        "Cancel"
-                                    },
-                                    ButtonTone::Ghost,
-                                )
-                                .on_click(cx.listener(
-                                    move |app, _, _, cx| {
-                                        app.services.cancel_operation_by_id(id);
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    )
-                    .when_some(operation.fraction, |card, fraction| {
-                        card.child(kelowa_ui::progress_track(Some(fraction)))
-                    }),
-            );
-        }
-        for operation in &app.operation_queue {
-            let id = operation.id;
-            activity = activity.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap_3()
-                    .w_full()
-                    .p(px(10.))
-                    .rounded(px(9.))
-                    .bg(kelowa_ui::theme::card_surface())
-                    .border_1()
-                    .border_color(kelowa_ui::theme::outline())
-                    .child(ui::icon(IconName::Clock, 14., color(kelowa_ui::TEXT_MUTED)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_size(px(11.5))
-                            .child(operation.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(color(kelowa_ui::TEXT_MUTED))
-                            .child(if app.settings.language == "es" {
-                                "En espera"
-                            } else {
-                                "Queued"
-                            }),
-                    )
-                    .child(
-                        ui::button(
-                            format!("cancel-queued-operation-{id}"),
-                            "Remove from queue",
-                            ButtonTone::Ghost,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.services.cancel_operation_by_id(id);
-                            cx.notify();
-                        })),
-                    ),
-            );
-        }
-        let mut history_count = 0usize;
-        for operation in &app.operation_history {
-            if history_count >= 8
-                || active_operation.is_some_and(|active| active.id as i64 == operation.id)
-                || app
-                    .operation_queue
-                    .iter()
-                    .any(|queued| queued.id as i64 == operation.id)
-            {
-                continue;
-            }
-            history_count += 1;
-            let (icon, tint) = match operation.status.as_str() {
-                "completed" => (IconName::Package, kelowa_ui::TEXT_MUTED),
-                "failed" | "interrupted" => (IconName::CircleAlert, kelowa_ui::ERROR),
-                _ => (IconName::CircleX, kelowa_ui::TEXT_MUTED),
-            };
-            let retry_entry = operation
-                .label
-                .strip_prefix("Installing ")
-                .and_then(|name| {
-                    app.catalog_recent
-                        .iter()
-                        .chain(app.search_results.iter())
-                        .chain(app.category_entries.iter())
-                        .chain(app.appimage_catalog.iter())
-                        .chain(app.flathub_trending.iter().map(|item| &item.entry))
-                        .chain(app.flathub_popular.iter().map(|item| &item.entry))
-                        .find(|entry| entry.name == name)
-                        .cloned()
-                });
-            let retry_setup = operation.label == "Setting up Flathub";
-            let retryable = matches!(operation.status.as_str(), "failed" | "interrupted");
-            let retry_service = retry_setup.then(|| app.services.clone());
-            let history_message = ui::tr(
-                &operation
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| operation.message.clone()),
-            );
-            activity = activity.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap_3()
-                    .w_full()
-                    .p(px(9.))
-                    .child(ui::icon(icon, 14., color(tint)))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.))
-                                    .child(ui::tr(&operation.label)),
-                            )
-                            .when(retryable && !history_message.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(10.))
-                                        .text_color(color(kelowa_ui::ERROR))
-                                        .child(history_message.clone()),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(color(kelowa_ui::TEXT_MUTED))
-                            .child(ui::tr(&operation.status)),
-                    )
-                    .when(retryable && (retry_entry.is_some() || retry_setup), |row| {
-                        if let Some(entry) = retry_entry {
-                            row.child(
-                                ui::button(
-                                    format!("retry-operation-{}", operation.id),
-                                    "Retry",
-                                    ButtonTone::Secondary,
-                                )
-                                .on_click(cx.listener(
-                                    move |app, _, _, cx| {
-                                        app.services.install_app(entry.clone());
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        } else if let Some(services) = retry_service {
-                            row.child(
-                                ui::button(
-                                    format!("retry-operation-{}", operation.id),
-                                    "Retry",
-                                    ButtonTone::Secondary,
-                                )
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        services.setup_flatpak();
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        } else {
-                            row
-                        }
-                    }),
-            );
-        }
-        page = page
-            .child(ui::section(
-                if app.settings.language == "es" {
-                    "Actividad"
-                } else {
-                    "Activity"
-                },
-                Some(
-                    if app.settings.language == "es" {
-                        "Instalaciones, actualizaciones y descargas"
-                    } else {
-                        "Installs, updates and downloads"
-                    }
-                    .to_string(),
-                ),
-                None,
-            ))
-            .child(activity);
-    }
-
-    if !app.downloads.is_empty() {
-        page = page.child(
-            div()
-                .h_flex()
-                .flex_wrap()
-                .gap_2()
-                .w_full()
-                .child(ui::stat(
-                    ui::tr("In progress"),
-                    in_progress.to_string(),
-                    Tone::Accent,
-                ))
-                .child(ui::stat(
-                    ui::tr("Completed"),
-                    completed.to_string(),
-                    Tone::Success,
-                ))
-                .child(ui::stat(
-                    ui::tr("Failed"),
-                    failed.to_string(),
-                    if failed > 0 {
-                        Tone::Warning
-                    } else {
-                        Tone::Neutral
-                    },
-                )),
-        );
-    }
-
-    if app.downloads.len() > 1 {
-        page = page.child(
-            div().h_flex().justify_end().child(
-                ui::button(
-                    "downloads-sort",
-                    format!(
-                        "{}: {}",
-                        if app.settings.language == "es" {
-                            "Ordenar"
-                        } else {
-                            "Sort"
-                        },
-                        app.downloads_sort.label(app.settings.language == "es")
-                    ),
-                    ButtonTone::Secondary,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.downloads_sort = app.downloads_sort.next();
-                    cx.notify();
-                })),
-            ),
-        );
-    }
-
-    if app.downloads.is_empty() {
-        page = page.child(kelowa_ui::empty_state_plain(
-            ui::tr("No downloads yet"),
-            ui::tr("Install a local package or download a release to see it here."),
-        ));
-    } else {
-        let mut rows = div().v_flex().gap_2().w_full();
-        let mut downloads = app.downloads.clone();
-        match app.downloads_sort {
-            ListSort::Recent => {
-                downloads.sort_by_key(|row| std::cmp::Reverse((row.created_at, row.id)))
-            }
-            ListSort::Name => downloads.sort_by_key(|row| row.name.to_lowercase()),
-            ListSort::Source => {
-                downloads.sort_by_key(|row| (row.status.clone(), std::cmp::Reverse(row.created_at)))
-            }
-        }
-        for row in downloads {
-            let pending = matches!(row.status.as_str(), "downloading" | "installing");
-            let row_id = row.id;
-            let row_path = PathBuf::from(&row.path);
-            let can_install = !pending
-                && matches!(row.status.as_str(), "downloaded" | "verified" | "failed")
-                && app.services.inspect_local_file(&row_path).is_ok();
-            let owns_file =
-                row_path.starts_with(app.services.paths.downloads_dir()) && row_path.is_file();
-            let managed_appimage = app.services.paths.local_bin_dir().join(format!(
-                "{}.AppImage",
-                kelowa_core::util::safe_file_name(&row.app_id)
-            ));
-            let can_open_app = row.status == "installed"
-                && managed_appimage.is_file()
-                && (row.app_id.starts_with("github.") || row.app_id.starts_with("local."));
-            rows = rows.child(
-                div()
-                    .id(format!("download-{}", row.id))
-                    .v_flex()
-                    .gap_2()
-                    .w_full()
-                    .p(px(13.))
-                    .rounded(px(11.))
-                    .bg(kelowa_ui::theme::card_surface())
-                    .border_1()
-                    .border_color(kelowa_ui::theme::outline())
-                    .child(
-                        div()
-                            .h_flex()
-                            .flex_wrap()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(color(kelowa_ui::TEXT))
-                                    .child(row.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(color(kelowa_ui::TEXT_MUTED))
-                                    .child(ui::tr(&row.status)),
-                            )
-                            .when_some(row.size, |this, size| {
-                                this.child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .text_color(color(kelowa_ui::TEXT_MUTED))
-                                        .child(human_bytes(size)),
-                                )
-                            })
-                            .when(can_install, |this| {
-                                let path = row_path.clone();
-                                this.child(
-                                    ui::button(
-                                        format!("install-download-{row_id}"),
-                                        "Install",
-                                        ButtonTone::Secondary,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |app, _, _, cx| {
-                                            app.enqueue_local_file(path.clone(), cx)
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(can_open_app, |this| {
-                                let path = managed_appimage.clone();
-                                let app_id = row.app_id.clone();
-                                this.child(
-                                    ui::button(
-                                        format!("open-installed-{row_id}"),
-                                        "Open",
-                                        ButtonTone::Secondary,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |app, _, _, cx| {
-                                            if let Err(error) =
-                                                kelowa_desktop::launch::launch_managed_appimage(
-                                                    &app_id, &path,
-                                                )
-                                            {
-                                                app.push_toast(error.user_message(), false, cx);
-                                            }
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(
-                                !row.path.is_empty()
-                                    && row_path.parent().is_some_and(|parent| parent.is_dir()),
-                                |this| {
-                                    let path = row_path.clone();
-                                    this.child(
-                                        ui::button(
-                                            format!("show-download-{row_id}"),
-                                            "Show in folder",
-                                            ButtonTone::Ghost,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |app, _, _, cx| {
-                                                if let Err(error) =
-                                                    app.services.open_file_location(&path)
-                                                {
-                                                    app.push_toast(error.user_message(), false, cx);
-                                                }
-                                            }),
-                                        ),
-                                    )
-                                },
-                            )
-                            .when(!pending, |this| {
-                                this.child(
-                                    ui::button(
-                                        format!("delete-download-{row_id}"),
-                                        if owns_file {
-                                            "Delete file"
-                                        } else {
-                                            "Remove record"
-                                        },
-                                        ButtonTone::Ghost,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |app, _, _, cx| {
-                                            app.services.delete_download(row_id);
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(10.5))
-                            .text_color(alpha(kelowa_ui::TEXT_MUTED, 0.8))
-                            .child(row.path.clone()),
-                    )
-                    .when_some(row.sha256.clone(), |this, sha| {
-                        this.child(
-                            div()
-                                .truncate()
-                                .text_size(px(10.))
-                                .text_color(alpha(kelowa_ui::TEXT_MUTED, 0.65))
-                                .child(format!("SHA-256 {sha}")),
-                        )
-                    })
-                    .when_some(row.error.clone(), |this, error| {
-                        this.child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(color(kelowa_ui::ERROR))
-                                .child(error),
-                        )
-                    }),
-            );
-        }
-        page = page.child(rows);
-    }
-    page.into_any_element()
-}
-
 fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let mut page = div().v_flex().gap(px(18.)).w_full().min_w(px(0.));
     page = page.child(
@@ -3860,6 +4178,12 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         app.search_input.update(cx, |input, cx| {
                             input.set_placeholder("Search apps, packages and GitHub", window, cx)
                         });
+                        app.category_search.update(cx, |input, cx| {
+                            input.set_placeholder("Search categories...", window, cx)
+                        });
+                        app.category_app_search.update(cx, |input, cx| {
+                            input.set_placeholder("Search applications...", window, cx)
+                        });
                     }),
                 ))
                 .child(ui::segment(
@@ -3871,6 +4195,12 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                         app.persist(window, cx);
                         app.search_input.update(cx, |input, cx| {
                             input.set_placeholder("Buscar apps, paquetes y GitHub", window, cx)
+                        });
+                        app.category_search.update(cx, |input, cx| {
+                            input.set_placeholder("Buscar categorías...", window, cx)
+                        });
+                        app.category_app_search.update(cx, |input, cx| {
+                            input.set_placeholder("Buscar aplicaciones...", window, cx)
                         });
                     }),
                 )),
