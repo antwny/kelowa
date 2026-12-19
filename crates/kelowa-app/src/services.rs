@@ -2181,18 +2181,6 @@ impl Services {
                 *slot = Some(system.clone());
             }
             let _ = services.tx.send(AppEvent::System(Box::new(system))).await;
-            if AptBackend::available() {
-                let backend = AptBackend;
-                let _ = services.start_operation(
-                    "Refreshing APT package lists",
-                    move |cancel, progress| async move {
-                        backend
-                            .refresh(&cancel, |event| progress.emit(event))
-                            .await?;
-                        Ok("APT package lists refreshed".to_string())
-                    },
-                );
-            }
             services.load_remotes().await;
         });
     }

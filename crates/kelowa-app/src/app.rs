@@ -447,6 +447,9 @@ pub struct KelowaApp {
     pub(crate) system: Option<SystemInfo>,
     pub(crate) remotes: Vec<FlatpakRemote>,
     pub(crate) remotes_loaded: bool,
+    pub(crate) sources_expanded: HashSet<String>,
+    pub(crate) sources_other_expanded: bool,
+    pub(crate) sources_detecting: bool,
     pub(crate) downloads: Vec<DownloadRow>,
     pub(crate) operation_queue: Vec<OperationState>,
     pub(crate) operation_history: Vec<OperationRow>,
@@ -805,6 +808,9 @@ impl KelowaApp {
             system: None,
             remotes: Vec::new(),
             remotes_loaded: false,
+            sources_expanded: HashSet::new(),
+            sources_other_expanded: false,
+            sources_detecting: false,
             downloads: Vec::new(),
             operation_queue: Vec::new(),
             operation_history: Vec::new(),
@@ -1325,6 +1331,7 @@ impl KelowaApp {
             }
             AppEvent::System(info) => {
                 self.system = Some(*info);
+                self.sources_detecting = false;
             }
             AppEvent::Remotes(list) => {
                 self.remotes = list;

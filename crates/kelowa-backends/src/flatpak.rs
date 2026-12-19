@@ -177,12 +177,17 @@ impl FlatpakBackend {
                 continue;
             }
             let name = columns[0].to_string();
-            seen.entry(name.clone()).or_insert(FlatpakRemote {
-                name,
-                title: columns.get(1).unwrap_or(&"").to_string(),
-                url: columns.get(2).unwrap_or(&"").to_string(),
-                options: columns.get(3).unwrap_or(&"").to_string(),
-            });
+            // A remote can exist in both the user and system installations.
+            // Keep both records; the UI must show their separate scopes.
+            let options = columns.get(3).unwrap_or(&"").to_string();
+            let scope = options.split(',').next().unwrap_or("");
+            seen.entry((name.clone(), scope.to_string()))
+                .or_insert(FlatpakRemote {
+                    name,
+                    title: columns.get(1).unwrap_or(&"").to_string(),
+                    url: columns.get(2).unwrap_or(&"").to_string(),
+                    options,
+                });
         }
         Ok(seen.into_values().collect())
     }
