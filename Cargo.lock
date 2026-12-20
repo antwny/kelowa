@@ -3465,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "kelowa-app"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3494,7 +3494,7 @@ dependencies = [
 
 [[package]]
 name = "kelowa-backends"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3516,7 +3516,7 @@ dependencies = [
 
 [[package]]
 name = "kelowa-catalog"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "kelowa-core",
@@ -3529,7 +3529,7 @@ dependencies = [
 
 [[package]]
 name = "kelowa-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3540,7 +3540,7 @@ dependencies = [
 
 [[package]]
 name = "kelowa-database"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "kelowa-core",
  "rusqlite",
@@ -3553,7 +3553,7 @@ dependencies = [
 
 [[package]]
 name = "kelowa-desktop"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "image",
@@ -3569,7 +3569,7 @@ dependencies = [
 
 [[package]]
 name = "kelowa-ui"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "gpui-kit",
  "tracing",

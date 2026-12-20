@@ -25,11 +25,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kelowa_core::config::{Density, ThemeChoice};
 use kelowa_core::model::{AppEntry, Backend, InstalledApp};
-use kelowa_core::util::{human_bytes, truncate_chars};
+use kelowa_core::util::human_bytes;
 
 use crate::app::{
-    CatalogSourceFilter, CategorySort, ConfirmAction, DiscoverCarousel, KelowaApp, ListSort, Page,
-    density_padding, format_count,
+    CatalogSourceFilter, CategorySort, ConfirmAction, DiscoverCarousel, DiscoverCollection,
+    KelowaApp, ListSort, Page, density_padding, format_count,
 };
 use crate::ui::{self, ButtonTone};
 use kelowa_ui::{alpha, color};
@@ -47,6 +47,12 @@ pub fn render_page(
     } else {
         density_padding(&app.settings)
     };
+    if app.page == Page::Discover {
+        app.discover_content_width =
+            (app.content_area_width(f32::from(window.viewport_size().width)) - 20.)
+                .min(1500. - padding * 2.)
+                .max(300.);
+    }
     let content = match app.page {
         Page::Discover => discover(app, cx),
         Page::Explore => explore(app, cx),
@@ -142,8 +148,42 @@ fn card_grid(
     compact: bool,
     cx: &mut Context<KelowaApp>,
 ) -> Div {
+    let content_width = if carousel.is_some() {
+        app.discover_content_width
+    } else {
+        (f32::from(app.page_scroll.bounds().size.width).min(1500.)
+            - density_padding(&app.settings) * 2.)
+            .max(300.)
+    };
+    let columns = if content_width >= 960. {
+        4.
+    } else if content_width >= 850. {
+        3.
+    } else if content_width >= 560. {
+        2.
+    } else {
+        1.
+    };
+    let card_width = ((content_width - 12. * (columns - 1.)) / columns).max(228.);
+    let vertical_columns = if content_width >= 960. {
+        5.
+    } else if content_width >= 820. {
+        4.
+    } else if content_width >= 600. {
+        3.
+    } else if content_width >= 400. {
+        2.
+    } else {
+        1.
+    };
+    let vertical_width = (content_width - 12. * (vertical_columns - 1.)) / vertical_columns;
     let mut grid = if carousel.is_some() {
-        div().h_flex().gap_3().w_full().min_w(px(0.)).pb(px(8.))
+        div()
+            .h_flex()
+            .gap(px(12.))
+            .w_full()
+            .min_w(px(0.))
+            .pb(px(4.))
     } else if compact && app.settings.category_list_view {
         div().v_flex().gap_2().w_full().min_w(px(0.))
     } else {
@@ -299,11 +339,7 @@ fn card_grid(
                 ui::button(
                     format!("install-{}", entry.key),
                     "Install",
-                    if compact {
-                        ButtonTone::Secondary
-                    } else {
-                        ButtonTone::Primary
-                    },
+                    ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     cx.stop_propagation();
@@ -320,7 +356,8 @@ fn card_grid(
                 icon,
                 selected,
                 app.hovered_card.as_deref() == Some(entry.key.as_str()),
-                app.settings.category_list_view,
+                carousel.is_none() && app.settings.category_list_view,
+                card_width,
                 action,
                 cx.listener(move |app, _, _, cx| app.select(entry_for_click.clone(), cx)),
                 cx.listener({
@@ -335,6 +372,11 @@ fn card_grid(
             ui::app_card(
                 entry,
                 icon,
+                if carousel.is_some() {
+                    vertical_width
+                } else {
+                    ui::CARD_WIDTH
+                },
                 selected,
                 app.hovered_card.as_deref() == Some(entry.key.as_str()),
                 action,
@@ -355,6 +397,7 @@ fn card_grid(
                 .track_scroll(app.discover_carousel_scroll(key))
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
                 .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
                     app.set_discover_carousel_hovered(key, *hovered, cx);
                 })),
@@ -364,45 +407,57 @@ fn card_grid(
     }
 }
 
-fn carousel_controls(key: DiscoverCarousel, title: &str, cx: &mut Context<KelowaApp>) -> Div {
+fn carousel_controls(
+    app: &KelowaApp,
+    key: DiscoverCarousel,
+    title: &str,
+    cx: &mut Context<KelowaApp>,
+) -> Div {
     let previous_label = format!("{}: {}", ui::tr("Previous"), title);
     let next_label = format!("{}: {}", ui::tr("Next"), title);
+    let scroll = app.discover_carousel_scroll(key);
+    let has_previous = scroll.offset().x < px(-1.);
+    let has_next = scroll.offset().x > -scroll.max_offset().x + px(1.);
     let previous_key = key;
     let next_key = key;
     div()
         .h_flex()
         .gap_1()
         .items_center()
-        .child(
-            ui::icon_button(format!("carousel-{key:?}-previous"), IconName::ChevronLeft)
-                .aria_label(previous_label)
-                .tab_index(0)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    cx.stop_propagation();
-                    app.scroll_discover_carousel(previous_key, false, cx);
-                }))
-                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+        .when(has_previous, |row| {
+            row.child(
+                ui::icon_button(format!("carousel-{key:?}-previous"), IconName::ChevronLeft)
+                    .aria_label(previous_label)
+                    .tab_index(0)
+                    .on_click(cx.listener(move |app, _, _, cx| {
                         cx.stop_propagation();
                         app.scroll_discover_carousel(previous_key, false, cx);
-                    }
-                })),
-        )
-        .child(
-            ui::icon_button(format!("carousel-{key:?}-next"), IconName::ChevronRight)
-                .aria_label(next_label)
-                .tab_index(0)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    cx.stop_propagation();
-                    app.scroll_discover_carousel(next_key, true, cx);
-                }))
-                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    }))
+                    .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            app.scroll_discover_carousel(previous_key, false, cx);
+                        }
+                    })),
+            )
+        })
+        .when(has_next, |row| {
+            row.child(
+                ui::icon_button(format!("carousel-{key:?}-next"), IconName::ChevronRight)
+                    .aria_label(next_label)
+                    .tab_index(0)
+                    .on_click(cx.listener(move |app, _, _, cx| {
                         cx.stop_propagation();
                         app.scroll_discover_carousel(next_key, true, cx);
-                    }
-                })),
-        )
+                    }))
+                    .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            app.scroll_discover_carousel(next_key, true, cx);
+                        }
+                    })),
+            )
+        })
 }
 
 fn carousel_section(
@@ -411,15 +466,138 @@ fn carousel_section(
     key: DiscoverCarousel,
     cx: &mut Context<KelowaApp>,
 ) -> Div {
-    let controls = (app.discover_carousel_count(key) > 1)
-        .then(|| carousel_controls(key, &ui::tr(title), cx).into_any_element());
-    ui::section(title, None, controls)
+    let visible_cards = if app.discover_content_width >= 960. {
+        4
+    } else if app.discover_content_width >= 850. {
+        3
+    } else if app.discover_content_width >= 560. {
+        2
+    } else {
+        1
+    };
+    let show_all = app.discover_carousel_count(key) > visible_cards;
+    let section_title = ui::tr(title);
+    let mut controls = div().h_flex().items_center().gap_2();
+    if show_all {
+        let collection_title = section_title.clone();
+        controls = controls.child(
+            ui::button(
+                format!("discover-all-{key:?}"),
+                "View all",
+                ButtonTone::Ghost,
+            )
+            .on_click(cx.listener(move |app, _, window, cx| {
+                let entries = discover_collection_entries(app, key);
+                app.set_page(Page::Explore, cx);
+                app.discover_collection = Some(DiscoverCollection {
+                    title: collection_title.clone(),
+                    entries: std::sync::Arc::new(entries),
+                    sort: None,
+                    visible: 48,
+                });
+                app.discover_collection_search
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                cx.notify();
+            })),
+        );
+    }
+    if app.discover_carousel_count(key) > 1 {
+        controls = controls.child(carousel_controls(app, key, &section_title, cx));
+    }
+    ui::discover_section(section_title, None, Some(controls.into_any_element())).mt(px(6.))
+}
+
+fn discover_collection_entries(app: &KelowaApp, key: DiscoverCarousel) -> Vec<AppEntry> {
+    let featured: std::collections::HashSet<_> = app
+        .featured_apps
+        .iter()
+        .map(|entry| entry.app_id.as_str())
+        .collect();
+    let flathub_ids: std::collections::HashSet<&str> = app
+        .catalog_recent
+        .iter()
+        .map(|entry| entry.app_id.as_str())
+        .chain(
+            app.flathub_trending
+                .iter()
+                .map(|item| item.entry.app_id.as_str()),
+        )
+        .chain(
+            app.flathub_popular
+                .iter()
+                .map(|item| item.entry.app_id.as_str()),
+        )
+        .collect();
+    let listed_on_flathub = |entry: &AppEntry| {
+        entry
+            .canonical_app_id
+            .as_deref()
+            .is_some_and(|id| flathub_ids.contains(id))
+    };
+    match key {
+        DiscoverCarousel::Essential => app
+            .flathub_popular
+            .iter()
+            .filter(|item| !featured.contains(item.entry.app_id.as_str()))
+            .map(|item| item.entry.clone())
+            .collect(),
+        DiscoverCarousel::Trending => app
+            .flathub_trending
+            .iter()
+            .filter(|item| !featured.contains(item.entry.app_id.as_str()))
+            .map(|item| item.entry.clone())
+            .collect(),
+        DiscoverCarousel::RecentlyUpdated => app.catalog_recent.clone(),
+        DiscoverCarousel::AppImagePopular => {
+            let mut entries: Vec<_> = app
+                .appimage_catalog
+                .iter()
+                .filter(|entry| !listed_on_flathub(entry))
+                .cloned()
+                .collect();
+            entries.sort_by_cached_key(|entry| std::cmp::Reverse(entry.stars.unwrap_or_default()));
+            entries
+        }
+        DiscoverCarousel::AppImageRecent => {
+            let mut popular: Vec<_> = app
+                .appimage_catalog
+                .iter()
+                .filter(|entry| !listed_on_flathub(entry))
+                .collect();
+            popular.sort_by_cached_key(|entry| std::cmp::Reverse(entry.stars.unwrap_or_default()));
+            let popular_keys: std::collections::HashSet<_> = popular
+                .into_iter()
+                .take(24)
+                .map(|entry| entry.key.as_str())
+                .collect();
+            let mut entries: Vec<_> = app
+                .appimage_catalog
+                .iter()
+                .filter(|entry| {
+                    entry.updated_at.is_some()
+                        && !listed_on_flathub(entry)
+                        && !popular_keys.contains(entry.key.as_str())
+                })
+                .cloned()
+                .collect();
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at.unwrap_or_default()));
+            entries
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn catalog_status(app: &KelowaApp) -> Option<Div> {
+    if !app.settings.source_enabled(Backend::Flatpak) {
+        return None;
+    }
     if let Some(message) = &app.catalog_error {
         return Some(kelowa_ui::notice(
-            format!("The Flathub catalog could not be refreshed: {message}"),
+            if app.settings.language == "es" {
+                format!("No se pudo actualizar el catálogo de Flathub: {message}")
+            } else {
+                format!("The Flathub catalog could not be refreshed: {message}")
+            },
             kelowa_ui::Tone::Danger,
         ));
     }
@@ -443,60 +621,148 @@ fn github_trending_cards(
     period: &'static str,
     cx: &mut Context<KelowaApp>,
 ) -> Div {
-    let mut row = div().h_flex().gap_3().w_full().min_w(px(0.)).pb(px(8.));
+    let content_width = app.discover_content_width;
+    let columns = if content_width >= 960. {
+        4.
+    } else if content_width >= 850. {
+        3.
+    } else if content_width >= 560. {
+        2.
+    } else {
+        1.
+    };
+    let card_width = ((content_width - 12. * (columns - 1.)) / columns).max(228.);
+    let mut row = div()
+        .h_flex()
+        .gap(px(12.))
+        .w_full()
+        .min_w(px(0.))
+        .pb(px(4.));
     for trending in repositories {
         let repo = trending.repo.full_name.clone();
-        let mut entry = AppEntry::new(
-            Backend::GitHub,
-            repo.clone(),
-            format!("github.{}", repo.replace('/', ".")),
-            trending.repo.name.clone(),
-        );
-        entry.key = format!("github-{period}:{repo}");
-        entry.summary = if trending.repo.description.is_empty() {
-            if app.settings.language == "es" {
-                "Proyecto de código abierto en GitHub".into()
-            } else {
-                "Open source project on GitHub".into()
-            }
-        } else {
-            trending.repo.description.clone()
-        };
-        if !trending.repo.language.is_empty() {
-            entry.categories.push(trending.repo.language.clone());
-        }
-        let stars = format_count(trending.stars_in_period);
-        entry.version = if app.settings.language == "es" {
-            let period_label = if period == "month" { "mes" } else { "semana" };
-            let article = if period == "month" { "este" } else { "esta" };
-            format!("★ +{stars} {article} {period_label}")
-        } else {
-            format!("★ +{stars} this {period}")
-        };
-        entry.homepage = Some(trending.repo.html_url.clone());
-        let icon_path = app.github_icons.get(&repo).cloned();
         let repo_for_click = repo.clone();
-        row = row.child(ui::app_card(
-            &entry,
-            icon_path,
-            false,
-            app.hovered_card.as_deref() == Some(entry.key.as_str()),
-            None,
-            cx.listener(move |app, _, _, cx| app.open_release(repo_for_click.clone(), cx)),
-            cx.listener({
-                let key = entry.key.clone();
-                move |app, hovered: &bool, _, cx| {
-                    app.hovered_card = hovered.then(|| key.clone());
-                    cx.notify();
-                }
-            }),
-        ));
+        let stars = format!(
+            "★ +{} / {}",
+            format_count(trending.stars_in_period),
+            ui::tr(period)
+        );
+        let stars_label = if period == "week" {
+            ui::tr("Stars gained this week")
+        } else {
+            ui::tr("Stars gained this month")
+        };
+        let owner = repo
+            .split_once('/')
+            .map(|(owner, _)| owner)
+            .unwrap_or(&repo);
+        row = row.child(
+            div()
+                .id(format!("discover-project-{period}-{repo}"))
+                .role(Role::Button)
+                .tab_index(0)
+                .v_flex()
+                .justify_between()
+                .gap_2()
+                .w(px(card_width))
+                .h(px(140.))
+                .flex_shrink_0()
+                .p(px(13.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(kelowa_ui::theme::outline())
+                .bg(kelowa_ui::theme::card_surface())
+                .cursor_pointer()
+                .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+                .focus(|style| style.border_color(color(kelowa_ui::ACCENT)))
+                .on_click(
+                    cx.listener(move |app, _, _, cx| app.open_release(repo_for_click.clone(), cx)),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w(px(0.))
+                        .child(if let Some(icon) = app.github_icons.get(&repo).cloned() {
+                            kelowa_ui::app_icon(Some(icon), &trending.repo.name, 38.)
+                        } else {
+                            div()
+                                .size(px(38.))
+                                .flex_shrink_0()
+                                .rounded(px(8.))
+                                .bg(kelowa_ui::theme::card_hover_surface())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(ui::icon(
+                                    IconName::Github,
+                                    21.,
+                                    color(kelowa_ui::TEXT_MUTED),
+                                ))
+                                .into_any_element()
+                        })
+                        .child(
+                            div()
+                                .v_flex()
+                                .min_w(px(0.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color(kelowa_ui::TEXT))
+                                        .child(trending.repo.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(10.))
+                                        .text_color(color(kelowa_ui::TEXT_MUTED))
+                                        .child(owner.to_string()),
+                                ),
+                        ),
+                )
+                .when(!trending.repo.description.is_empty(), |card| {
+                    card.child(
+                        div()
+                            .line_clamp(2)
+                            .text_size(px(10.5))
+                            .line_height(px(16.))
+                            .text_color(color(kelowa_ui::TEXT_MUTED))
+                            .child(trending.repo.description.clone()),
+                    )
+                })
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_size(px(10.))
+                                .text_color(color(kelowa_ui::TEXT_MUTED))
+                                .child(trending.repo.language.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(format!("discover-stars-{period}-{repo}"))
+                                .aria_label(stars_label)
+                                .text_size(px(10.))
+                                .text_color(color(kelowa_ui::TEXT_MUTED))
+                                .child(stars),
+                        ),
+                ),
+        );
     }
     div().w_full().min_w(px(0.)).child(
         row.id(format!("discover-github-{period}-carousel"))
             .track_scroll(app.discover_carousel_scroll(carousel))
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
                 app.set_discover_carousel_hovered(carousel, *hovered, cx);
             })),
@@ -515,7 +781,11 @@ fn repair_command(app: &KelowaApp) -> Option<&'static str> {
 }
 
 fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
-    let mut page = div().v_flex().gap(px(22.)).w_full().min_w(px(0.));
+    let mut page = div()
+        .v_flex()
+        .gap(px(12.))
+        .w(px(app.discover_content_width))
+        .min_w(px(0.));
 
     let flatpak_unavailable = app.system.as_ref().is_some_and(|system| {
         system
@@ -612,7 +882,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         page = page.child(status);
     }
 
-    if !app.featured_apps.is_empty() {
+    if app.settings.source_enabled(Backend::Flatpak) && !app.featured_apps.is_empty() {
         page = page.child(featured_showcase(app, cx));
     } else if app.flathub_trending_loading && app.settings.source_enabled(Backend::Flatpak) {
         page = page.child(ui::loading(if app.settings.language == "es" {
@@ -623,29 +893,39 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         page = page.child(ui::loading_cards(app.settings.animations));
     }
 
+    if (app.settings.source_enabled(Backend::Flatpak) && !app.catalog_categories.is_empty())
+        || (app.settings.source_enabled(Backend::AppImage) && !app.appimage_catalog.is_empty())
+    {
+        page = page.child(discover_categories(app, cx));
+    }
+
     if app.settings.source_enabled(Backend::Flatpak) && !app.flathub_popular.is_empty() {
-        page = page.child(carousel_section(
-            app,
-            if app.settings.language == "es" {
-                "Apps esenciales"
-            } else {
-                "Essential apps"
-            },
-            DiscoverCarousel::Essential,
-            cx,
-        ));
+        let featured_ids: std::collections::HashSet<_> = app
+            .featured_apps
+            .iter()
+            .map(|entry| entry.app_id.as_str())
+            .collect();
         let entries: Vec<_> = app
             .flathub_popular
             .iter()
+            .filter(|item| !featured_ids.contains(item.entry.app_id.as_str()))
             .map(|item| item.entry.clone())
             .collect();
-        page = page.child(card_grid(
-            app,
-            &entries,
-            Some(DiscoverCarousel::Essential),
-            false,
-            cx,
-        ));
+        if !entries.is_empty() {
+            page = page.child(carousel_section(
+                app,
+                &ui::tr("Popular on Flathub"),
+                DiscoverCarousel::Essential,
+                cx,
+            ));
+            page = page.child(card_grid(
+                app,
+                &entries,
+                Some(DiscoverCarousel::Essential),
+                false,
+                cx,
+            ));
+        }
     }
 
     if app.settings.source_enabled(Backend::Flatpak)
@@ -656,14 +936,14 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         page = page.child(carousel_section(
             app,
             if app.settings.language == "es" {
-                "Más tendencias en Flathub"
+                "Tendencias en Flathub"
             } else {
-                "More trending on Flathub"
+                "Trending on Flathub"
             },
             DiscoverCarousel::Trending,
             cx,
         ));
-        if app.flathub_trending_loading {
+        if app.flathub_trending_loading && app.flathub_trending.is_empty() {
             page = page.child(ui::loading(if app.settings.language == "es" {
                 "Consultando tendencias de Flathub"
             } else {
@@ -685,7 +965,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 app,
                 &entries,
                 Some(DiscoverCarousel::Trending),
-                false,
+                true,
                 cx,
             ));
         } else if let Some(error) = &app.flathub_trending_error {
@@ -693,26 +973,19 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         }
     }
 
-    page = page.child(carousel_section(
-        app,
-        &ui::tr("Recently updated"),
-        DiscoverCarousel::RecentlyUpdated,
-        cx,
-    ));
-
-    if app.catalog_recent.is_empty() && app.catalog_loading.is_none() {
-        page = page.child(kelowa_ui::empty_state(
-            IconName::Sparkles,
-            ui::tr("The catalog is empty"),
-            ui::tr("Select a Flatpak remote in Sources, then refresh the catalog in Settings."),
+    if app.settings.source_enabled(Backend::Flatpak) && !app.catalog_recent.is_empty() {
+        page = page.child(carousel_section(
+            app,
+            &ui::tr("Recently updated"),
+            DiscoverCarousel::RecentlyUpdated,
+            cx,
         ));
-    } else {
         let entries = app.catalog_recent.clone();
         page = page.child(card_grid(
             app,
             &entries,
             Some(DiscoverCarousel::RecentlyUpdated),
-            false,
+            true,
             cx,
         ));
     }
@@ -745,7 +1018,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         let mut recent_refs: Vec<&AppEntry> = app
             .appimage_catalog
             .iter()
-            .filter(|entry| !listed_on_flathub(entry))
+            .filter(|entry| entry.updated_at.is_some() && !listed_on_flathub(entry))
             .collect();
         recent_refs
             .sort_by_cached_key(|entry| std::cmp::Reverse(entry.updated_at.unwrap_or_default()));
@@ -756,28 +1029,35 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .cloned()
             .collect();
 
-        page = page.child(carousel_section(
-            app,
-            if app.settings.language == "es" {
-                "Populares en AppImage"
-            } else {
-                "Popular AppImages"
-            },
-            DiscoverCarousel::AppImagePopular,
-            cx,
-        ));
-        if app.appimage_catalog_loading {
+        if app.appimage_catalog_partial {
+            page = page.child(kelowa_ui::notice(
+                if app.settings.language == "es" {
+                    "El catálogo AppImage incluye resultados almacenados o parciales. Actualiza la fuente para reintentar."
+                } else {
+                    "The AppImage catalog includes cached or partial results. Refresh the source to retry."
+                },
+                kelowa_ui::Tone::Neutral,
+            ));
+        }
+
+        if app.appimage_catalog_loading && popular.is_empty() {
             page = page.child(ui::loading(if app.settings.language == "es" {
                 "Cargando catálogo AppImage"
             } else {
                 "Loading AppImage catalog"
             }));
         } else if !popular.is_empty() {
+            page = page.child(carousel_section(
+                app,
+                &ui::tr("Explore AppImage"),
+                DiscoverCarousel::AppImagePopular,
+                cx,
+            ));
             page = page.child(card_grid(
                 app,
                 &popular,
                 Some(DiscoverCarousel::AppImagePopular),
-                false,
+                true,
                 cx,
             ));
         } else if let Some(error) = &app.appimage_catalog_error {
@@ -806,95 +1086,210 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 app,
                 &recent,
                 Some(DiscoverCarousel::AppImageRecent),
-                false,
+                true,
                 cx,
             ));
         }
     }
 
     if app.settings.source_enabled(Backend::GitHub) {
-        page = page.child(carousel_section(
-            app,
-            if app.settings.language == "es" {
-                "En tendencia en GitHub este mes"
-            } else {
-                "Trending on GitHub this month"
-            },
-            DiscoverCarousel::GitHubMonthly,
-            cx,
-        ));
-        if app.github_monthly_trending_loading {
-            page = page.child(ui::loading(if app.settings.language == "es" {
-                "Consultando tendencias mensuales de GitHub"
-            } else {
-                "Loading monthly GitHub trends"
-            }));
-        } else if app.github_monthly_trending.is_empty()
-            && let Some(error) = &app.github_monthly_trending_error
-        {
-            page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Warning));
-        }
-        if !app.github_monthly_trending.is_empty() {
-            page = page.child(github_trending_cards(
-                app,
+        let monthly = app.discover_github_monthly;
+        let carousel = if monthly {
+            DiscoverCarousel::GitHubMonthly
+        } else {
+            DiscoverCarousel::GitHub
+        };
+        let (repositories, loading, error, period) = if monthly {
+            (
                 &app.github_monthly_trending,
-                DiscoverCarousel::GitHubMonthly,
+                app.github_monthly_trending_loading,
+                &app.github_monthly_trending_error,
                 "month",
-                cx,
-            ));
-        }
-
-        page = page.child(carousel_section(
-            app,
-            if app.settings.language == "es" {
-                "En tendencia en GitHub esta semana"
-            } else {
-                "Trending on GitHub this week"
-            },
-            DiscoverCarousel::GitHub,
-            cx,
-        ));
-        if app.github_trending_loading {
-            page = page.child(ui::loading(if app.settings.language == "es" {
-                "Consultando tendencias de GitHub"
-            } else {
-                "Loading GitHub trends"
-            }));
-        } else if app.github_trending.is_empty()
-            && let Some(error) = &app.github_trending_error
-        {
-            page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Warning));
-        }
-        if !app.github_trending.is_empty() {
+            )
+        } else {
+            (
+                &app.github_trending,
+                app.github_trending_loading,
+                &app.github_trending_error,
+                "week",
+            )
+        };
+        let controls = div()
+            .h_flex()
+            .items_center()
+            .gap_2()
+            .child(ui::segment(
+                "github-week",
+                "This week",
+                !monthly,
+                cx.listener(|app, _, _, cx| {
+                    app.discover_github_monthly = false;
+                    cx.notify();
+                }),
+            ))
+            .child(ui::segment(
+                "github-month",
+                "This month",
+                monthly,
+                cx.listener(|app, _, _, cx| {
+                    app.discover_github_monthly = true;
+                    cx.notify();
+                }),
+            ))
+            .when(repositories.len() > 1, |row| {
+                row.child(carousel_controls(app, carousel, "GitHub", cx))
+            });
+        page = page.child(
+            ui::discover_section(
+                ui::tr("Trending on GitHub"),
+                None,
+                Some(controls.into_any_element()),
+            )
+            .mt(px(8.)),
+        );
+        if loading && repositories.is_empty() {
+            page = page.child(ui::loading(ui::tr("Loading GitHub trends")));
+        } else if !repositories.is_empty() {
             page = page.child(github_trending_cards(
                 app,
-                &app.github_trending,
-                DiscoverCarousel::GitHub,
-                "week",
+                repositories,
+                carousel,
+                period,
                 cx,
             ));
+        } else if let Some(error) = error {
+            page = page.child(kelowa_ui::notice(error.clone(), kelowa_ui::Tone::Warning));
         }
     }
 
-    if !app.catalog_categories.is_empty() {
-        page = page.child(ui::section(
+    page.into_any_element()
+}
+
+fn discover_categories(app: &KelowaApp, cx: &mut Context<KelowaApp>) -> Div {
+    let spanish = app.settings.language == "es";
+    let content_width = app.discover_content_width;
+    let available: Vec<_> = [
+        "Utility",
+        "Game",
+        "Development",
+        "Network",
+        "Graphics",
+        "AudioVideo",
+        "Office",
+        "System",
+    ]
+    .into_iter()
+    .filter(|group| {
+        let flatpak_has_group = app.settings.source_enabled(Backend::Flatpak)
+            && app
+                .catalog_categories
+                .iter()
+                .any(|(id, count)| *count > 0 && category_group(id) == *group);
+        let appimage_has_group = app.settings.source_enabled(Backend::AppImage)
+            && app.appimage_catalog.iter().any(|entry| {
+                kelowa_core::category::groups(entry.categories.iter().map(String::as_str))
+                    .contains(group)
+            });
+        flatpak_has_group || appimage_has_group
+    })
+    .collect();
+    let max_columns = if content_width >= 900. {
+        8
+    } else if content_width >= 700. {
+        6
+    } else if content_width >= 520. {
+        4
+    } else {
+        2
+    };
+    let columns = available.len().min(max_columns).max(1) as f32;
+    let category_width = (content_width - 8. * (columns - 1.)) / columns;
+    let mut row = div().h_flex().flex_wrap().gap_2().w_full();
+    for group in available {
+        let id = group.to_string();
+        let keyboard_id = id.clone();
+        row = row.child(
+            div()
+                .id(format!("discover-category-{group}"))
+                .role(Role::Button)
+                .tab_index(0)
+                .h_flex()
+                .items_center()
+                .gap_2()
+                .w(px(category_width))
+                .min_w(px(0.))
+                .h(px(40.))
+                .px(px(8.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(kelowa_ui::theme::outline())
+                .bg(kelowa_ui::theme::card_surface())
+                .cursor_pointer()
+                .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+                .focus(|style| style.border_color(color(kelowa_ui::ACCENT)))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    open_discover_category(app, &id, window, cx);
+                }))
+                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        open_discover_category(app, &keyboard_id, window, cx);
+                    }
+                }))
+                .child(ui::icon(
+                    category_icon(group),
+                    16.,
+                    color(kelowa_ui::TEXT_MUTED),
+                ))
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color(kelowa_ui::TEXT))
+                        .child(category_group_label(group, spanish)),
+                ),
+        );
+    }
+    div()
+        .v_flex()
+        .gap_2()
+        .w_full()
+        .child(ui::discover_section(
             ui::tr("Browse by category"),
             None,
             Some(
                 ui::button(
                     "discover-all-categories",
-                    ui::tr("Explore all categories"),
-                    ButtonTone::Secondary,
+                    "Explore all categories",
+                    ButtonTone::Ghost,
                 )
                 .on_click(cx.listener(|app, _, window, cx| {
+                    app.category = None;
                     app.navigate(Page::Categories, window, cx);
                 }))
                 .into_any_element(),
             ),
-        ));
-    }
+        ))
+        .child(row)
+}
 
-    page.into_any_element()
+fn open_discover_category(
+    app: &mut KelowaApp,
+    id: &str,
+    window: &mut Window,
+    cx: &mut Context<KelowaApp>,
+) {
+    app.navigate(Page::Categories, window, cx);
+    app.category = Some(id.to_string());
+    app.category_entries.clear();
+    app.category_subcategory = None;
+    app.category_loading = true;
+    app.category_error = None;
+    app.category_generation = app.services.next_generation();
+    app.services
+        .load_category(id.to_string(), app.category_generation);
+    cx.notify();
 }
 
 fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
@@ -917,24 +1312,7 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
             app.services
                 .resolve_featured_screenshot(entry.key.clone(), paths.clone());
         }
-        let screenshot_path = app
-            .featured_screenshot_paths
-            .get(&entry.key)
-            .and_then(|path| path.clone());
-        let icon_path = app.icon_for(&entry.key, &entry.icon);
-        let palette_path = icon_path.or_else(|| {
-            matches!(&entry.icon, kelowa_core::model::IconRef::None)
-                .then_some(screenshot_path)
-                .flatten()
-        });
-        if !app.featured_palette_done.contains(&entry.key)
-            && app.featured_palette_pending.insert(entry.key.clone())
-            && let Some(path) = palette_path
-        {
-            app.services.featured_palette(entry.key.clone(), path);
-        }
     }
-
     let active_key = app
         .featured_active_key
         .as_deref()
@@ -946,103 +1324,119 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         .find(|entry| entry.key == active_key)
         .unwrap_or(&entries[0])
         .clone();
-    let image = app
+    let screenshot = app
         .featured_screenshot_paths
         .get(&entry.key)
-        .and_then(|path| path.clone());
-    let has_screenshot = image.is_some();
+        .and_then(|visual| visual.clone());
     let icon = app.icon_for(&entry.key, &entry.icon);
-    let color_seed = entry.app_id.bytes().fold(0u64, |seed, byte| {
-        seed.wrapping_mul(31).wrapping_add(byte as u64)
-    });
-    let layout = (color_seed % 3) as u8;
-    let accent = kelowa_ui::theme::accent(&app.settings.accent);
-    let palette =
-        app.featured_palettes
-            .get(&entry.key)
-            .copied()
-            .unwrap_or(crate::featured::Palette {
-                primary: accent,
-                secondary: None,
-            });
-    let surface_tint = crate::featured::palette_surface(palette, kelowa_ui::theme::is_dark(cx));
-    let visual_ratio = match layout {
-        0 => 0.58,
-        1 => 0.52,
-        _ => 0.64,
-    };
-    let installed = app
-        .installed
-        .iter()
-        .any(|item| item.backend == Backend::Flatpak && item.app_id == entry.app_id);
     let spanish = app.settings.language == "es";
-    let name = entry.name.clone();
-    let summary = if entry.summary.trim().is_empty() {
-        if spanish {
-            "Una selección de Flathub para descubrir.".to_string()
+    let content_width = app.discover_content_width;
+    let narrow = content_width < 720.;
+    let has_screenshot = screenshot.is_some();
+    let screenshot_ratio = screenshot
+        .as_ref()
+        .map(|visual| visual.width as f32 / visual.height as f32);
+    let wide_screenshot = screenshot_ratio.is_some_and(|ratio| ratio >= 1.3);
+    let visual_width = if wide_screenshot {
+        content_width * 0.62
+    } else {
+        (264. * screenshot_ratio.unwrap_or(1.)).clamp(170., (content_width * 0.38).max(170.))
+    };
+    let copy_width = if has_screenshot && !narrow {
+        if wide_screenshot {
+            content_width - visual_width
         } else {
-            "A Flathub pick worth discovering.".to_string()
+            content_width * 0.42
         }
     } else {
-        truncate_chars(&entry.summary, 180)
+        content_width
     };
     let category = localize_featured_category(entry.primary_category(), spanish);
-    let selected = entry.clone();
-
-    let art_height = 248.;
-    let selected_for_keyboard = selected.clone();
-    let fallback = {
-        let icon = icon.clone();
-        let name = name.clone();
-        move || featured_generated_art(icon.clone(), &name, palette, surface_tint, accent, layout)
+    let installed = app.installed_for_entry(&entry).cloned();
+    let update = app
+        .updates
+        .iter()
+        .find(|update| update.backend == entry.backend && update.app_id == entry.app_id)
+        .cloned();
+    let operation_key = crate::services::install_operation_key(&entry);
+    let busy = app
+        .operation
+        .as_ref()
+        .is_some_and(|operation| !operation.finished && operation.key == operation_key);
+    let queued = app
+        .operation_queue
+        .iter()
+        .any(|operation| operation.key == operation_key);
+    let can_install = app.settings.source_enabled(entry.backend)
+        && app
+            .system
+            .as_ref()
+            .and_then(|system| system.backend(entry.backend))
+            .is_some_and(|backend| backend.available)
+        && (entry.backend != Backend::Flatpak || app.flatpak_remote_ready(entry.origin.as_deref()));
+    let action = if busy || queued {
+        ui::button(
+            format!("featured-busy-{}", entry.key),
+            if busy { "Installing" } else { "Queued" },
+            ButtonTone::Secondary,
+        )
+        .into_any_element()
+    } else if let Some(update) = update {
+        ui::button(
+            format!("featured-update-{}", entry.key),
+            "Update",
+            ButtonTone::Primary,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.services.update_item(update.clone());
+            cx.notify();
+        }))
+        .into_any_element()
+    } else if let Some(installed) = installed {
+        ui::button(
+            format!("featured-open-{}", entry.key),
+            "Open",
+            ButtonTone::Primary,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| app.launch_installed(&installed, cx)))
+        .into_any_element()
+    } else if can_install {
+        let install = entry.clone();
+        ui::button(
+            format!("featured-install-{}", entry.key),
+            "Install",
+            ButtonTone::Primary,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.services.install_app(install.clone());
+            cx.notify();
+        }))
+        .into_any_element()
+    } else {
+        let selected = entry.clone();
+        ui::button(
+            format!("featured-view-{}", entry.key),
+            "View app",
+            ButtonTone::Primary,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| app.select(selected.clone(), cx)))
+        .into_any_element()
     };
-    let mut artwork = div()
-        .id(format!("featured-art-{}", entry.key))
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_1()
-        .flex_basis(relative(visual_ratio))
-        .min_w(px(0.))
-        .h(px(art_height))
-        .overflow_hidden()
-        .bg(alpha(surface_tint, 0.18))
-        .child(fallback());
-    if let Some(path) = image {
-        let loading = {
-            let icon = icon.clone();
-            let name = name.clone();
-            move || {
-                featured_generated_art(icon.clone(), &name, palette, surface_tint, accent, layout)
-            }
-        };
-        let failed = {
-            let icon = icon.clone();
-            let name = name.clone();
-            move || {
-                featured_generated_art(icon.clone(), &name, palette, surface_tint, accent, layout)
-            }
-        };
-        artwork = artwork.child(
-            img(path)
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .with_loading(loading)
-                .with_fallback(failed),
-        );
-    }
-
+    let details = entry.clone();
+    let summary = entry.summary.trim();
     let copy = div()
         .v_flex()
-        .justify_between()
-        .gap_4()
-        .flex_1()
-        .flex_basis(relative(1. - visual_ratio))
+        .justify_center()
+        .when(!wide_screenshot, |copy| copy.items_center())
+        .gap(px(14.))
+        .w(px(copy_width))
         .min_w(px(0.))
-        .h(px(art_height))
-        .p(px(22.))
-        .bg(alpha(surface_tint, 0.18))
+        .min_h(px(if has_screenshot && !narrow {
+            264.
+        } else {
+            160.
+        }))
+        .p(px(if narrow { 16. } else { 20. }))
         .child(
             div()
                 .v_flex()
@@ -1050,279 +1444,163 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
                 .child(
                     div()
                         .h_flex()
-                        .flex_wrap()
                         .items_center()
-                        .gap_2()
-                        .child(ui::tag(
-                            category.clone(),
-                            color(kelowa_ui::TEXT),
-                            alpha(surface_tint, 0.52),
+                        .gap_3()
+                        .child(kelowa_ui::app_icon(
+                            icon,
+                            &entry.name,
+                            if narrow { 48. } else { 56. },
                         ))
-                        .when(installed, |row| {
-                            row.child(ui::tag(
-                                if spanish { "Instalada" } else { "Installed" },
-                                color(kelowa_ui::SUCCESS),
-                                alpha(kelowa_ui::SUCCESS, 0.10),
-                            ))
-                        }),
-                )
-                .child({
-                    let title = div()
-                        .text_size(px(if layout == 1 { 30. } else { 34. }))
-                        .line_height(px(39.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(color(kelowa_ui::TEXT))
-                        .child(name.clone());
-                    if has_screenshot {
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(kelowa_ui::app_icon(icon.clone(), &name, 30.))
-                            .child(title)
-                    } else {
-                        title
-                    }
-                })
-                .child(
-                    div()
-                        .line_clamp(3)
-                        .text_size(px(13.))
-                        .line_height(px(19.))
-                        .text_color(color(kelowa_ui::TEXT_MUTED))
-                        .child(summary),
-                ),
-        )
-        .child(
-            div().h_flex().items_start().child(
-                div()
-                    .id("featured-open-app")
-                    .tab_index(0)
-                    .aria_label(if spanish {
-                        "Ver aplicación"
-                    } else {
-                        "View app"
-                    })
-                    .h(px(34.))
-                    .px(px(14.))
-                    .h_flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(px(8.))
-                    .bg(color(accent))
-                    .text_color(color(crate::featured::contrast_text(accent)))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(kelowa_ui::theme::mix(accent, 0xFFFFFF, 0.10)))
-                    .focus(|style| style.border_1().border_color(color(kelowa_ui::TEXT)))
-                    .on_click(cx.listener(move |app, _, _, cx| app.select(selected.clone(), cx)))
-                    .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            app.select(selected_for_keyboard.clone(), cx);
-                        }
-                    }))
-                    .child(if spanish {
-                        "Ver aplicación"
-                    } else {
-                        "View app"
-                    })
-                    .child(ui::icon(
-                        IconName::ArrowRight,
-                        14.,
-                        color(crate::featured::contrast_text(accent)),
-                    )),
-            ),
-        );
-
-    let hero = div()
-        .id("discover-flathub-featured-hero")
-        .h_flex()
-        .w_full()
-        .min_w(px(0.))
-        .overflow_hidden()
-        .rounded(px(20.))
-        .border_1()
-        .border_color(kelowa_ui::theme::outline())
-        .bg(kelowa_ui::theme::card_surface());
-    let hero = if layout == 0 || layout == 2 {
-        hero.child(artwork).child(copy)
-    } else {
-        hero.child(copy).child(artwork)
-    };
-
-    let secondary =
-        entries
-            .iter()
-            .take(5)
-            .fold(div().h_flex().flex_wrap().gap_2().w_full(), |row, item| {
-                let key = item.key.clone();
-                let icon = app.icon_for(&item.key, &item.icon);
-                let category = localize_featured_category(item.primary_category(), spanish);
-                let installed = app.installed.iter().any(|installed| {
-                    installed.backend == Backend::Flatpak && installed.app_id == item.app_id
-                });
-                let status = if installed {
-                    format!(
-                        "{} · {}",
-                        category,
-                        if spanish { "Instalada" } else { "Installed" }
-                    )
-                } else {
-                    category
-                };
-                let choice_label = format!("{} · {}", item.name, status);
-                let keyboard_key = key.clone();
-                row.child(
-                    div()
-                        .id(format!("featured-choice-{}", item.key))
-                        .tab_index(0)
-                        .aria_label(choice_label)
-                        .h_flex()
-                        .gap_2()
-                        .items_center()
-                        .flex_1()
-                        .min_w(px(150.))
-                        .max_w(px(300.))
-                        .p(px(10.))
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(if item.key == active_key {
-                            color(accent)
-                        } else {
-                            kelowa_ui::theme::outline()
-                        })
-                        .focus(|style| style.border_color(color(accent)))
-                        .bg(kelowa_ui::theme::card_surface())
-                        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.featured_active_key = Some(key.clone());
-                            cx.notify();
-                        }))
-                        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
-                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                app.featured_active_key = Some(keyboard_key.clone());
-                                cx.notify();
-                            }
-                        }))
-                        .child(kelowa_ui::app_icon(icon, &item.name, 42.))
                         .child(
                             div()
                                 .v_flex()
-                                .flex_1()
+                                .gap_1()
                                 .min_w(px(0.))
                                 .child(
                                     div()
-                                        .truncate()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_size(px(if narrow { 21. } else { 24. }))
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(color(kelowa_ui::TEXT))
-                                        .child(item.name.clone()),
+                                        .child(entry.name.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
-                                        .text_color(color(if installed {
-                                            kelowa_ui::SUCCESS
-                                        } else {
-                                            kelowa_ui::TEXT_MUTED
-                                        }))
-                                        .child(status),
+                                        .text_size(px(11.))
+                                        .text_color(color(kelowa_ui::TEXT_MUTED))
+                                        .child(format!("{} · {}", category, entry.backend.label())),
                                 ),
                         ),
                 )
-            });
-
-    div()
-        .v_flex()
-        .gap_3()
+                .when(!summary.is_empty(), |column| {
+                    column.child(
+                        div()
+                            .line_clamp(3)
+                            .text_size(px(12.5))
+                            .line_height(px(19.))
+                            .when(!wide_screenshot, |summary| summary.text_center())
+                            .text_color(color(kelowa_ui::TEXT_MUTED))
+                            .child(summary.to_string()),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(action)
+                .child(
+                    ui::button(
+                        format!("featured-details-{}", entry.key),
+                        "View details",
+                        ButtonTone::Ghost,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| app.select(details.clone(), cx))),
+                ),
+        );
+    let mut hero = div()
+        .h_flex()
+        .when(narrow, |hero| hero.flex_wrap())
+        .when(has_screenshot && !wide_screenshot && !narrow, |hero| {
+            hero.justify_center().gap(px(24.))
+        })
         .w_full()
         .min_w(px(0.))
-        .child(if app.settings.animations {
-            hero.with_animation(
-                format!("featured-banner-{active_key}"),
-                Animation::new(Duration::from_millis(350)),
-                |banner, progress| banner.opacity(progress),
-            )
-            .into_any_element()
-        } else {
-            hero.into_any_element()
-        })
-        .child(secondary)
-        .into_any_element()
-}
-
-fn featured_generated_art(
-    icon: Option<PathBuf>,
-    name: &str,
-    palette: crate::featured::Palette,
-    surface: u32,
-    accent: u32,
-    motif: u8,
-) -> AnyElement {
-    let secondary = palette.secondary.unwrap_or(accent);
-    let geometry = match motif {
-        0 => div()
-            .absolute()
-            .size(px(310.))
-            .rounded_full()
-            .border_1()
-            .border_color(alpha(secondary, 0.45))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(68.))
-                    .left(px(68.))
-                    .size(px(170.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(alpha(palette.primary, 0.48)),
-            ),
-        1 => div()
-            .absolute()
-            .w(px(380.))
-            .h(px(116.))
-            .rounded(px(32.))
-            .border_1()
-            .border_color(alpha(secondary, 0.55))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(22.))
-                    .top(px(18.))
-                    .w(px(74.))
-                    .h(px(10.))
-                    .rounded_full()
-                    .bg(alpha(accent, 0.7)),
-            ),
-        _ => div()
-            .absolute()
-            .size(px(286.))
-            .rounded(px(66.))
-            .border_1()
-            .border_color(alpha(secondary, 0.5))
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(-10.))
-                    .right(px(30.))
-                    .w(px(96.))
-                    .h(px(96.))
-                    .rounded(px(28.))
-                    .bg(alpha(accent, 0.15)),
-            ),
-    };
-    div()
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size_full()
+        .rounded(px(14.))
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+        .bg(kelowa_ui::theme::card_surface())
         .overflow_hidden()
-        .bg(alpha(surface, 0.24))
-        .child(geometry)
-        .child(kelowa_ui::app_icon(icon, name, 142.))
+        .child(copy);
+    if let Some(visual) = screenshot {
+        hero = hero.child(
+            div()
+                .w(px(if narrow {
+                    content_width
+                } else {
+                    visual_width - 2.
+                }))
+                .min_w(px(0.))
+                .h(px(if narrow { 205. } else { 264. }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(2.))
+                .bg(kelowa_ui::theme::card_hover_surface())
+                .child(img(visual.path).size_full().object_fit(ObjectFit::Contain)),
+        );
+    }
+    let choice_count = entries.len().clamp(1, 5) as f32;
+    let choice_columns = if content_width < 600. {
+        2.
+    } else {
+        choice_count
+    };
+    let choice_width = ((content_width - 8. * (choice_columns - 1.)) / choice_columns).max(120.);
+    let mut choices = div().h_flex().flex_wrap().gap_2().w_full();
+    for (index, item) in entries.iter().take(5).enumerate() {
+        let key = item.key.clone();
+        let keyboard_key = key.clone();
+        choices = choices.child(
+            div()
+                .id(format!("featured-choice-{}", item.key))
+                .role(Role::Button)
+                .tab_index(0)
+                .h_flex()
+                .items_center()
+                .gap_2()
+                .w(px(if content_width < 600. && index == 4 {
+                    content_width
+                } else {
+                    choice_width
+                }))
+                .min_w(px(0.))
+                .h(px(49.))
+                .px(px(9.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(if item.key == active_key {
+                    color(kelowa_ui::ACCENT)
+                } else {
+                    kelowa_ui::theme::outline()
+                })
+                .bg(kelowa_ui::theme::card_surface())
+                .cursor_pointer()
+                .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
+                .focus(|style| style.border_color(color(kelowa_ui::ACCENT)))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.featured_active_key = Some(key.clone());
+                    cx.notify();
+                }))
+                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        app.featured_active_key = Some(keyboard_key.clone());
+                        cx.notify();
+                    }
+                }))
+                .child(kelowa_ui::app_icon(
+                    app.icon_for(&item.key, &item.icon),
+                    &item.name,
+                    32.,
+                ))
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color(kelowa_ui::TEXT))
+                        .child(item.name.clone()),
+                ),
+        );
+    }
+    div()
+        .v_flex()
+        .gap_2()
+        .w_full()
+        .child(hero)
+        .child(choices)
         .into_any_element()
 }
 
@@ -1352,7 +1630,113 @@ fn localize_featured_category(category: &str, spanish: bool) -> String {
     .to_string()
 }
 
+fn discover_collection_view(
+    app: &mut KelowaApp,
+    collection: DiscoverCollection,
+    cx: &mut Context<KelowaApp>,
+) -> AnyElement {
+    let query = app
+        .discover_collection_search
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
+    let mut entries: Vec<AppEntry> = collection
+        .entries
+        .iter()
+        .filter(|entry| {
+            query.is_empty()
+                || entry.name.to_lowercase().contains(&query)
+                || entry.summary.to_lowercase().contains(&query)
+                || entry.app_id.to_lowercase().contains(&query)
+        })
+        .cloned()
+        .collect();
+    match collection.sort {
+        Some(CategorySort::Name) => entries.sort_by_cached_key(|entry| entry.name.to_lowercase()),
+        Some(CategorySort::RecentlyUpdated) => {
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at.unwrap_or_default()))
+        }
+        None => {}
+    }
+    let total = entries.len();
+    let visible: Vec<_> = entries.into_iter().take(collection.visible).collect();
+    let pending: Vec<_> = visible
+        .iter()
+        .filter(|entry| app.category_icons_requested.insert(entry.key.clone()))
+        .cloned()
+        .collect();
+    if !pending.is_empty() {
+        app.services.fetch_icons(pending);
+    }
+    let sort_label = match collection.sort {
+        None => ui::tr("Collection order"),
+        Some(sort) => sort.label(app.settings.language == "es").to_string(),
+    };
+    div()
+        .v_flex()
+        .gap(px(14.))
+        .w_full()
+        .min_w(px(0.))
+        .child(ui::section(
+            collection.title,
+            Some(if app.settings.language == "es" {
+                format!("{total} aplicaciones")
+            } else {
+                format!("{total} applications")
+            }),
+            None,
+        ))
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(search_field(&app.discover_collection_search))
+                .child(
+                    ui::button(
+                        "discover-collection-sort",
+                        format!("{}: {sort_label}", ui::tr("Sort")),
+                        ButtonTone::Secondary,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if let Some(collection) = app.discover_collection.as_mut() {
+                            collection.sort = match collection.sort {
+                                None => Some(CategorySort::Name),
+                                Some(CategorySort::Name) => Some(CategorySort::RecentlyUpdated),
+                                Some(CategorySort::RecentlyUpdated) => None,
+                            };
+                        }
+                        cx.notify();
+                    })),
+                ),
+        )
+        .when(total > 0, |page| {
+            page.child(card_grid(app, &visible, None, true, cx))
+        })
+        .when(total > collection.visible, |page| {
+            page.child(
+                ui::button(
+                    "discover-collection-more",
+                    "Load more",
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(collection) = app.discover_collection.as_mut() {
+                        collection.visible += 48;
+                    }
+                    cx.notify();
+                })),
+            )
+        })
+        .into_any_element()
+}
+
 fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
+    if let Some(collection) = app.discover_collection.clone() {
+        return discover_collection_view(app, collection, cx);
+    }
     let query = app.search_query.trim().to_string();
     let mut page = div().v_flex().gap(px(20.)).w_full().min_w(px(0.));
 
@@ -1575,7 +1959,7 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                             .size(px(34.))
                             .flex_shrink_0()
                             .rounded(px(9.))
-                            .bg(alpha(0xFFFFFF, 0.05))
+                            .bg(alpha(kelowa_ui::ELEVATED, 0.18))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2759,7 +3143,7 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                             .size(px(36.))
                             .flex_shrink_0()
                             .rounded(px(9.))
-                            .bg(alpha(0xFFFFFF, 0.05))
+                            .bg(alpha(kelowa_ui::ELEVATED, 0.18))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -3595,7 +3979,7 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                             .border_color(if selected {
                                 color(kelowa_ui::ACCENT)
                             } else {
-                                alpha(0xFFFFFF, 0.12)
+                                kelowa_ui::theme::outline()
                             })
                             .bg(rgb(background))
                             .child(

@@ -301,15 +301,11 @@ pub enum AppEvent {
         generation: u64,
         entries: Vec<AppEntry>,
     },
-    FeaturedPalette {
-        key: String,
-        palette: Option<crate::featured::Palette>,
-    },
     FeaturedScreenshot {
         key: String,
-        path: Option<PathBuf>,
+        visual: Option<crate::featured::FeaturedVisual>,
     },
-    AppImageCatalog(std::result::Result<Vec<AppEntry>, String>),
+    AppImageCatalog(std::result::Result<(Vec<AppEntry>, bool), String>),
     GithubScreenshots {
         repo: String,
         paths: Vec<PathBuf>,
@@ -648,62 +644,43 @@ impl Services {
         });
     }
 
-    pub fn featured_palette(self: &Arc<Self>, key: String, path: PathBuf) {
-        let tx = self.tx.clone();
-        let db = self.db.clone();
-        let cache_app_key = key.clone();
-        self.runtime.spawn(async move {
-            let palette = tokio::task::spawn_blocking(move || {
-                let metadata = path.metadata().ok()?;
-                let modified = metadata
-                    .modified()
-                    .ok()?
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()?
-                    .as_secs();
-                let asset = path.file_name()?.to_string_lossy();
-                let cache_key = format!(
-                    "discover.featured.palette.v2.{cache_app_key}.{asset}.{modified}.{}",
-                    metadata.len()
-                );
-                if let Some(cached) = db.get_meta(&cache_key).ok().flatten()
-                    && let Ok(palette) = serde_json::from_str::<crate::featured::Palette>(&cached)
-                {
-                    return Some(palette);
-                }
-                let palette = crate::featured::dominant_color(&path)?;
-                if let Ok(json) = serde_json::to_string(&palette) {
-                    let _ = db.set_meta(&cache_key, &json);
-                }
-                Some(palette)
-            })
-            .await
-            .ok()
-            .flatten();
-            let _ = tx.send(AppEvent::FeaturedPalette { key, palette }).await;
-        });
-    }
-
     pub fn resolve_featured_screenshot(self: &Arc<Self>, key: String, paths: Vec<PathBuf>) {
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let path = tokio::task::spawn_blocking(move || {
+            let visual = tokio::task::spawn_blocking(move || {
                 paths
                     .into_iter()
                     .filter_map(|path| {
-                        crate::featured::screenshot_quality(&path).map(|score| (score, path))
+                        crate::featured::screenshot_quality(&path).map(|(score, width, height)| {
+                            (
+                                score,
+                                crate::featured::FeaturedVisual {
+                                    path,
+                                    width,
+                                    height,
+                                },
+                            )
+                        })
                     })
                     .max_by(|left, right| left.0.total_cmp(&right.0))
-                    .map(|(_, path)| path)
+                    .map(|(_, visual)| visual)
             })
             .await
             .ok()
             .flatten();
-            let _ = tx.send(AppEvent::FeaturedScreenshot { key, path }).await;
+            let _ = tx.send(AppEvent::FeaturedScreenshot { key, visual }).await;
         });
     }
 
     pub fn load_appimage_catalog(self: &Arc<Self>) {
+        self.load_appimage_catalog_with_age(Duration::from_secs(24 * 60 * 60));
+    }
+
+    pub fn refresh_appimage_catalog(self: &Arc<Self>) {
+        self.load_appimage_catalog_with_age(Duration::ZERO);
+    }
+
+    fn load_appimage_catalog_with_age(self: &Arc<Self>, max_age: Duration) {
         if !self.settings().source_enabled(Backend::AppImage) {
             return;
         }
@@ -712,15 +689,9 @@ impl Services {
         let pkgforge_cache = self.paths.app_cache_dir().join("pkgforge-catalog.json");
         self.runtime.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
-                let vault = kelowa_catalog::appimage::fetch_catalog(
-                    &cache_file,
-                    Duration::from_secs(24 * 60 * 60),
-                );
-                let pkgforge = kelowa_catalog::pkgforge::fetch_catalog(
-                    &pkgforge_cache,
-                    Duration::from_secs(24 * 60 * 60),
-                );
-                let mut entries = match (vault, pkgforge) {
+                let vault = kelowa_catalog::appimage::fetch_catalog(&cache_file, max_age);
+                let pkgforge = kelowa_catalog::pkgforge::fetch_catalog(&pkgforge_cache, max_age);
+                let (mut entries, partial) = match (vault, pkgforge) {
                     (Ok(vault), Ok(pkgforge)) => {
                         let mut by_repo: std::collections::HashMap<String, AppEntry> = vault
                             .into_iter()
@@ -729,11 +700,11 @@ impl Services {
                         for entry in pkgforge {
                             by_repo.insert(entry.package.to_ascii_lowercase(), entry);
                         }
-                        by_repo.into_values().collect::<Vec<_>>()
+                        (by_repo.into_values().collect::<Vec<_>>(), false)
                     }
                     (Ok(entries), Err(error)) | (Err(error), Ok(entries)) => {
                         tracing::warn!(%error, "one AppImage catalog is unavailable");
-                        entries
+                        (entries, true)
                     }
                     (Err(vault), Err(pkgforge)) => {
                         return Err(kelowa_core::Error::Network(format!(
@@ -742,7 +713,14 @@ impl Services {
                     }
                 };
                 entries.sort_by(|a, b| a.name.cmp(&b.name));
-                Ok(entries)
+                let stale_cache = [&cache_file, &pkgforge_cache].iter().all(|path| {
+                    std::fs::metadata(path)
+                        .and_then(|metadata| metadata.modified())
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok())
+                        .is_none_or(|age| age >= Duration::from_secs(24 * 60 * 60))
+                });
+                Ok((entries, partial || stale_cache))
             })
             .await
             .map_err(|error| format!("AppImage catalog task failed: {error}"))
@@ -1701,19 +1679,31 @@ impl Services {
     }
 
     pub fn update_kelowa(self: &Arc<Self>) -> u64 {
+        let spanish = self.settings().language == "es";
         self.start_operation("Updating Kelowa", move |cancel, progress| async move {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
             let update_progress = progress.clone();
+            let update_cancel = cancel.clone();
             let update = tokio::task::spawn_blocking(move || {
-                crate::updater::update_current_with_progress(move |fraction, message| {
-                    update_progress.emit(ProgressEvent::Fraction(fraction, message));
-                })
+                crate::updater::update_current_with_progress_and_cancel(
+                    move |fraction, message| {
+                        update_progress.emit(ProgressEvent::Fraction(fraction, message));
+                    },
+                    move || update_cancel.is_cancelled(),
+                    spanish,
+                )
             })
             .await
             .map_err(|error| Error::Other(format!("Update task failed: {error}")))?
-            .map_err(Error::Other)?;
+            .map_err(|error| {
+                if cancel.is_cancelled() {
+                    Error::Cancelled
+                } else {
+                    Error::Other(error)
+                }
+            })?;
             Ok(update)
         })
     }

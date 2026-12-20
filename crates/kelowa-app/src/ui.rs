@@ -46,6 +46,21 @@ pub fn tr(text: &str) -> String {
         "Install local file" => "Instalar archivo local", "Choose packages" => "Elegir paquetes", "Show in folder" => "Mostrar en carpeta", "Delete file" => "Borrar archivo",
         "Install a local package or download a release to see it here." => "Instala un paquete local o descarga una versión para verla aquí.",
         "Recently updated" => "Actualizadas recientemente", "Discover on GitHub" => "Descubrir en GitHub",
+        "Explore GitHub" => "Explorar GitHub",
+        "Trending on GitHub" => "Tendencias en GitHub",
+        "Trending on Flathub" => "Tendencias en Flathub",
+        "View all" => "Ver todas",
+        "Load more" => "Cargar más",
+        "Collection order" => "Orden de la colección",
+        "week" => "semana", "month" => "mes",
+        "Popular on Flathub" => "Populares en Flathub",
+        "Explore AppImage" => "Explorar AppImage",
+        "This week" => "Esta semana", "This month" => "Este mes",
+        "Stars gained this week" => "Estrellas ganadas esta semana",
+        "Stars gained this month" => "Estrellas ganadas este mes",
+        "Back to top" => "Volver arriba",
+        "View app" => "Ver aplicación", "View details" => "Ver detalles",
+        "Loading GitHub trends" => "Cargando tendencias de GitHub",
         "Browse by category" => "Explorar por categoría", "Screenshots" => "Capturas",
         "Explore all categories" => "Ver todas las categorías",
         "Sort" => "Ordenar", "Managed applications" => "Aplicaciones gestionadas",
@@ -66,6 +81,20 @@ pub fn tr(text: &str) -> String {
         "Search categories..." => "Buscar categorías...", "Search applications..." => "Buscar aplicaciones...",
         "Search and inspect PKGBUILDs from global search." => "Busca e inspecciona PKGBUILDs desde la búsqueda global.",
         "Detection is available; package management is not implemented." => "La detección está disponible; la gestión de paquetes aún no.",
+        "Flatpak installed" => "Flatpak instalado",
+        "flatpak is not installed" => "Flatpak no está instalado",
+        "dpkg and apt-get are available" => "dpkg y apt-get están disponibles",
+        "apt-get or dpkg-query is not installed" => "Falta apt-get o dpkg-query",
+        "pacman is available" => "pacman está disponible",
+        "pacman is not installed" => "pacman no está instalado",
+        "AUR search is available on this system" => "La búsqueda en AUR está disponible en este sistema",
+        "requires an Arch-based system with pacman" => "Requiere una distribución basada en Arch con pacman",
+        "dnf is available" => "dnf está disponible",
+        "dnf is not installed" => "dnf no está instalado",
+        "zypper is available" => "zypper está disponible",
+        "zypper is not installed" => "zypper no está instalado",
+        "AppImages are integrated through XDG" => "AppImage se integra mediante XDG",
+        "Public GitHub API; set GITHUB_TOKEN for a higher rate limit" => "API pública de GitHub; GITHUB_TOKEN aumenta el límite de solicitudes",
         "Search only" => "Solo búsqueda",
         "Linux system" => "Sistema Linux",
         "Authorization" => "Autorización",
@@ -142,6 +171,7 @@ pub fn tr(text: &str) -> String {
         "Package sources" => "Fuentes de paquetes",
         "System information" => "Información del sistema",
         "Package managers" => "Gestores de paquetes",
+        "Switches control use in Kelowa" => "Los interruptores controlan el uso en Kelowa",
         "Catalogs and additional sources" => "Catálogos y fuentes adicionales",
         "Configured repositories" => "Repositorios configurados",
         "Other compatible managers" => "Otros gestores compatibles",
@@ -151,18 +181,24 @@ pub fn tr(text: &str) -> String {
         "Detect managers" => "Detectar gestores",
         "Detecting managers…" => "Detectando gestores…",
         "Refresh catalog metadata" => "Actualizar metadatos del catálogo",
+        "Update Flatpak metadata" => "Actualizar metadatos Flatpak",
+        "Updating Flatpak…" => "Actualizando Flatpak…",
+        "Refreshing the Flathub catalog" => "Actualizando el catálogo de Flathub",
+        "Update AppImage catalogs" => "Actualizar catálogos AppImage",
+        "Updating AppImage…" => "Actualizando AppImage…",
         "Native manager" => "Gestor nativo", "Technical details" => "Detalles técnicos",
         "Availability" => "Disponibilidad", "Detection" => "Detección",
+        "Catalog error" => "Error del catálogo",
         "Detected" => "Detectado", "Not detected" => "No detectado",
         "Enabled in Kelowa" => "Activado en Kelowa",
         "Disabled in Kelowa" => "Desactivado en Kelowa",
         "Show details" => "Mostrar detalles", "Hide details" => "Ocultar detalles",
         "Capabilities" => "Funciones", "Catalog" => "Catálogo",
-        "Search and inspect PKGBUILDs" => "Buscar e inspeccionar PKGBUILDs",
+        "Search packages" => "Buscar paquetes",
         "Search on demand; no global index" => "Búsqueda bajo demanda; sin índice global",
         "Flatpak repositories and installed applications" => "Repositorios Flatpak y aplicaciones instaladas",
         "Official distribution repositories" => "Repositorios oficiales de la distribución",
-        "Community packages · search and PKGBUILD inspection" => "Paquetes comunitarios · búsqueda e inspección de PKGBUILD",
+        "Community packages · search only" => "Paquetes comunitarios · solo búsqueda",
         "Portable applications and the PkgForge catalog" => "Aplicaciones portátiles y catálogo de PkgForge",
         "Project search and release files on demand" => "Búsqueda de proyectos y archivos publicados bajo demanda",
         "Desktop applications" => "Aplicaciones de escritorio",
@@ -170,8 +206,14 @@ pub fn tr(text: &str) -> String {
         "Other installation" => "Otra instalación",
         "Enabled in Flatpak" => "Habilitado en Flatpak", "Disabled in Flatpak" => "Deshabilitado en Flatpak",
         "Catalog selected" => "Catálogo seleccionado", "Use as catalog" => "Usar como catálogo",
+        "Catalog name selected" => "Nombre de catálogo seleccionado",
+        "Kelowa selects this catalog by remote name across installations." => "Kelowa selecciona este catálogo por nombre de repositorio en ambas instalaciones.",
         "Repository details" => "Detalles del repositorio", "Identifier" => "Identificador",
-        "URL" => "URL", "Options" => "Opciones",
+        "Loading Flatpak repositories" => "Cargando repositorios Flatpak",
+        "No Flatpak repositories configured" => "No hay repositorios Flatpak configurados",
+        "Repositories installed in Flatpak appear here." => "Aquí aparecen los repositorios configurados en Flatpak.",
+        "URL" => "URL", "Options" => "Opciones", "Copy URL" => "Copiar URL",
+        "Indexed applications" => "Aplicaciones indexadas",
         "Activity" => "Actividad", "Installs, updates and downloads" => "Instalaciones, actualizaciones y descargas",
         "Queued" => "En espera", "completed" => "Completada", "interrupted" => "Interrumpida",
         "Kelowa closed before this operation finished" => "Kelowa se cerró antes de terminar esta operación",
@@ -203,13 +245,6 @@ pub fn tr(text: &str) -> String {
         "Architecture" => "Arquitectura",
         "Desktop" => "Escritorio",
         "No Polkit authentication agent was found in this session. Installing system packages needs an agent such as polkit-gnome or a desktop that provides one." => "No se encontró un agente de autenticación Polkit. Para instalar paquetes del sistema se necesita un agente, como polkit-gnome o el que incluya el escritorio.",
-        "flatpak is not installed" => "Flatpak no está instalado.",
-        "apt-get or dpkg-query is not installed" => "No están instalados apt-get o dpkg-query.",
-        "pacman is not installed" => "Pacman no está instalado.",
-        "needs pacman, git and makepkg (Arch Linux only)" => "Requiere pacman, git y makepkg (solo Arch Linux).",
-        "dnf is not installed" => "DNF no está instalado.",
-        "zypper is not installed" => "Zypper no está instalado.",
-        "AppImages are integrated through XDG" => "Las AppImage se integran mediante XDG.",
         "Kelowa never runs downloaded scripts. Flatpak and system packages are installed by their own package managers through Polkit; AppImages are inspected without execution and integrated with a desktop entry." => "Kelowa nunca ejecuta scripts descargados. Flatpak y los paquetes del sistema se instalan con sus propios gestores mediante Polkit; las AppImage se inspeccionan sin ejecutarlas y se integran en el escritorio.",
         "No downloads yet" => "Aún no hay descargas",
         "Release assets and AppImages downloaded by Kelowa are recorded here with their checksum and status." => "Aquí aparecen los archivos de versiones y las AppImage descargadas con su suma de verificación y estado.",
@@ -405,6 +440,12 @@ pub fn button(
         match label.as_ref() {
             "Open" => Some(IconName::Play),
             "Open downloads folder" => Some(IconName::FolderOpen),
+            "Detect managers"
+            | "Detecting managers…"
+            | "Updating Flatpak…"
+            | "Update Flatpak metadata"
+            | "Updating AppImage…"
+            | "Update AppImage catalogs" => Some(IconName::RefreshCw),
             "All categories" => Some(IconName::ArrowLeft),
             "Search AUR" => Some(IconName::Search),
             "Rows" | "Filas" => Some(IconName::List),
@@ -503,9 +544,11 @@ pub fn installed_tag() -> Div {
 }
 
 /// Application tile used in every grid.
+#[allow(clippy::too_many_arguments)]
 pub fn app_card(
     entry: &AppEntry,
     icon_path: Option<PathBuf>,
+    card_width: f32,
     selected: bool,
     hovered: bool,
     action: Option<AnyElement>,
@@ -535,7 +578,7 @@ pub fn app_card(
     div()
         .id(entry.key.clone())
         .v_flex()
-        .w(px(CARD_WIDTH))
+        .w(px(card_width))
         .flex_shrink_0()
         .min_h(px(174.))
         .p(px(15.))
@@ -603,6 +646,7 @@ pub fn app_card_compact(
     selected: bool,
     _hovered: bool,
     list_view: bool,
+    card_width: f32,
     action: Option<AnyElement>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
@@ -622,11 +666,11 @@ pub fn app_card_compact(
         .id(format!("category-app-{}", entry.key))
         .h_flex()
         .when(list_view, |card| card.w_full().h(px(96.)))
-        .when(!list_view, |card| card.w(px(330.)).h(px(116.)))
+        .when(!list_view, |card| card.w(px(card_width)).h(px(126.)))
         .flex_shrink_0()
         .items_center()
         .gap(px(12.))
-        .p(px(14.))
+        .p(px(12.))
         .rounded(px(10.))
         .bg(background)
         .border_1()
@@ -640,8 +684,10 @@ pub fn app_card_compact(
             div()
                 .v_flex()
                 .flex_1()
+                .h_full()
+                .justify_between()
                 .min_w(px(0.))
-                .gap(px(4.))
+                .gap(px(5.))
                 .child(
                     div()
                         .w_full()
@@ -655,9 +701,9 @@ pub fn app_card_compact(
                     this.child(
                         div()
                             .w_full()
-                            .max_h(if list_view { px(18.) } else { px(30.) })
-                            .overflow_hidden()
+                            .line_clamp(if list_view { 1 } else { 2 })
                             .text_size(px(11.))
+                            .line_height(px(16.))
                             .text_color(color(TEXT_MUTED))
                             .child(entry.summary.clone()),
                     )
@@ -680,22 +726,29 @@ pub fn app_card_compact(
                                         .text_color(color(TEXT_MUTED))
                                         .child(entry.backend.label()),
                                 )
-                                .when_some(provider, |row, provider| {
-                                    row.child(
-                                        div()
-                                            .text_size(px(10.))
-                                            .text_color(color(TEXT_MUTED))
-                                            .child("·"),
-                                    )
-                                    .child(
-                                        div()
-                                            .max_w(px(130.))
-                                            .truncate()
-                                            .text_size(px(10.))
-                                            .text_color(color(TEXT_MUTED))
-                                            .child(provider.clone()),
-                                    )
-                                }),
+                                .when_some(
+                                    provider.filter(|provider| {
+                                        list_view
+                                            && !provider.eq_ignore_ascii_case("flathub")
+                                            && !provider.eq_ignore_ascii_case("appimage vault")
+                                    }),
+                                    |row, provider| {
+                                        row.child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(color(TEXT_MUTED))
+                                                .child("·"),
+                                        )
+                                        .child(
+                                            div()
+                                                .max_w(px(130.))
+                                                .truncate()
+                                                .text_size(px(10.))
+                                                .text_color(color(TEXT_MUTED))
+                                                .child(provider.clone()),
+                                        )
+                                    },
+                                ),
                         )
                         .when_some(action, |this, action| this.child(action)),
                 ),
@@ -858,10 +911,27 @@ pub fn section(
     caption: Option<String>,
     action: Option<AnyElement>,
 ) -> Div {
+    section_sized(title, caption, action, 14.)
+}
+
+pub fn discover_section(
+    title: impl Into<SharedString>,
+    caption: Option<String>,
+    action: Option<AnyElement>,
+) -> Div {
+    section_sized(title, caption, action, 16.)
+}
+
+fn section_sized(
+    title: impl Into<SharedString>,
+    caption: Option<String>,
+    action: Option<AnyElement>,
+    title_size: f32,
+) -> Div {
     div()
         .h_flex()
         .justify_between()
-        .items_end()
+        .items_center()
         .flex_wrap()
         .w_full()
         .gap_4()
@@ -872,7 +942,7 @@ pub fn section(
                 .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(px(title_size))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(TEXT))
                         .child(tr(title.into().as_ref())),

@@ -26,8 +26,9 @@
 curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
 ```
 
+You can also download the [Linux x86-64 tar.gz release](https://github.com/antwny/kelowa/releases/latest) and its SHA-256 checksum. These are Kelowa's two distribution methods.
 
-<img src="web/public/media/screenshots/appearance-settings.es.webp" alt="Discover feed in Kelowa in English" width="100%">
+<img src="web/public/media/screenshots/discover-feed.en.webp" alt="Discover feed in Kelowa in English" width="100%">
 
 Linux x86-64 · Wayland & X11 · Vulkan · No sudo required to install Kelowa itself · [Installation guide](docs/INSTALL.md) · [View installer](install.sh)
 

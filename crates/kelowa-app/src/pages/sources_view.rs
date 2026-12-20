@@ -5,6 +5,11 @@ use kelowa_backends::flatpak::FlatpakRemote;
 /// Resolve a local icon using the distribution identity from os-release.
 /// Icon themes own their artwork and licensing; no network request is needed.
 fn distro_logo(distro_id: &str) -> Option<PathBuf> {
+    static LOGO: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| find_distro_logo(distro_id)).clone()
+}
+
+fn find_distro_logo(distro_id: &str) -> Option<PathBuf> {
     let candidates: &[&str] = match distro_id {
         "arch" => &["/usr/share/pixmaps/archlinux-logo.svg"],
         "cachyos" => &["/usr/share/icons/hicolor/scalable/apps/org.cachyos.hello.svg"],
@@ -22,6 +27,27 @@ fn distro_logo(distro_id: &str) -> Option<PathBuf> {
         .iter()
         .map(PathBuf::from)
         .find(|path| path.exists())
+        .or_else(|| {
+            let names = [
+                distro_id.to_string(),
+                format!("{distro_id}-logo"),
+                "distribution-logo".into(),
+            ];
+            [
+                "/usr/share/icons/hicolor/scalable/apps",
+                "/usr/share/icons/hicolor/48x48/apps",
+                "/usr/share/pixmaps",
+            ]
+            .into_iter()
+            .flat_map(|directory| {
+                names.iter().flat_map(move |name| {
+                    ["svg", "png"].map(move |extension| {
+                        PathBuf::from(directory).join(format!("{name}.{extension}"))
+                    })
+                })
+            })
+            .find(|path| path.exists())
+        })
 }
 
 fn group() -> Div {
@@ -88,7 +114,7 @@ fn backend_note(backend: Backend) -> &'static str {
         Backend::Apt => "Debian and Ubuntu packages",
         Backend::Dnf => "Fedora and RHEL packages",
         Backend::Zypper => "openSUSE packages",
-        Backend::Aur => "Community packages · search and PKGBUILD inspection",
+        Backend::Aur => "Community packages · search only",
         Backend::AppImage => "Portable applications and the PkgForge catalog",
         Backend::GitHub => "Project search and release files on demand",
         Backend::Desktop => "Desktop applications",
@@ -98,13 +124,33 @@ fn backend_note(backend: Backend) -> &'static str {
 fn source_row(app: &mut KelowaApp, status: &BackendStatus, cx: &mut Context<KelowaApp>) -> Div {
     let backend = status.backend;
     let managed = backend != Backend::Aur && backend != Backend::Desktop;
+    let pkgforge_count = app
+        .appimage_catalog
+        .iter()
+        .filter(|entry| entry.catalog_provider.as_deref() == Some("PkgForge AnyLinux"))
+        .count();
     let enabled = app.settings.source_enabled(backend);
+    let catalog_error = match backend {
+        Backend::Flatpak => app.catalog_error.clone(),
+        Backend::AppImage => app.appimage_catalog_error.clone(),
+        _ => None,
+    };
     let expanded = app.sources_expanded.contains(backend.id());
     let detail = if status.available {
         status
             .version
             .as_ref()
-            .map(|version| format!("{} · {}", version, ui::tr(backend_note(backend))))
+            .map(|version| {
+                let version = version
+                    .strip_prefix(backend.label())
+                    .unwrap_or(version)
+                    .trim();
+                if version.is_empty() {
+                    ui::tr(backend_note(backend))
+                } else {
+                    format!("{} · {}", version, ui::tr(backend_note(backend)))
+                }
+            })
             .unwrap_or_else(|| ui::tr(backend_note(backend)))
     } else {
         ui::tr(&status.detail)
@@ -114,9 +160,9 @@ fn source_row(app: &mut KelowaApp, status: &BackendStatus, cx: &mut Context<Kelo
     } else if backend == Backend::Aur {
         ui::tr("Search only")
     } else if enabled {
-        ui::tr("Enabled in Kelowa")
+        ui::tr("Enabled")
     } else {
-        ui::tr("Disabled in Kelowa")
+        ui::tr("Disabled")
     };
     let mut row = div()
         .v_flex()
@@ -126,7 +172,6 @@ fn source_row(app: &mut KelowaApp, status: &BackendStatus, cx: &mut Context<Kelo
         .child(
             div()
                 .h_flex()
-                .flex_wrap()
                 .items_center()
                 .gap_3()
                 .min_h(px(68.))
@@ -146,7 +191,7 @@ fn source_row(app: &mut KelowaApp, status: &BackendStatus, cx: &mut Context<Kelo
                     div()
                         .v_flex()
                         .flex_1()
-                        .min_w(px(180.))
+                        .min_w(px(0.))
                         .gap_1()
                         .child(
                             div()
@@ -245,10 +290,13 @@ fn source_row(app: &mut KelowaApp, status: &BackendStatus, cx: &mut Context<Kelo
                 .when(!status.detail.is_empty(), |details| {
                     details.child(ui::meta_row(ui::tr("Detection"), ui::tr(&status.detail)))
                 })
+                .when_some(catalog_error, |details, error| {
+                    details.child(ui::meta_row(ui::tr("Catalog error"), error))
+                })
                 .when(backend == Backend::Aur, |details| {
                     details.child(ui::meta_row(
                         ui::tr("Capabilities"),
-                        ui::tr("Search and inspect PKGBUILDs"),
+                        ui::tr("Search packages"),
                     ))
                 })
                 .when(backend == Backend::GitHub, |details| {
@@ -258,7 +306,14 @@ fn source_row(app: &mut KelowaApp, status: &BackendStatus, cx: &mut Context<Kelo
                     ))
                 })
                 .when(backend == Backend::AppImage, |details| {
-                    details.child(ui::meta_row(ui::tr("Catalog"), ui::tr("PkgForge AnyLinux")))
+                    details
+                        .child(ui::meta_row(ui::tr("Catalog"), ui::tr("PkgForge AnyLinux")))
+                        .when(pkgforge_count > 0, |details| {
+                            details.child(ui::meta_row(
+                                ui::tr("Indexed applications"),
+                                pkgforge_count.to_string(),
+                            ))
+                        })
                 }),
         );
     }
@@ -274,6 +329,12 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
             .items_center()
             .justify_end()
             .gap_2()
+            .when(
+                app.sources_detecting
+                    || app.catalog_loading.is_some()
+                    || app.appimage_catalog_loading,
+                |bar| bar.child(gpui_kit::component::spinner::Spinner::new()),
+            )
             .child(
                 ui::button(
                     "detect-sources",
@@ -293,21 +354,54 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                     cx.notify();
                 })),
             )
-            .child(
-                ui::button(
-                    "refresh-source-catalog",
-                    "Refresh catalog metadata",
-                    ButtonTone::Secondary,
+            .when(app.settings.source_enabled(Backend::Flatpak), |bar| {
+                bar.child(
+                    ui::button(
+                        "refresh-source-catalog",
+                        if app.catalog_loading.is_some() {
+                            "Updating Flatpak…"
+                        } else {
+                            "Update Flatpak metadata"
+                        },
+                        ButtonTone::Secondary,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if app.catalog_loading.is_none()
+                            && app.settings.source_enabled(Backend::Flatpak)
+                        {
+                            app.catalog_loading = Some(ui::tr("Refreshing the Flathub catalog"));
+                            app.services.refresh_catalog();
+                        }
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if app.catalog_loading.is_none() {
-                        app.services.refresh_catalog();
-                    }
-                    cx.notify();
-                })),
-            ),
+            })
+            .when(app.settings.source_enabled(Backend::AppImage), |bar| {
+                bar.child(
+                    ui::button(
+                        "refresh-appimage-catalog",
+                        if app.appimage_catalog_loading {
+                            "Updating AppImage…"
+                        } else {
+                            "Update AppImage catalogs"
+                        },
+                        ButtonTone::Secondary,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if !app.appimage_catalog_loading
+                            && app.settings.source_enabled(Backend::AppImage)
+                        {
+                            app.appimage_catalog_loading = true;
+                            app.appimage_catalog_error = None;
+                            app.services.refresh_appimage_catalog();
+                        }
+                        cx.notify();
+                    })),
+                )
+            }),
     );
 
+    let mut other_managers = None;
     if let Some(system) = app.system.clone() {
         let name = if system.pretty_name.is_empty() {
             if system.distro_name.is_empty() {
@@ -402,6 +496,12 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                             .when(!system.kernel.is_empty(), |details| {
                                 details.child(ui::meta_row(ui::tr("Kernel"), system.kernel.clone()))
                             })
+                            .when(!system.version_id.is_empty(), |details| {
+                                details.child(ui::meta_row(
+                                    ui::tr("Distribution version"),
+                                    system.version_id.clone(),
+                                ))
+                            })
                             .when_some(system.native_backend(), |details, backend| {
                                 details
                                     .child(ui::meta_row(ui::tr("Native manager"), backend.label()))
@@ -448,53 +548,16 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
             }
         }
         page = page
-            .child(heading("Package managers", None))
+            .child(heading(
+                "Package managers",
+                Some(ui::tr("Switches control use in Kelowa")),
+            ))
             .child(managers);
         page = page
             .child(heading("Catalogs and additional sources", None))
             .child(catalogs);
         if missing > 0 {
-            page = page.child(
-                div()
-                    .id("other-managers")
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .p(px(12.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(kelowa_ui::theme::outline())
-                    .bg(kelowa_ui::theme::card_surface())
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.sources_other_expanded = !app.sources_other_expanded;
-                        cx.notify();
-                    }))
-                    .child(heading(
-                        "Other compatible managers",
-                        Some(format!(
-                            "{} {}",
-                            missing,
-                            ui::tr(if missing == 1 {
-                                "not detected"
-                            } else {
-                                "not detected (plural)"
-                            })
-                        )),
-                    ))
-                    .child(ui::icon(
-                        if app.sources_other_expanded {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        },
-                        16.,
-                        color(kelowa_ui::TEXT_MUTED),
-                    )),
-            );
-            if app.sources_other_expanded {
-                page = page.child(extra);
-            }
+            other_managers = Some((missing, extra));
         }
     } else {
         page = page.child(ui::loading(ui::tr(
@@ -520,8 +583,15 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
             let key = format!("remote:{}:{}", remote.name, scope(&remote));
             let expanded = app.sources_expanded.contains(&key);
             let selected = app.settings.flathub_remote == remote.name;
+            let shared_name = app
+                .remotes
+                .iter()
+                .filter(|item| item.name == remote.name)
+                .count()
+                > 1;
             let remote_name = remote.name.clone();
             let detail_key = key.clone();
+            let url_for_copy = remote.url.clone();
             remotes = remotes.child(
                 div()
                     .v_flex()
@@ -531,7 +601,6 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                     .child(
                         div()
                             .h_flex()
-                            .flex_wrap()
                             .items_center()
                             .gap_3()
                             .min_h(px(66.))
@@ -541,7 +610,7 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                 div()
                                     .v_flex()
                                     .flex_1()
-                                    .min_w(px(150.))
+                                    .min_w(px(0.))
                                     .gap_1()
                                     .child(
                                         div()
@@ -571,7 +640,7 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                     .child(ui::segment(
                                         format!("catalog-{}-{}", remote.name, scope(&remote)),
                                         if selected {
-                                            "Catalog selected"
+                                            if shared_name { "Catalog name selected" } else { "Catalog selected" }
                                         } else {
                                             "Use as catalog"
                                         },
@@ -621,13 +690,83 @@ pub(super) fn sources(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                         .child(ui::meta_row(
                                             ui::tr("Options"),
                                             remote.options.clone(),
-                                        )),
+                                        ))
+                                        .when(shared_name, |details| details.child(
+                                            div().text_size(px(10.5)).text_color(color(kelowa_ui::TEXT_MUTED))
+                                                .child(ui::tr("Kelowa selects this catalog by remote name across installations."))))
+                                        .child(
+                                            ui::button(
+                                                format!("copy-url-{key}"),
+                                                "Copy URL",
+                                                ButtonTone::Ghost,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |_, _, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(
+                                                            url_for_copy.clone(),
+                                                        ),
+                                                    );
+                                                }),
+                                            ),
+                                        ),
                                 )
                             }),
                     ),
             );
         }
         page = page.child(remotes);
+    } else if !app.remotes_loaded && app.settings.source_enabled(Backend::Flatpak) {
+        page = page.child(ui::loading(ui::tr("Loading Flatpak repositories")));
+    } else {
+        page = page.child(kelowa_ui::empty_state(
+            IconName::Network,
+            ui::tr("No Flatpak repositories configured"),
+            ui::tr("Repositories installed in Flatpak appear here."),
+        ));
+    }
+    if let Some((missing, extra)) = other_managers {
+        page = page.child(
+            div()
+                .id("other-managers")
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .p(px(12.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(kelowa_ui::theme::outline())
+                .bg(kelowa_ui::theme::card_surface())
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.sources_other_expanded = !app.sources_other_expanded;
+                    cx.notify();
+                }))
+                .child(heading(
+                    "Other compatible managers",
+                    Some(format!(
+                        "{} {}",
+                        missing,
+                        ui::tr(if missing == 1 {
+                            "not detected"
+                        } else {
+                            "not detected (plural)"
+                        })
+                    )),
+                ))
+                .child(ui::icon(
+                    if app.sources_other_expanded {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    },
+                    16.,
+                    color(kelowa_ui::TEXT_MUTED),
+                )),
+        );
+        if app.sources_other_expanded {
+            page = page.child(extra);
+        }
     }
     page.into_any_element()
 }

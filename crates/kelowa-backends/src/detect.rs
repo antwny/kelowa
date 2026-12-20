@@ -135,21 +135,25 @@ pub async fn detect() -> SystemInfo {
         unavailable(Backend::Pacman, "pacman is not installed")
     };
 
-    let aur_ready = crate::runner::command_exists("pacman")
-        && crate::runner::command_exists("git")
-        && crate::runner::command_exists("makepkg");
+    // Kelowa exposes AUR search, which only needs an Arch-based host. Local
+    // builds are deliberately not part of this integration.
+    let arch_family = SystemInfo {
+        distro_id: distro_id.clone(),
+        distro_like: os_release.get("ID_LIKE").cloned().unwrap_or_default(),
+        ..Default::default()
+    }
+    .native_backend()
+        == Some(Backend::Pacman);
+    let aur_ready = arch_family && crate::aur::AurBackend::available();
     let aur = if aur_ready {
         BackendStatus {
             backend: Backend::Aur,
             available: true,
             version: None,
-            detail: "AUR builds run locally with makepkg; PKGBUILDs are shown before build".into(),
+            detail: "AUR search is available on this system".into(),
         }
     } else {
-        unavailable(
-            Backend::Aur,
-            "needs pacman, git and makepkg (Arch Linux only)",
-        )
+        unavailable(Backend::Aur, "requires an Arch-based system with pacman")
     };
 
     let dnf = if crate::dnf::DnfBackend::available() {

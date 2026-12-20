@@ -37,7 +37,7 @@ struct ReleaseFiles {
 }
 
 pub fn update_current() -> Result<String, String> {
-    update_current_with_progress(|_, _| {})
+    update_current_with_progress_and_cancel(|_, _| {}, || false, false)
 }
 
 /// Checks for a newer stable version without downloading or changing files.
@@ -61,9 +61,12 @@ pub fn check_current() -> Result<Option<String>, String> {
     }
 }
 
-pub fn update_current_with_progress(
+pub fn update_current_with_progress_and_cancel(
     mut progress: impl FnMut(f32, String),
+    cancelled: impl Fn() -> bool,
+    spanish: bool,
 ) -> Result<String, String> {
+    check_cancelled(&cancelled)?;
     ensure_user_install()?;
     if std::env::consts::ARCH != "x86_64" {
         return Err(format!(
@@ -72,12 +75,24 @@ pub fn update_current_with_progress(
         ));
     }
 
-    progress(0.0, "Checking latest stable release".into());
+    progress(
+        0.0,
+        localized(
+            spanish,
+            "Checking latest stable release",
+            "Buscando la última versión estable",
+        ),
+    );
     let release = latest_release()?;
+    check_cancelled(&cancelled)?;
     let current = env!("CARGO_PKG_VERSION");
     match (version_tuple(&release.version), version_tuple(current)) {
         (Some(latest), Some(installed)) if latest <= installed => {
-            return Ok(format!("Kelowa is already up to date (v{current})."));
+            return Ok(if spanish {
+                format!("Kelowa ya está actualizado (v{current}).")
+            } else {
+                format!("Kelowa is already up to date (v{current}).")
+            });
         }
         (Some(_), Some(_)) => {}
         _ => {
@@ -94,8 +109,16 @@ pub fn update_current_with_progress(
         .map_err(|e| format!("Cannot create an update staging directory: {e}"))?;
     let checksum_path = temp.path().join("release.sha256");
     let archive_path = temp.path().join(ARCHIVE_NAME);
-    progress(0.0, "Downloading and checking release checksum".into());
+    progress(
+        0.0,
+        localized(
+            spanish,
+            "Downloading and checking release checksum",
+            "Descargando y comprobando la suma del release",
+        ),
+    );
     download_bounded(&release.checksum_url, &checksum_path, MAX_TEXT_BYTES)?;
+    check_cancelled(&cancelled)?;
     let checksum_text = fs::read_to_string(&checksum_path)
         .map_err(|e| format!("Cannot read the release checksum: {e}"))?;
     let expected = parse_checksum(&checksum_text, ARCHIVE_NAME)
@@ -103,6 +126,8 @@ pub fn update_current_with_progress(
     let actual = download_and_hash(
         &release.archive_url,
         &archive_path,
+        &cancelled,
+        spanish,
         &mut |fraction, message| {
             progress(fraction * 0.85, message);
         },
@@ -112,9 +137,17 @@ pub fn update_current_with_progress(
             "SHA-256 verification failed (expected {expected}, received {actual})."
         ));
     }
+    check_cancelled(&cancelled)?;
 
     let extract_dir = temp.path().join("unpacked");
-    progress(0.92, "Verifying binary and runtime libraries".into());
+    progress(
+        0.92,
+        localized(
+            spanish,
+            "Verifying binary and runtime libraries",
+            "Comprobando el ejecutable y sus bibliotecas",
+        ),
+    );
     fs::create_dir(&extract_dir).map_err(|e| format!("Cannot create extraction directory: {e}"))?;
     validate_archive(&archive_path)?;
     extract_archive(&archive_path, &extract_dir)?;
@@ -129,20 +162,48 @@ pub fn update_current_with_progress(
     }
     let candidate = extract_dir.join("kelowa");
     validate_candidate(&candidate, &release.version)?;
+    check_cancelled(&cancelled)?;
     progress(
         0.97,
-        "Replacing Kelowa safely; previous version is backed up".into(),
+        localized(
+            spanish,
+            "Replacing Kelowa safely; previous version is backed up",
+            "Sustituyendo Kelowa; se conserva la versión anterior",
+        ),
     );
     replace_current_binary(&candidate)?;
     progress(
         1.0,
-        "Update installed; restart Kelowa to use the new version".into(),
+        localized(
+            spanish,
+            "Update installed; restart Kelowa to use the new version",
+            "Actualización instalada; reinicia Kelowa para usarla",
+        ),
     );
 
-    Ok(format!(
-        "Kelowa was updated to v{}. Restart the application to use it.",
-        release.version
-    ))
+    Ok(if spanish {
+        format!(
+            "Kelowa se actualizó a v{}. Reinicia la aplicación para usarla.",
+            release.version
+        )
+    } else {
+        format!(
+            "Kelowa was updated to v{}. Restart the application to use it.",
+            release.version
+        )
+    })
+}
+
+fn localized(spanish: bool, en: &str, es: &str) -> String {
+    if spanish { es } else { en }.to_owned()
+}
+
+fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        Err("Operation cancelled".into())
+    } else {
+        Ok(())
+    }
 }
 
 fn latest_release() -> Result<ReleaseFiles, String> {
@@ -208,6 +269,8 @@ fn request(url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
     request
         .config()
         .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_body(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
         .build()
         .call()
@@ -244,8 +307,11 @@ fn download_bounded(url: &str, destination: &Path, max_bytes: u64) -> Result<(),
 fn download_and_hash(
     url: &str,
     destination: &Path,
+    cancelled: &impl Fn() -> bool,
+    spanish: bool,
     progress: &mut impl FnMut(f32, String),
 ) -> Result<String, String> {
+    check_cancelled(cancelled)?;
     validate_release_url(url, false)?;
     let response = request(url)?;
     let status = response.status().as_u16();
@@ -273,6 +339,7 @@ fn download_and_hash(
     let mut total = 0u64;
     let mut last_update = std::time::Instant::now();
     loop {
+        check_cancelled(cancelled)?;
         let count = reader
             .read(&mut buffer)
             .map_err(|e| format!("Download failed: {e}"))?;
@@ -290,7 +357,11 @@ fn download_and_hash(
             if let Some(length) = expected_length.filter(|length| *length > 0) {
                 progress(
                     (total as f32 / length as f32).clamp(0.0, 1.0),
-                    format!("{} of {}", total, length),
+                    if spanish {
+                        format!("{total} de {length} bytes")
+                    } else {
+                        format!("{total} of {length} bytes")
+                    },
                 );
             }
             last_update = std::time::Instant::now();
@@ -301,7 +372,14 @@ fn download_and_hash(
     }
     file.sync_all()
         .map_err(|e| format!("Cannot flush the update archive: {e}"))?;
-    progress(1.0, "Download complete; verifying SHA-256".into());
+    progress(
+        1.0,
+        localized(
+            spanish,
+            "Download complete; verifying SHA-256",
+            "Descarga completa; comprobando SHA-256",
+        ),
+    );
     Ok(format!("{:x}", hasher.finalize()))
 }
 
@@ -398,11 +476,15 @@ fn extract_archive(archive: &Path, destination: &Path) -> Result<(), String> {
 }
 
 fn validate_candidate(binary: &Path, expected_version: &str) -> Result<(), String> {
-    let bytes = fs::read(binary).map_err(|e| format!("The release binary cannot be read: {e}"))?;
-    if bytes.len() < 20 || &bytes[..4] != b"\x7fELF" || bytes[4] != 2 {
+    let mut file =
+        File::open(binary).map_err(|e| format!("The release binary cannot be read: {e}"))?;
+    let mut header = [0u8; 20];
+    file.read_exact(&mut header)
+        .map_err(|e| format!("The release binary has an incomplete ELF header: {e}"))?;
+    if &header[..4] != b"\x7fELF" || header[4] != 2 {
         return Err("The release does not contain a 64-bit Linux ELF executable.".into());
     }
-    let machine = u16::from_le_bytes([bytes[18], bytes[19]]);
+    let machine = u16::from_le_bytes([header[18], header[19]]);
     if machine != 62 {
         return Err("The release binary is not built for x86_64.".into());
     }
@@ -432,6 +514,18 @@ fn validate_candidate(binary: &Path, expected_version: &str) -> Result<(), Strin
 fn replace_current_binary(candidate: &Path) -> Result<(), String> {
     let target = std::env::current_exe()
         .map_err(|e| format!("Cannot find the installed Kelowa binary: {e}"))?;
+    replace_binary_at(
+        candidate,
+        &target,
+        |binary| matches!(Command::new(binary).arg("--version").output(), Ok(result) if result.status.success()),
+    )
+}
+
+fn replace_binary_at(
+    candidate: &Path,
+    target: &Path,
+    verify: impl Fn(&Path) -> bool,
+) -> Result<(), String> {
     let parent = target
         .parent()
         .ok_or_else(|| "The installed binary has no parent directory.".to_string())?;
@@ -454,10 +548,17 @@ fn replace_current_binary(candidate: &Path) -> Result<(), String> {
 
     let mut staged_backup = tempfile::NamedTempFile::new_in(parent)
         .map_err(|e| format!("Cannot stage a rollback copy: {e}"))?;
-    let mut old =
-        File::open(&target).map_err(|e| format!("Cannot read the current binary: {e}"))?;
+    let mut old = File::open(target).map_err(|e| format!("Cannot read the current binary: {e}"))?;
+    let old_permissions = old
+        .metadata()
+        .map_err(|e| format!("Cannot inspect the current binary permissions: {e}"))?
+        .permissions();
     std::io::copy(&mut old, &mut staged_backup)
         .map_err(|e| format!("Cannot preserve the previous version: {e}"))?;
+    staged_backup
+        .as_file()
+        .set_permissions(old_permissions.clone())
+        .map_err(|e| format!("Cannot preserve the previous version permissions: {e}"))?;
     staged_backup
         .as_file()
         .sync_all()
@@ -468,7 +569,7 @@ fn replace_current_binary(candidate: &Path) -> Result<(), String> {
     staged_backup
         .persist(&backup)
         .map_err(|e| format!("Cannot save rollback copy: {}", e.error))?;
-    if let Err(error) = staged_binary.persist(&target) {
+    if let Err(error) = staged_binary.persist(target) {
         return Err(format!(
             "Could not replace Kelowa; the current executable is unchanged: {}",
             error.error
@@ -478,13 +579,20 @@ fn replace_current_binary(candidate: &Path) -> Result<(), String> {
         let _ = directory.sync_all();
     }
 
-    let verify = Command::new(&target).arg("--version").output();
-    if !matches!(verify, Ok(ref result) if result.status.success()) {
+    if !verify(target) {
         let rollback = tempfile::NamedTempFile::new_in(parent)
             .map_err(|e| format!("Update verification failed and rollback staging failed: {e}"))?;
         fs::copy(&backup, rollback.path())
             .map_err(|e| format!("Update verification failed and rollback copy failed: {e}"))?;
-        rollback.persist(&target).map_err(|e| {
+        rollback
+            .as_file()
+            .set_permissions(old_permissions)
+            .map_err(|e| {
+                format!(
+                    "Update verification failed and rollback permissions could not be restored: {e}"
+                )
+            })?;
+        rollback.persist(target).map_err(|e| {
             format!(
                 "Update verification failed and rollback could not be restored: {}",
                 e.error
@@ -584,7 +692,8 @@ pub fn uninstall_current() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_checksum, version_tuple};
+    use super::{parse_checksum, replace_binary_at, version_tuple};
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn checksum_must_name_the_expected_asset() {
@@ -609,5 +718,34 @@ mod tests {
         assert_eq!(version_tuple("0.2.3"), Some((0, 2, 3)));
         assert!(version_tuple("0.2.3-rc1").is_none());
         assert!(version_tuple("0.2").is_none());
+    }
+
+    #[test]
+    fn failed_update_restores_executable_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("kelowa");
+        let candidate = dir.path().join("candidate");
+        std::fs::write(&target, b"previous binary").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&candidate, b"bad new binary").unwrap();
+
+        assert!(replace_binary_at(&candidate, &target, |_| false).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous binary");
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("kelowa.previous")).unwrap(),
+            b"previous binary"
+        );
+        assert_eq!(
+            std::fs::metadata(dir.path().join("kelowa.previous"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
     }
 }

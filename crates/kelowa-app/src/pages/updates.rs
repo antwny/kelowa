@@ -464,7 +464,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 "Resultados parciales o almacenados: alguna fuente no terminó la comprobación.",
                 "Partial or cached results: a source could not complete its check.",
             ),
-            kelowa_ui::Tone::Warning,
+            kelowa_ui::Tone::Neutral,
         ));
     }
 

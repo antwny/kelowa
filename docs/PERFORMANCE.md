@@ -19,3 +19,20 @@ Esta medición cubre descompresión y parsing hasta `Vec<AppEntry>`. No incluye
 escritura SQLite, renderizado, red ni el consumo total de la aplicación. No hay
 medición anterior comparable a 0.4.0, así que estos valores son una referencia
 para detectar regresiones, no una mejora porcentual demostrada.
+
+## Revisión 0.6.0 — 2026-12-19
+
+Con el mismo equipo y una copia local de la caché Flathub de 3384 aplicaciones,
+cinco ejecuciones de `target/release/examples/measure_catalog` dieron
+`297, 297, 298, 298, 302` ms. Mediana: **298 ms**; p95 por rango más próximo:
+**302 ms**. El mayor `VmHWM` observado fue **14 020 KiB**. La entrada y la
+versión del compilador difieren de la medición anterior; estos valores no
+demuestran una mejora porcentual.
+
+La comprobación de releases de AppImages instaladas limita las solicitudes
+concurrentes a seis y utiliza la caché HTTP con ETag. La apertura de una
+colección completa ahora contrasta los identificadores de Flathub mediante un
+conjunto en memoria, evitando una búsqueda lineal por cada AppImage. Faltan
+mediciones reproducibles de arranque, desplazamiento GPUI y memoria de la
+aplicación completa en diferentes tamaños de catálogo; deben registrarse en
+una sesión gráfica para establecer un umbral de regresión.

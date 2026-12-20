@@ -133,6 +133,17 @@ impl GitHubClient {
         Ok(parsed.into_release(repo))
     }
 
+    /// Cached Atom feed used to discover release tags for installed AppImages.
+    pub async fn release_feed(&self, repo: &str) -> Result<String> {
+        validate_repo(repo)?;
+        self.get_text(
+            format!("https://github.com/{repo}/releases.atom"),
+            "application/atom+xml",
+            256 * 1024,
+        )
+        .await
+    }
+
     pub async fn repository(&self, repo: &str) -> Result<Repo> {
         validate_repo(repo)?;
         let body = self.get_json(format!("{API}/repos/{repo}")).await?;
@@ -368,7 +379,7 @@ impl GitHubClient {
                 .header("Accept", accept)
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("User-Agent", "Kelowa/0.1");
-            if let Some(token) = &token {
+            if let Some(token) = &token && url.starts_with("https://api.github.com/") {
                 request = request.header("Authorization", &format!("Bearer {token}"));
             }
             if let Some(etag) = cached.as_ref().and_then(|entry| entry.etag.as_ref()) {

@@ -10,4 +10,4 @@ Los archivos abiertos desde el gestor de archivos o desde Descargas se revisan y
 
 Los paquetes DEB pueden ejecutar scripts de mantenimiento con privilegios. Se consulta la arquitectura del paquete antes de entregarlo a APT. La revisión AUR de la interfaz abre el árbol de archivos publicado por la comunidad. Un flujo de compilación AUR debe fijar y verificar la revisión exacta aprobada antes de ejecutarla.
 
-La identidad del catálogo depende del identificador AppStream y del origen. Una entrada externa del launcher conserva la procedencia «Desktop entry» mientras no se haya determinado su propietario. Las instalaciones de Flatpak de usuario y sistema que comparten un ID requieren más trabajo de desambiguación.
+La identidad del catálogo depende del identificador AppStream y del origen. Una entrada externa del launcher conserva la procedencia «Desktop entry» mientras no se haya determinado su propietario. Las instalaciones de Flatpak de usuario y sistema que comparten un ID se mantienen como filas distintas mediante el ámbito de instalación.

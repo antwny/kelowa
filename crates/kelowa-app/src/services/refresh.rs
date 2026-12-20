@@ -166,16 +166,19 @@ impl Services {
         }
         let mut updates = Vec::new();
         let mut stale = false;
+        let flatpak_installed: HashMap<(&str, Option<&str>), &InstalledApp> = installed
+            .iter()
+            .filter(|app| app.backend == Backend::Flatpak)
+            .map(|app| ((app.app_id.as_str(), app.scope.as_deref()), app))
+            .collect();
         while let Some(result) = jobs.join_next().await {
             match result {
                 Ok((source, Ok(Ok(mut list)))) => {
                     if source == Backend::Flatpak {
                         for update in &mut list {
-                            if let Some(app) = installed.iter().find(|app| {
-                                app.backend == Backend::Flatpak
-                                    && app.app_id == update.app_id
-                                    && app.scope == update.scope
-                            }) {
+                            if let Some(app) = flatpak_installed
+                                .get(&(update.app_id.as_str(), update.scope.as_deref()))
+                            {
                                 update.name = app.name.clone();
                                 update.icon = app.icon.clone();
                             }
@@ -209,21 +212,34 @@ impl Services {
         if settings.source_enabled(Backend::GitHub) {
             let installed_downloads = self.db.download_history(2000).unwrap_or_default();
             let mut feeds = tokio::task::JoinSet::new();
-            for app in installed
+            // Keep requests bounded when many managed AppImages are present.
+            const MAX_GITHUB_FEEDS: usize = 6;
+            let mut pending = installed
                 .iter()
                 .filter(|app| app.backend == Backend::AppImage)
-            {
-                let Some(repo) = crate::services::repo_from_github_app_id(&app.app_id) else {
-                    continue;
-                };
-                let app = app.clone();
-                let show_prereleases = settings.show_prereleases;
-                feeds.spawn_blocking(move || {
-                    let tag = github_feed_latest(&repo, show_prereleases);
-                    (app, repo, tag)
+                .filter_map(|app| {
+                    crate::services::repo_from_github_app_id(&app.app_id)
+                        .map(|repo| (app.clone(), repo))
                 });
-            }
-            while let Some(result) = feeds.join_next().await {
+            loop {
+                while feeds.len() < MAX_GITHUB_FEEDS {
+                    let Some((app, repo)) = pending.next() else {
+                        break;
+                    };
+                    let show_prereleases = settings.show_prereleases;
+                    let github = self.github.clone();
+                    feeds.spawn(async move {
+                        let tag = github
+                            .release_feed(&repo)
+                            .await
+                            .ok()
+                            .and_then(|xml| parse_github_feed_latest(&xml, show_prereleases));
+                        (app, repo, tag)
+                    });
+                }
+                let Some(result) = feeds.join_next().await else {
+                    break;
+                };
                 let Ok((app, repo, maybe_tag)) = result else {
                     stale = true;
                     continue;
@@ -328,20 +344,8 @@ fn managed_appimage_changed_since_install(
     }
 }
 
-fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
-    let url = format!("https://github.com/{repo}/releases.atom");
-    let response = ureq::get(&url)
-        .header("User-Agent", "Kelowa/0.1")
-        .config()
-        .timeout_global(Some(Duration::from_secs(12)))
-        .build()
-        .call()
-        .ok()?;
-    let mut reader = response.into_body().into_reader().take(256 * 1024);
-    let mut xml = String::new();
-    use std::io::Read;
-    reader.read_to_string(&mut xml).ok()?;
-    let mut parser = quick_xml::Reader::from_str(&xml);
+fn parse_github_feed_latest(xml: &str, show_prereleases: bool) -> Option<String> {
+    let mut parser = quick_xml::Reader::from_str(xml);
     let mut in_entry = false;
     loop {
         match parser.read_event().ok()? {
@@ -374,6 +378,19 @@ fn github_feed_latest(repo: &str, show_prereleases: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_feed_skips_prereleases_when_disabled() {
+        let feed = r#"<feed><entry><link href="https://github.com/o/r/releases/tag/v2.0.0-rc1"/></entry><entry><link href="https://github.com/o/r/releases/tag/v1.9.0"/></entry></feed>"#;
+        assert_eq!(
+            parse_github_feed_latest(feed, false).as_deref(),
+            Some("v1.9.0")
+        );
+        assert_eq!(
+            parse_github_feed_latest(feed, true).as_deref(),
+            Some("v2.0.0-rc1")
+        );
+    }
 
     #[test]
     fn github_asset_requires_one_compatible_appimage() {

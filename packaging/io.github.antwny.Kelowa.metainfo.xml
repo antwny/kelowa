@@ -8,6 +8,17 @@
   <developer id="io.github.antwny"><name>antwny</name></developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.6.0" date="2026-12-19">
+      <description>
+        <p>Refine Discover with responsive featured content, compact categories, complete application cards and repository collections.</p>
+        <p>Improve source management, update recovery, cancellation and catalog freshness feedback.</p>
+      </description>
+    </release>
+    <release version="0.5.1" date="2026-12-12">
+      <description>
+        <p>Add compatible GitHub AppImage release updates and improve application details.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-09">
       <description>
         <p>Refresh navigation, app cards, featured content and the Installed grid.</p>

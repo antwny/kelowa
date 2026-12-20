@@ -56,6 +56,7 @@ struct NavigationState {
     github_repo: Option<String>,
     category: Option<String>,
     search_query: String,
+    collection: Option<DiscoverCollection>,
 }
 
 impl NavigationState {
@@ -66,6 +67,11 @@ impl NavigationState {
             && self.github_repo == other.github_repo
             && self.category == other.category
             && self.search_query == other.search_query
+            && self.collection.as_ref().map(|collection| &collection.title)
+                == other
+                    .collection
+                    .as_ref()
+                    .map(|collection| &collection.title)
     }
 }
 
@@ -268,6 +274,14 @@ pub(crate) enum DiscoverCarousel {
     AppImageRecent,
 }
 
+#[derive(Clone)]
+pub(crate) struct DiscoverCollection {
+    pub title: String,
+    pub entries: Arc<Vec<AppEntry>>,
+    pub sort: Option<CategorySort>,
+    pub visible: usize,
+}
+
 pub(crate) const DISCOVER_SPOTLIGHT_ITEMS: usize = 5;
 
 pub(crate) fn flathub_trending_split(total: usize) -> (usize, usize) {
@@ -396,10 +410,7 @@ pub struct KelowaApp {
     pub(crate) featured_screenshots_requested: HashSet<String>,
     pub(crate) featured_screenshot_validation_pending: HashSet<String>,
     pub(crate) featured_screenshot_validation_done: HashSet<String>,
-    pub(crate) featured_screenshot_paths: HashMap<String, Option<PathBuf>>,
-    pub(crate) featured_palette_pending: HashSet<String>,
-    pub(crate) featured_palette_done: HashSet<String>,
-    pub(crate) featured_palettes: HashMap<String, crate::featured::Palette>,
+    pub(crate) featured_screenshot_paths: HashMap<String, Option<crate::featured::FeaturedVisual>>,
     pub(crate) flathub_trending_loading: bool,
     pub(crate) flathub_trending_error: Option<String>,
     pub(crate) github_trending: Vec<TrendingRepo>,
@@ -411,7 +422,13 @@ pub struct KelowaApp {
     pub(crate) appimage_catalog: Vec<AppEntry>,
     pub(crate) appimage_catalog_loading: bool,
     pub(crate) appimage_catalog_error: Option<String>,
+    pub(crate) appimage_catalog_partial: bool,
     pub(crate) discover_carousels: HashMap<DiscoverCarousel, DiscoverCarouselState>,
+    pub(crate) discover_collection: Option<DiscoverCollection>,
+    pub(crate) discover_collection_search: Entity<InputState>,
+    pub(crate) discover_content_width: f32,
+    pub(crate) discover_github_monthly: bool,
+    pub(crate) discover_scroll_offset: Point<Pixels>,
 
     pub(crate) installed: Vec<InstalledApp>,
     pub(crate) updates: Vec<Update>,
@@ -633,6 +650,13 @@ impl KelowaApp {
                 "Search applications..."
             })
         });
+        let discover_collection_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if settings.language == "es" {
+                "Buscar en la colección..."
+            } else {
+                "Search this collection..."
+            })
+        });
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe(
@@ -640,6 +664,17 @@ impl KelowaApp {
             |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.on_search_changed(cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &discover_collection_search,
+            |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && this.page == Page::Explore
+                    && this.discover_collection.is_some()
+                {
+                    cx.notify();
                 }
             },
         ));
@@ -746,9 +781,6 @@ impl KelowaApp {
             featured_screenshot_validation_pending: HashSet::new(),
             featured_screenshot_validation_done: HashSet::new(),
             featured_screenshot_paths: HashMap::new(),
-            featured_palette_pending: HashSet::new(),
-            featured_palette_done: HashSet::new(),
-            featured_palettes: HashMap::new(),
             flathub_trending_loading,
             flathub_trending_error: None,
             github_trending: Vec::new(),
@@ -760,6 +792,7 @@ impl KelowaApp {
             appimage_catalog: Vec::new(),
             appimage_catalog_loading,
             appimage_catalog_error: None,
+            appimage_catalog_partial: false,
             discover_carousels: [
                 DiscoverCarousel::Spotlight,
                 DiscoverCarousel::Essential,
@@ -773,6 +806,11 @@ impl KelowaApp {
             .into_iter()
             .map(|key| (key, DiscoverCarouselState::default()))
             .collect(),
+            discover_collection: None,
+            discover_collection_search,
+            discover_content_width: 1000.,
+            discover_github_monthly: false,
+            discover_scroll_offset: point(px(0.), px(0.)),
 
             installed: Vec::new(),
             updates: Vec::new(),
@@ -896,7 +934,6 @@ impl KelowaApp {
         };
         app.load_cached_state(cx);
         app.spawn_event_pump(events, cx);
-        app.spawn_discover_carousel_rotation(cx);
         let app_entity = cx.entity();
         window.on_window_should_close(cx, move |_, cx| {
             app_entity.update(cx, |app, cx| {
@@ -938,55 +975,6 @@ impl KelowaApp {
         app
     }
 
-    fn spawn_discover_carousel_rotation(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(5)).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if this.page != Page::Discover || !this.settings.animations {
-                            return;
-                        }
-                        let keys = [
-                            DiscoverCarousel::Spotlight,
-                            DiscoverCarousel::Essential,
-                            DiscoverCarousel::Trending,
-                            DiscoverCarousel::RecentlyUpdated,
-                            DiscoverCarousel::GitHubMonthly,
-                            DiscoverCarousel::GitHub,
-                            DiscoverCarousel::AppImagePopular,
-                            DiscoverCarousel::AppImageRecent,
-                        ];
-                        let mut changed = false;
-                        for key in keys {
-                            let count = this.discover_carousel_count(key);
-                            let Some(state) = this.discover_carousels.get_mut(&key) else {
-                                continue;
-                            };
-                            let paused = state
-                                .pause_until
-                                .is_some_and(|until| Instant::now() < until);
-                            if state.hovered || paused || count < 2 {
-                                continue;
-                            }
-                            state.pause_until = None;
-                            state.index = (state.nearest_item(count) + 1) % count;
-                            state.scroll_to_item_start(state.index);
-                            changed = true;
-                        }
-                        if changed {
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     pub(crate) fn discover_carousel_count(&self, key: DiscoverCarousel) -> usize {
         let (spotlight_count, trending_count) = flathub_trending_split(self.flathub_trending.len());
         match key {
@@ -1023,8 +1011,13 @@ impl KelowaApp {
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
+        let count = self.discover_carousel_count(key);
         if let Some(state) = self.discover_carousels.get_mut(&key) {
             state.hovered = hovered;
+            if !hovered && count > 0 {
+                state.index = state.nearest_item(count);
+                state.scroll_to_item_start(state.index);
+            }
         }
         cx.notify();
     }
@@ -1184,23 +1177,17 @@ impl KelowaApp {
                         .retain(|key| visible.contains(key));
                 }
             }
-            AppEvent::FeaturedPalette { key, palette } => {
-                self.featured_palette_pending.remove(&key);
-                self.featured_palette_done.insert(key.clone());
-                if let Some(palette) = palette {
-                    self.featured_palettes.insert(key, palette);
-                }
-            }
-            AppEvent::FeaturedScreenshot { key, path } => {
+            AppEvent::FeaturedScreenshot { key, visual } => {
                 self.featured_screenshot_validation_pending.remove(&key);
                 self.featured_screenshot_validation_done.insert(key.clone());
-                self.featured_screenshot_paths.insert(key, path);
+                self.featured_screenshot_paths.insert(key, visual);
             }
             AppEvent::AppImageCatalog(result) => {
                 self.appimage_catalog_loading = false;
                 match result {
-                    Ok(entries) => {
+                    Ok((entries, partial)) => {
                         self.appimage_catalog_error = None;
+                        self.appimage_catalog_partial = partial;
                         let mut icons = Vec::new();
                         let mut by_popularity = entries.clone();
                         by_popularity.sort_by_key(|entry| {
@@ -1226,7 +1213,10 @@ impl KelowaApp {
                         self.appimage_catalog = entries;
                         self.appimage_catalog_revision += 1;
                     }
-                    Err(error) => self.appimage_catalog_error = Some(error),
+                    Err(error) => {
+                        self.appimage_catalog_error = Some(error);
+                        self.appimage_catalog_partial = !self.appimage_catalog.is_empty();
+                    }
                 }
             }
             AppEvent::Search {
@@ -1349,7 +1339,6 @@ impl KelowaApp {
                         (!paths.is_empty()).then_some(index.min(paths.len() - 1))
                     });
                 }
-                let palette_path = paths.first().cloned();
                 if self.featured_apps.iter().any(|entry| entry.key == key) {
                     if paths.is_empty() {
                         self.featured_screenshot_validation_done.insert(key.clone());
@@ -1364,12 +1353,6 @@ impl KelowaApp {
                     }
                 }
                 self.screenshots.insert(key.clone(), paths);
-                if self.featured_apps.iter().any(|entry| entry.key == key)
-                    && let Some(path) = palette_path
-                    && self.featured_palette_pending.insert(key.clone())
-                {
-                    self.services.featured_palette(key, path);
-                }
             }
             AppEvent::FlathubStats {
                 app_id,
@@ -1768,6 +1751,7 @@ impl KelowaApp {
             github_repo: self.github_repo.clone(),
             category: self.category.clone(),
             search_query: self.search_query.clone(),
+            collection: self.discover_collection.clone(),
         }
     }
 
@@ -1799,6 +1783,7 @@ impl KelowaApp {
         self.selected = state.selected;
         self.github_repo = state.github_repo.clone();
         self.category = state.category;
+        self.discover_collection = state.collection;
         self.search_query = state.search_query.clone();
         self.search_input.update(cx, |input, cx| {
             input.set_value(&state.search_query, window, cx)
@@ -1861,7 +1846,14 @@ impl KelowaApp {
     }
 
     fn switch_page_raw(&mut self, page: Page) {
-        self.page_scroll.set_offset(point(px(0.), px(0.)));
+        if self.page == Page::Discover {
+            self.discover_scroll_offset = self.page_scroll.offset();
+        }
+        self.page_scroll.set_offset(if page == Page::Discover {
+            self.discover_scroll_offset
+        } else {
+            point(px(0.), px(0.))
+        });
         self.page = page;
     }
 
@@ -2320,6 +2312,7 @@ impl KelowaApp {
             self.search_origin = self.page;
             self.switch_page(Page::Explore);
         }
+        self.discover_collection = None;
         let generation = self.services.next_generation();
         self.search_generation = generation;
         self.search_results.clear();
@@ -2673,7 +2666,7 @@ impl KelowaApp {
                             .justify_center()
                             .rounded(px(7.))
                             .cursor_pointer()
-                            .hover(|style| style.bg(alpha(0xFFFFFF, 0.08)))
+                            .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                             .child(sonora_panel_icon(
                                 self.sidebar_collapsed,
@@ -2745,7 +2738,7 @@ impl KelowaApp {
                 })
                 .when(!selected, |this| {
                     this.text_color(color(TEXT_MUTED))
-                        .hover(|style| style.bg(alpha(0xFFFFFF, 0.05)))
+                        .hover(|style| style.bg(kelowa_ui::theme::card_hover_surface()))
                 })
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     this.hovered_nav = hovered.then_some(page);
@@ -2845,6 +2838,9 @@ impl KelowaApp {
     }
 
     fn header(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let embedded_scroll_top = self.page == Page::Discover
+            || (self.page == Page::Explore && self.discover_collection.is_some());
+        let show_scroll_top = self.page_scroll.offset().y < px(-80.);
         div()
             .h_flex()
             .h(px(44.))
@@ -2868,7 +2864,14 @@ impl KelowaApp {
                                 .text_size(px(16.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color(TEXT))
-                                .child(ui::tr(self.page.label())),
+                                .child(if self.page == Page::Explore {
+                                    self.discover_collection
+                                        .as_ref()
+                                        .map(|collection| collection.title.clone())
+                                        .unwrap_or_else(|| ui::tr(self.page.label()))
+                                } else {
+                                    ui::tr(self.page.label())
+                                }),
                         ),
                 )
             })
@@ -2892,7 +2895,7 @@ impl KelowaApp {
                             .gap_2()
                             .px(px(9.))
                             .rounded(px(8.))
-                            .bg(alpha(0xFFFFFF, 0.05))
+                            .bg(alpha(ELEVATED, 0.18))
                             .border_1()
                             .border_color(kelowa_ui::theme::outline())
                             .child(ui::icon(IconName::Search, 14., color(TEXT_MUTED)))
@@ -2915,7 +2918,9 @@ impl KelowaApp {
                                         .justify_center()
                                         .rounded(px(6.))
                                         .cursor_pointer()
-                                        .hover(|style| style.bg(alpha(0xFFFFFF, 0.12)))
+                                        .hover(|style| {
+                                            style.bg(kelowa_ui::theme::card_hover_surface())
+                                        })
                                         .text_size(px(19.))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(color(TEXT))
@@ -2940,7 +2945,19 @@ impl KelowaApp {
                                     cx,
                                 );
                             })),
-                    ),
+                    )
+                    .when(embedded_scroll_top, |row| {
+                        row.child(div().size(px(32.)).when(show_scroll_top, |slot| {
+                            slot.child(
+                                ui::icon_button("discover-scroll-to-top", IconName::ArrowUp)
+                                    .aria_label(ui::tr("Back to top"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.page_scroll.set_offset(point(px(0.), px(0.)));
+                                        cx.notify();
+                                    })),
+                            )
+                        }))
+                    }),
             )
             .into_any_element()
     }
@@ -4241,7 +4258,10 @@ impl Render for KelowaApp {
         }
 
         root = root.child(toasts);
-        if show_scroll_top {
+        if show_scroll_top
+            && self.page != Page::Discover
+            && !(self.page == Page::Explore && self.discover_collection.is_some())
+        {
             root = root.child(
                 div()
                     .id("scroll-to-top")

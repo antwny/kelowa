@@ -33,6 +33,8 @@ jobs:
           release_version="${RELEASE_TAG#v}"
           package_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
           test "$release_version" = "$package_version"
+          grep -Fq "<release version=\"$release_version\"" packaging/io.github.antwny.Kelowa.metainfo.xml
+          test -s "docs/releases/${RELEASE_TAG}.md"
           cargo build --locked --release -p kelowa-app
           strip --strip-unneeded target/release/kelowa
           ldd target/release/kelowa
