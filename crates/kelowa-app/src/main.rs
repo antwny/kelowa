@@ -7,6 +7,7 @@
 mod app;
 mod featured;
 mod pages;
+mod pt_br;
 mod services;
 mod ui;
 mod updater;
@@ -288,6 +289,7 @@ fn main() {
     }
 
     let settings = Settings::load(&paths);
+    ui::set_language(&settings.language);
     let database = match Database::open(&paths.database_file()) {
         Ok(database) => database,
         Err(error) => {

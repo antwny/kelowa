@@ -106,7 +106,10 @@ fn fetch_collection(
     if let Some(entries) = read_trending_cache(cache_file, max_age) {
         return Ok(entries);
     }
-    let locale = if locale == "es" { "es" } else { "en" };
+    let locale = match locale {
+        "es" | "pt-BR" => locale,
+        _ => "en",
+    };
     let url = format!("{FLATHUB_COLLECTION_URL}{collection}?page=1&per_page=24&locale={locale}");
     let fetched = (|| {
         let response = ureq::get(&url)

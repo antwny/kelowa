@@ -1,13 +1,16 @@
 [Desktop Entry]
 Type=Application
 Name=Kelowa Store
+Name[pt_BR]=Loja Kelowa
 Comment=Discover and manage desktop applications
+Comment[pt_BR]=Descubra e gerencie aplicativos
 Exec=kelowa %F
 TryExec=kelowa
 Icon=io.github.antwny.Kelowa
 Terminal=false
 Categories=System;PackageManager;
 Keywords=Software;Flatpak;AppImage;Packages;
+Keywords[pt_BR]=Software;Flatpak;AppImage;Pacotes;Aplicativos;Loja;
 MimeType=application/vnd.appimage;application/x-iso9660-appimage;application/vnd.flatpak;application/vnd.flatpak.ref;application/vnd.debian.binary-package;application/x-deb;application/x-rpm;application/x-alpm-package;
 StartupNotify=true
 StartupWMClass=io.github.antwny.Kelowa

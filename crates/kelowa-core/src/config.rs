@@ -51,7 +51,7 @@ pub struct Settings {
     /// Compositor opacity of the whole window, 0..=100 percent.
     pub window_opacity: u8,
     pub blur: bool,
-    /// Interface language: `en` or `es`.
+    /// Interface language: `en`, `es` or `pt-BR`.
     pub language: String,
     /// Per-source enablement. A missing key means "enabled by default".
     pub sources: BTreeMap<String, bool>,
@@ -163,9 +163,7 @@ impl Settings {
             self.accent = "#FF4D24".into();
         }
         self.window_opacity = self.window_opacity.min(100);
-        if !matches!(self.language.as_str(), "en" | "es") {
-            self.language = "en".into();
-        }
+        self.language = interface_language(&self.language).into();
         if !(144.0..=380.0).contains(&self.sidebar_width) {
             self.sidebar_width = 244.0;
         }
@@ -195,16 +193,16 @@ fn system_language() -> String {
         .filter_map(|key| std::env::var(key).ok())
         .find(|value| !value.trim().is_empty())
         .unwrap_or_default();
-    let locale = locale.split(':').next().unwrap_or("").trim();
-    match locale
-        .split(['_', '-', '.', '@'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "es" => "es".into(),
-        _ => "en".into(),
+    interface_language(&locale).into()
+}
+
+fn interface_language(locale: &str) -> &'static str {
+    let locale = locale.split([':', '.', '@']).next().unwrap_or("").trim();
+    let mut parts = locale.split(['_', '-']);
+    match parts.next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "es" => "es",
+        "pt" => "pt-BR",
+        _ => "en",
     }
 }
 
@@ -218,6 +216,61 @@ pub fn is_hex_color(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brazilian_portuguese_locale_and_saved_preference() {
+        for locale in [
+            "pt_BR.UTF-8",
+            "pt-BR",
+            "pt_br:en",
+            "pt",
+            "pt_PT.UTF-8",
+            "pt-AO",
+        ] {
+            assert_eq!(interface_language(locale), "pt-BR");
+        }
+        assert_eq!(interface_language("es_MX.UTF-8"), "es");
+        assert_eq!(interface_language("C.UTF-8"), "en");
+        let mut settings = Settings {
+            language: "pt-BR".into(),
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.language, "pt-BR");
+    }
+
+    #[test]
+    fn first_launch_detects_portuguese_but_keeps_explicit_choices() {
+        if std::env::var_os("KELOWA_TEST_LOCALE_CHILD").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "config::tests::first_launch_detects_portuguese_but_keeps_explicit_choices",
+                ])
+                .env("KELOWA_TEST_LOCALE_CHILD", "1")
+                .env_remove("LC_ALL")
+                .env_remove("LC_MESSAGES")
+                .env_remove("LANGUAGE")
+                .env("LANG", "pt_BR.UTF-8")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config_home: temp.path().into(),
+            data_home: temp.path().join("data"),
+            cache_home: temp.path().join("cache"),
+        };
+        let mut settings = Settings::load(&paths);
+        assert_eq!(settings.language, "pt-BR");
+        for language in ["en", "es", "pt-BR"] {
+            settings.language = language.into();
+            settings.save(&paths).unwrap();
+            assert_eq!(Settings::load(&paths).language, language);
+        }
+    }
 
     #[test]
     fn appearance_survives_restart_and_reset_preserves_sources() {

@@ -91,6 +91,13 @@ impl ListSort {
         }
     }
     pub(crate) fn label(self, spanish: bool) -> &'static str {
+        if ui::is_pt_br() {
+            return match self {
+                Self::Name => "Nome",
+                Self::Recent => "Mais recentes",
+                Self::Source => "Fonte / status",
+            };
+        }
         match (self, spanish) {
             (Self::Recent, true) => "Más recientes",
             (Self::Recent, false) => "Most recent",
@@ -124,6 +131,12 @@ impl CategorySort {
     }
 
     pub(crate) fn label(self, spanish: bool) -> &'static str {
+        if ui::is_pt_br() {
+            return match self {
+                Self::Name => "Nome",
+                Self::RecentlyUpdated => "Atualizados recentemente",
+            };
+        }
         match (self, spanish) {
             (Self::Name, true) => "Nombre",
             (Self::Name, false) => "Name",
@@ -603,55 +616,77 @@ impl KelowaApp {
                 .default_value(rgb(kelowa_ui::theme::accent(&settings.accent)))
         });
 
-        let search_placeholder = if settings.language == "es" {
+        let search_placeholder = if ui::is_pt_br() {
+            "Buscar apps, pacotes e projetos no GitHub"
+        } else if settings.language == "es" {
             "Buscar apps, paquetes y GitHub"
         } else {
             "Search apps, packages and GitHub"
         };
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
         let github_query = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Search GitHub projects, e.g. zed-industries/zed")
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar projetos no GitHub, ex.: zed-industries/zed"
+            } else {
+                "Search GitHub projects, e.g. zed-industries/zed"
+            })
         });
-        let installed_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search installed apps"));
+        let installed_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar aplicativos instalados"
+            } else {
+                "Search installed apps"
+            })
+        });
         let downloads_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if settings.language == "es" {
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar atividades…"
+            } else if settings.language == "es" {
                 "Buscar actividad…"
             } else {
                 "Search activity…"
             })
         });
         let downloads_files_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if settings.language == "es" {
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar arquivos…"
+            } else if settings.language == "es" {
                 "Buscar archivos…"
             } else {
                 "Search files…"
             })
         });
         let updates_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if settings.language == "es" {
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar atualizações…"
+            } else if settings.language == "es" {
                 "Buscar actualizaciones…"
             } else {
                 "Search updates…"
             })
         });
         let category_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if settings.language == "es" {
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar categorias..."
+            } else if settings.language == "es" {
                 "Buscar categorías..."
             } else {
                 "Search categories..."
             })
         });
         let category_app_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if settings.language == "es" {
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar aplicativos..."
+            } else if settings.language == "es" {
                 "Buscar aplicaciones..."
             } else {
                 "Search applications..."
             })
         });
         let discover_collection_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if settings.language == "es" {
+            InputState::new(window, cx).placeholder(if ui::is_pt_br() {
+                "Buscar nesta coleção..."
+            } else if settings.language == "es" {
                 "Buscar en la colección..."
             } else {
                 "Search this collection..."
@@ -939,7 +974,7 @@ impl KelowaApp {
             app_entity.update(cx, |app, cx| {
                     if app.close_when_operation_finishes {
                         app.push_toast(
-                            if app.settings.language == "es" {
+                            if ui::is_pt_br() { "O Kelowa será fechado assim que a operação terminar." } else if app.settings.language == "es" {
                                 "Kelowa se cerrará en cuanto termine la operación."
                             } else {
                                 "Kelowa will close as soon as the operation finishes."
@@ -955,17 +990,17 @@ impl KelowaApp {
                     }
                     let spanish = app.settings.language == "es";
                     app.confirmation = Some(Confirmation {
-                        title: if spanish {
+                        title: if ui::is_pt_br() { format!("{} em andamento", operation.map(|op| ui::tr(&op.label)).unwrap_or_else(|| "Instalação".into())) } else if spanish {
                             format!("{} en curso", operation.map(|op| op.label.as_str()).unwrap_or("Instalación"))
                         } else {
                             format!("{} in progress", operation.map(|op| op.label.as_str()).unwrap_or("Installation"))
                         },
-                        detail: if spanish {
+                        detail: if ui::is_pt_br() { "Fechar o Kelowa agora pode interromper esta operação. Você pode voltar ao aplicativo ou fechá-lo quando a operação terminar.".into() } else if spanish {
                             "Si cierras Kelowa ahora, la operación podría interrumpirse. Puedes volver a la app o cerrarla cuando termine.".into()
                         } else {
                             "Closing Kelowa now could interrupt this operation. You can return to the app or close it after the operation finishes.".into()
                         },
-                        action_label: if spanish { "Cerrar al terminar" } else { "Close when finished" }.into(),
+                        action_label: if ui::is_pt_br() { "Fechar ao terminar" } else if spanish { "Cerrar al terminar" } else { "Close when finished" }.into(),
                         action: ConfirmAction::CloseAfterOperation,
                     });
                     cx.notify();
@@ -1285,8 +1320,14 @@ impl KelowaApp {
                 if generation == self.search_generation {
                     match result {
                         Ok(list) => {
-                            self.aur_status =
-                                list.is_empty().then(|| "No AUR packages matched.".into());
+                            self.aur_status = list.is_empty().then(|| {
+                                (if ui::is_pt_br() {
+                                    "Nenhum pacote do AUR encontrado."
+                                } else {
+                                    "No AUR packages matched."
+                                })
+                                .into()
+                            });
                             self.aur_results = list;
                         }
                         Err(message) => self.aur_status = Some(message),
@@ -1394,7 +1435,9 @@ impl KelowaApp {
                 }
                 if label == "Updating Kelowa" {
                     self.about_update_status = Some((
-                        if self.settings.language == "es" {
+                        if ui::is_pt_br() {
+                            "Buscando a versão estável mais recente…".into()
+                        } else if self.settings.language == "es" {
                             "Buscando la última versión estable…".into()
                         } else {
                             "Checking for the latest stable version…".into()
@@ -1419,7 +1462,9 @@ impl KelowaApp {
                     id,
                     key,
                     label,
-                    message: if self.settings.language == "es" {
+                    message: if ui::is_pt_br() {
+                        "Aguardando".into()
+                    } else if self.settings.language == "es" {
                         "En espera".into()
                     } else {
                         "Waiting".into()
@@ -1501,16 +1546,23 @@ impl KelowaApp {
                     }
                 }
                 if is_kelowa_update {
-                    self.restart_update_ready = ok && message.contains("Restart the application");
+                    self.restart_update_ready = ok
+                        && (message.contains("Restart the application")
+                            || message.contains("Reinicia la aplicación")
+                            || message.contains("Reinicie o aplicativo"));
                     if !ok {
                         self.self_update_dismissed = false;
                         self.push_toast(message.clone(), false, cx);
                     }
                     let message = if ok
                         && message.contains("already up to date")
-                        && self.settings.language == "es"
+                        && (ui::is_pt_br() || self.settings.language == "es")
                     {
-                        "Kelowa está al día con la última versión.".into()
+                        if ui::is_pt_br() {
+                            "O Kelowa já está na versão mais recente.".into()
+                        } else {
+                            "Kelowa está al día con la última versión.".into()
+                        }
                     } else {
                         message
                     };
@@ -1521,7 +1573,9 @@ impl KelowaApp {
                 if self.close_when_operation_finishes && !ok {
                     self.close_when_operation_finishes = false;
                     self.push_toast(
-                        if self.settings.language == "es" {
+                        if ui::is_pt_br() {
+                            "O Kelowa permaneceu aberto porque a operação falhou."
+                        } else if self.settings.language == "es" {
                             "Kelowa sigue abierta porque la operación no terminó bien."
                         } else {
                             "Kelowa stayed open because the operation failed."
@@ -1553,7 +1607,7 @@ impl KelowaApp {
                 self.interrupted_setup = Some(in_transaction);
                 if in_transaction {
                     self.push_toast(
-                        if self.settings.language == "es" {
+                        if ui::is_pt_br() { "A configuração do Flathub foi interrompida enquanto o gerenciador de pacotes estava em execução." } else if self.settings.language == "es" {
                             "La preparación de Flathub se interrumpió mientras el gestor de paquetes trabajaba."
                         } else {
                             "Flathub setup was interrupted while the package manager was working."
@@ -1659,7 +1713,9 @@ impl KelowaApp {
             }
             AppEvent::SelfUpdateCheck(Ok(Some(version))) => {
                 self.about_update_status = Some((
-                    if self.settings.language == "es" {
+                    if ui::is_pt_br() {
+                        format!("Atualização disponível: Kelowa {version}")
+                    } else if self.settings.language == "es" {
                         format!("Actualización disponible: Kelowa {version}")
                     } else {
                         format!("Update available: Kelowa {version}")
@@ -1672,7 +1728,9 @@ impl KelowaApp {
             AppEvent::SelfUpdateCheck(Ok(None)) => {
                 self.self_update_available = None;
                 self.about_update_status = Some((
-                    if self.settings.language == "es" {
+                    if ui::is_pt_br() {
+                        "O Kelowa está atualizado."
+                    } else if self.settings.language == "es" {
                         "Kelowa está al día."
                     } else {
                         "Kelowa is up to date."
@@ -1683,7 +1741,9 @@ impl KelowaApp {
             }
             AppEvent::SelfUpdateCheck(Err(error)) => {
                 self.about_update_status = Some((
-                    if self.settings.language == "es" {
+                    if ui::is_pt_br() {
+                        format!("Não foi possível verificar se há atualizações: {error}")
+                    } else if self.settings.language == "es" {
                         format!("No se pudo comprobar: {error}")
                     } else {
                         format!("Could not check for updates: {error}")
@@ -2432,12 +2492,21 @@ impl KelowaApp {
                         .file_name()
                         .map(|part| part.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    let title = if self.settings.language == "es" {
+                    let title = if ui::is_pt_br() {
+                        format!("Instalar {name}?")
+                    } else if self.settings.language == "es" {
                         format!("¿Instalar {name}?")
                     } else {
                         format!("Install {name}?")
                     };
-                    let detail = if self.settings.language == "es" {
+                    let detail = if ui::is_pt_br() {
+                        format!(
+                            "Arquivo local · {} · {}\n{}\nO arquivo original permanecerá na pasta de origem.",
+                            kind.label(),
+                            kelowa_core::util::human_bytes(size),
+                            path.display()
+                        )
+                    } else if self.settings.language == "es" {
                         format!(
                             "Archivo local · {} · {}\n{}\nEl archivo original permanecerá en su carpeta.",
                             kind.label(),
@@ -2455,7 +2524,7 @@ impl KelowaApp {
                     self.ask_confirmation(
                         title,
                         detail,
-                        if self.settings.language == "es" {
+                        if ui::is_pt_br() || self.settings.language == "es" {
                             "Instalar"
                         } else {
                             "Install"
@@ -2466,25 +2535,44 @@ impl KelowaApp {
                     break;
                 }
                 Err(error) => {
-                    let message = if self.settings.language == "es" {
+                    let message = if ui::is_pt_br() || self.settings.language == "es" {
                         match &error {
                             kelowa_core::Error::Unsupported(_) => {
                                 if let Some(kind) =
                                     crate::services::LocalPackageKind::from_path(&path)
                                 {
-                                    format!(
-                                        "No hay un gestor de {} disponible en este sistema.",
-                                        kind.label()
-                                    )
+                                    if ui::is_pt_br() {
+                                        format!(
+                                            "Não há um gerenciador de {} disponível neste sistema.",
+                                            kind.label()
+                                        )
+                                    } else {
+                                        format!(
+                                            "No hay un gestor de {} disponible en este sistema.",
+                                            kind.label()
+                                        )
+                                    }
                                 } else {
-                                    "Formato de paquete local no compatible.".into()
+                                    (if ui::is_pt_br() {
+                                        "Formato de pacote local incompatível."
+                                    } else {
+                                        "Formato de paquete local no compatible."
+                                    })
+                                    .into()
                                 }
                             }
-                            kelowa_core::Error::Verification(_) => {
-                                "El paquete local está vacío o supera el límite de tamaño.".into()
-                            }
+                            kelowa_core::Error::Verification(_) => (if ui::is_pt_br() {
+                                "O pacote local está vazio ou excede o limite de tamanho."
+                            } else {
+                                "El paquete local está vacío o supera el límite de tamaño."
+                            })
+                            .into(),
                             kelowa_core::Error::Io { .. } => {
-                                format!("No se pudo abrir {}.", path.display())
+                                if ui::is_pt_br() {
+                                    format!("Não foi possível abrir {}.", path.display())
+                                } else {
+                                    format!("No se pudo abrir {}.", path.display())
+                                }
                             }
                             _ => error.user_message(),
                         }
@@ -2530,16 +2618,20 @@ impl KelowaApp {
             return;
         }
         self.ask_confirmation(
-            if self.settings.language == "es" { "¿Borrar las descargas?" } else { "Delete downloads?" },
-            if self.settings.language == "es" { "Se borrarán los archivos guardados por Kelowa y sus registros. Las aplicaciones instaladas y los archivos externos se conservarán." } else { "Kelowa's saved files and records will be deleted. Installed applications and external files will stay." },
-            if self.settings.language == "es" { "Borrar" } else { "Delete" },
+            if ui::is_pt_br() { "Excluir downloads?" } else if self.settings.language == "es" { "¿Borrar las descargas?" } else { "Delete downloads?" },
+            if ui::is_pt_br() { "Os arquivos salvos pelo Kelowa e seus registros serão excluídos. Os aplicativos instalados e os arquivos externos serão mantidos." } else if self.settings.language == "es" { "Se borrarán los archivos guardados por Kelowa y sus registros. Las aplicaciones instaladas y los archivos externos se conservarán." } else { "Kelowa's saved files and records will be deleted. Installed applications and external files will stay." },
+            if ui::is_pt_br() { "Excluir" } else if self.settings.language == "es" { "Borrar" } else { "Delete" },
             ConfirmAction::DeleteDownloads, cx,
         );
     }
 
     pub(crate) fn confirm_remove(&mut self, item: InstalledApp, cx: &mut Context<Self>) {
         self.ask_confirmation(
-            format!("Remove {}?", item.name),
+            if ui::is_pt_br() {
+                format!("Remover {}?", item.name)
+            } else {
+                format!("Remove {}?", item.name)
+            },
             format!("{} · {}", item.backend, item.package),
             "Remove",
             ConfirmAction::Remove(Box::new(item)),
@@ -2593,7 +2685,9 @@ impl KelowaApp {
                 ConfirmAction::CloseAfterOperation => {
                     self.close_when_operation_finishes = true;
                     self.push_toast(
-                        if self.settings.language == "es" {
+                        if ui::is_pt_br() {
+                            "O Kelowa será fechado quando a operação terminar.".into()
+                        } else if self.settings.language == "es" {
                             "Kelowa se cerrará cuando termine la operación.".to_string()
                         } else {
                             "Kelowa will close when the operation finishes.".to_string()
@@ -2940,7 +3034,11 @@ impl KelowaApp {
                                 this.services.refresh_state_now();
                                 this.services.refresh_catalog();
                                 this.push_toast(
-                                    "Refreshing catalog and installed packages",
+                                    if ui::is_pt_br() {
+                                        "Atualizando o catálogo e os pacotes instalados"
+                                    } else {
+                                        "Refreshing catalog and installed packages"
+                                    },
                                     true,
                                     cx,
                                 );
@@ -3010,7 +3108,9 @@ impl KelowaApp {
             dialog.action,
             ConfirmAction::Remove(_) | ConfirmAction::CancelOperation
         );
-        let cancel_label = if self.settings.language == "es" {
+        let cancel_label = if ui::is_pt_br() {
+            "Voltar"
+        } else if self.settings.language == "es" {
             "Volver"
         } else {
             "Stay"
@@ -3152,7 +3252,14 @@ impl KelowaApp {
         let percent = operation
             .fraction
             .map(|fraction| format!("{:.0}%", fraction * 100.0))
-            .unwrap_or_else(|| "Preparing…".into());
+            .unwrap_or_else(|| {
+                (if ui::is_pt_br() {
+                    "Preparando…"
+                } else {
+                    "Preparing…"
+                })
+                .into()
+            });
         let mut bar = div()
             .v_flex()
             .flex_shrink_0()
@@ -3223,7 +3330,7 @@ impl KelowaApp {
                                 row.child(
                                     ui::button(
                                         "queued-operations",
-                                        if self.settings.language == "es" {
+                                        if ui::is_pt_br() { format!("{} na fila", count) } else if self.settings.language == "es" {
                                             format!("{} en cola", count)
                                         } else {
                                             format!("{} queued", count)
@@ -3250,7 +3357,7 @@ impl KelowaApp {
                                     this.child(
                                         ui::button(
                                             "keep-kelowa-open",
-                                            if self.settings.language == "es" {
+                                            if ui::is_pt_br() { "Manter aberto" } else if self.settings.language == "es" {
                                                 "Seguir abierto"
                                             } else {
                                                 "Keep open"
@@ -3272,7 +3379,7 @@ impl KelowaApp {
                                     div()
                                         .text_size(px(10.5))
                                         .text_color(color(kelowa_ui::WARNING))
-                                        .child(if spanish {
+                                        .child(if ui::is_pt_br() { "Transação do sistema em andamento" } else if spanish {
                                             "Transacción del sistema en curso"
                                         } else {
                                             "System transaction in progress"
@@ -3283,11 +3390,7 @@ impl KelowaApp {
                                 this.child(
                                     ui::button(
                                         "cancel-operation",
-                                        if self.settings.language == "es" {
-                                            "Cancelar"
-                                        } else {
-                                            "Cancel"
-                                        },
+                                        "Cancel",
                                         ui::ButtonTone::Ghost,
                                     )
                                     .on_click(cx.listener(
@@ -3300,19 +3403,19 @@ impl KelowaApp {
                                                 let spanish =
                                                     this.settings.language == "es";
                                                 this.confirmation = Some(Confirmation {
-                                                    title: if spanish {
+                                                    title: if ui::is_pt_br() { "Transação do sistema em andamento".into() } else if spanish {
                                                         "Transacción del sistema en curso".into()
                                                     } else {
                                                         "System transaction in progress".into()
                                                     },
-                                                    detail: if spanish {
+                                                    detail: if ui::is_pt_br() { "Cancelar agora pode interromper o gerenciador de pacotes no meio da operação. É mais seguro esperar até que ela termine.".into() } else if spanish {
                                                         "Cancelar ahora puede dejar el gestor de paquetes a medias. Lo más seguro es esperar a que termine."
                                                             .into()
                                                     } else {
                                                         "Cancelling now can leave the package manager half-done. Waiting for it to finish is safer."
                                                             .into()
                                                     },
-                                                    action_label: if spanish {
+                                                    action_label: if ui::is_pt_br() { "Cancelar mesmo assim".into() } else if spanish {
                                                         "Cancelar igualmente".into()
                                                     } else {
                                                         "Cancel anyway".into()
@@ -3331,7 +3434,7 @@ impl KelowaApp {
                                 this.child(
                                     ui::button(
                                         "dismiss-operation",
-                                        if self.settings.language == "es" {
+                                        if ui::is_pt_br() { "Fechar" } else if self.settings.language == "es" {
                                             "Cerrar"
                                         } else {
                                             "Dismiss"
@@ -3366,8 +3469,16 @@ impl KelowaApp {
         let Some(entry) = self.selected.clone() else {
             return kelowa_ui::empty_state(
                 IconName::Package,
-                "No application selected",
-                "Choose an application to view details.",
+                if ui::is_pt_br() {
+                    "Nenhum aplicativo selecionado"
+                } else {
+                    "No application selected"
+                },
+                if ui::is_pt_br() {
+                    "Escolha um aplicativo para ver os detalhes."
+                } else {
+                    "Choose an application to view details."
+                },
             )
             .into_any_element();
         };
@@ -3521,17 +3632,27 @@ impl KelowaApp {
                 .filter(|operation| !operation.finished && operation_matches_entry(operation))
             {
                 let downloading = operation.message.to_ascii_lowercase().contains("download");
-                let status = match (self.settings.language == "es", downloading) {
-                    (true, true) => "Descargando",
-                    (true, false) => "Instalando",
-                    (false, true) => "Downloading",
-                    (false, false) => "Installing",
+                let status = if ui::is_pt_br() {
+                    if downloading {
+                        "Baixando"
+                    } else {
+                        "Instalando"
+                    }
+                } else {
+                    match (self.settings.language == "es", downloading) {
+                        (true, true) => "Descargando",
+                        (true, false) => "Instalando",
+                        (false, true) => "Downloading",
+                        (false, false) => "Installing",
+                    }
                 };
                 let progress_label = operation
                     .fraction
                     .map(|value| format!("{status} · {:.0}%", value * 100.))
                     .unwrap_or_else(|| {
-                        if self.settings.language == "es" {
+                        if ui::is_pt_br() {
+                            "Preparando a instalação…".into()
+                        } else if self.settings.language == "es" {
                             "Preparando instalación…".into()
                         } else {
                             "Preparing installation…".into()
@@ -3569,7 +3690,9 @@ impl KelowaApp {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(color(ACCENT))
-                                .child(if self.settings.language == "es" {
+                                .child(if ui::is_pt_br() {
+                                    format!("Na fila · posição {}", position + 1)
+                                } else if self.settings.language == "es" {
                                     format!("En cola · posición {}", position + 1)
                                 } else {
                                     format!("Queued · position {}", position + 1)
@@ -3578,7 +3701,9 @@ impl KelowaApp {
                         .child(
                             ui::button(
                                 "detail-remove-queued",
-                                if self.settings.language == "es" {
+                                if ui::is_pt_br() {
+                                    "Remover"
+                                } else if self.settings.language == "es" {
                                     "Quitar"
                                 } else {
                                     "Remove"
@@ -3600,7 +3725,11 @@ impl KelowaApp {
                         cx.listener(move |this, _, _, cx| {
                             if this.services.install_app(install.clone()).is_none() {
                                 this.push_toast(
-                                    "Installation is unavailable from this source",
+                                    if ui::is_pt_br() {
+                                        "A instalação por esta fonte não está disponível"
+                                    } else {
+                                        "Installation is unavailable from this source"
+                                    },
                                     false,
                                     cx,
                                 );
@@ -3776,7 +3905,14 @@ impl KelowaApp {
                 format!(
                     "{} · {}",
                     entry.backend.label(),
-                    entry.catalog_provider.as_deref().unwrap_or("Catalog")
+                    entry
+                        .catalog_provider
+                        .as_deref()
+                        .unwrap_or(if ui::is_pt_br() {
+                            "Catálogo"
+                        } else {
+                            "Catalog"
+                        })
                 ),
                 color(ACCENT),
                 alpha(ACCENT, 0.12),
@@ -3785,7 +3921,14 @@ impl KelowaApp {
                 let label = format!(
                     "{} · {}",
                     alternative.backend.label(),
-                    alternative.catalog_provider.as_deref().unwrap_or("Catalog")
+                    alternative
+                        .catalog_provider
+                        .as_deref()
+                        .unwrap_or(if ui::is_pt_br() {
+                            "Catálogo"
+                        } else {
+                            "Catalog"
+                        })
                 );
                 sources = sources.child(
                     ui::button(
@@ -3925,7 +4068,14 @@ impl KelowaApp {
                         |section| {
                             section.child(ui::meta_row(
                                 "Distribution",
-                                entry.origin.clone().unwrap_or_else(|| "Unverified".into()),
+                                entry.origin.clone().unwrap_or_else(|| {
+                                    (if ui::is_pt_br() {
+                                        "Não verificada"
+                                    } else {
+                                        "Unverified"
+                                    })
+                                    .into()
+                                }),
                             ))
                         },
                     )
@@ -4109,10 +4259,10 @@ impl Render for KelowaApp {
                                             .child(div().v_flex().flex_1().min_w(px(0.))
                                                 .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color(TEXT))
                                                     .child(format!("Kelowa {} → {}", env!("CARGO_PKG_VERSION"), version)))
-                                                .child(div().text_size(px(11.)).text_color(color(TEXT_MUTED)).child(if self.settings.language == "es" { "Hay una actualización estable disponible." } else { "A stable update is available." })))
-                                            .child(ui::button("install-self-update-banner", if self.settings.language == "es" { "Instalar" } else { "Install" }, ui::ButtonTone::Primary)
+                                                .child(div().text_size(px(11.)).text_color(color(TEXT_MUTED)).child(if ui::is_pt_br() { "Há uma atualização estável disponível." } else if self.settings.language == "es" { "Hay una actualización estable disponible." } else { "A stable update is available." })))
+                                            .child(ui::button("install-self-update-banner", "Install", ui::ButtonTone::Primary)
                                                 .on_click(cx.listener(|this, _, _, cx| { this.self_update_dismissed = true; this.services.update_kelowa(); cx.notify(); })))
-                                            .child(ui::button("dismiss-self-update-banner", if self.settings.language == "es" { "Ahora no" } else { "Later" }, ui::ButtonTone::Secondary)
+                                            .child(ui::button("dismiss-self-update-banner", if ui::is_pt_br() { "Agora não" } else if self.settings.language == "es" { "Ahora no" } else { "Later" }, ui::ButtonTone::Secondary)
                                                 .on_click(cx.listener(|this, _, _, cx| { this.self_update_dismissed = true; cx.notify(); })))
                                     ),
                                 )
@@ -4120,8 +4270,8 @@ impl Render for KelowaApp {
                                     div().h_flex().flex_wrap().items_center().justify_between().gap_3().mx(px(18.)).mb(px(8.)).p(px(12.))
                                         .rounded(px(10.)).bg(color(SURFACE)).border_1().border_color(kelowa_ui::theme::outline())
                                         .child(div().flex_1().min_w(px(0.)).text_size(px(12.)).text_color(color(TEXT))
-                                            .child(if self.settings.language == "es" { "Actualización instalada. Reinicia Kelowa para usarla." } else { "Update installed. Restart Kelowa to use it." }))
-                                        .child(ui::button("restart-kelowa-banner", if self.settings.language == "es" { "Reiniciar" } else { "Restart" }, ui::ButtonTone::Primary)
+                                            .child(if ui::is_pt_br() { "Atualização instalada. Reinicie o Kelowa para usá-la." } else if self.settings.language == "es" { "Actualización instalada. Reinicia Kelowa para usarla." } else { "Update installed. Restart Kelowa to use it." }))
+                                        .child(ui::button("restart-kelowa-banner", if ui::is_pt_br() || self.settings.language == "es" { "Reiniciar" } else { "Restart" }, ui::ButtonTone::Primary)
                                             .on_click(cx.listener(|_, _, _, cx| {
                                                 #[cfg(unix)]
                                                 if let Ok(executable) = std::env::current_exe() {
@@ -4143,17 +4293,17 @@ impl Render for KelowaApp {
                                             .rounded(px(10.)).bg(color(SURFACE)).border_1().border_color(kelowa_ui::theme::outline())
                                             .child(div().v_flex().flex_1().min_w(px(0.))
                                                 .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color(TEXT))
-                                                    .child(if spanish { format!("Instalación interrumpida: {name}") } else { format!("Installation interrupted: {name}") }))
+                                                    .child(if ui::is_pt_br() { format!("Instalação interrompida: {name}") } else if spanish { format!("Instalación interrumpida: {name}") } else { format!("Installation interrupted: {name}") }))
                                                 .child(div().text_size(px(11.)).text_color(color(TEXT_MUTED))
-                                                    .child(if spanish { "Revisa si la app quedó instalada antes de volver a intentarlo." } else { "Check whether the app was installed before trying again." })))
-                                            .child(ui::button("review-interrupted-install", if spanish { "Revisar instaladas" } else { "Review installed apps" }, ui::ButtonTone::Secondary)
+                                                    .child(if ui::is_pt_br() { "Verifique se o aplicativo foi instalado antes de tentar novamente." } else if spanish { "Revisa si la app quedó instalada antes de volver a intentarlo." } else { "Check whether the app was installed before trying again." })))
+                                            .child(ui::button("review-interrupted-install", if ui::is_pt_br() { "Ver instalados" } else if spanish { "Revisar instaladas" } else { "Review installed apps" }, ui::ButtonTone::Secondary)
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.interrupted_install = None;
                                                     this.page = Page::Installed;
                                                     this.services.refresh_state_now();
                                                     cx.notify();
                                                 })))
-                                            .child(ui::button("dismiss-interrupted-install", if spanish { "Cerrar aviso" } else { "Dismiss" }, ui::ButtonTone::Ghost)
+                                            .child(ui::button("dismiss-interrupted-install", if ui::is_pt_br() { "Fechar aviso" } else if spanish { "Cerrar aviso" } else { "Dismiss" }, ui::ButtonTone::Ghost)
                                                 .on_click(cx.listener(|this, _, _, cx| { this.interrupted_install = None; cx.notify(); })))
                                     )
                                 })
@@ -4334,12 +4484,20 @@ impl Render for KelowaApp {
                                 div()
                                     .v_flex()
                                     .gap_1()
-                                    .child(format!("Screenshot {} of {}", index + 1, count))
+                                    .child(if ui::is_pt_br() {
+                                        format!("Captura de tela {} de {}", index + 1, count)
+                                    } else {
+                                        format!("Screenshot {} of {}", index + 1, count)
+                                    })
                                     .child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(color(TEXT_MUTED))
-                                            .child("← → to browse · Esc to close"),
+                                            .child(if ui::is_pt_br() {
+                                                "← → para navegar · Esc para fechar"
+                                            } else {
+                                                "← → to browse · Esc to close"
+                                            }),
                                     ),
                             )
                             .child(
@@ -4437,13 +4595,23 @@ pub(crate) fn format_count(value: u64) -> String {
 fn friendly_license(value: &str) -> String {
     let value = value.trim();
     if value.is_empty() {
-        return "Not listed".into();
+        return (if ui::is_pt_br() {
+            "Não informada"
+        } else {
+            "Not listed"
+        })
+        .into();
     }
     if value
         .to_ascii_lowercase()
         .starts_with("licenseref-proprietary")
     {
-        return "Proprietary".into();
+        return (if ui::is_pt_br() {
+            "Proprietária"
+        } else {
+            "Proprietary"
+        })
+        .into();
     }
     kelowa_core::util::truncate_chars(value.split_once('=').map_or(value, |(label, _)| label), 34)
 }

@@ -217,17 +217,31 @@ fn card_grid(
                         .text_size(px(10.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(kelowa_ui::ACCENT))
-                        .child(if app.settings.language == "es" {
+                        .child(
                             operation
                                 .fraction
-                                .map(|value| format!("Instalando · {:.0}%", value * 100.))
-                                .unwrap_or_else(|| "Preparando instalación…".into())
-                        } else {
-                            operation
-                                .fraction
-                                .map(|value| format!("Installing · {:.0}%", value * 100.))
-                                .unwrap_or_else(|| "Preparing installation…".into())
-                        }),
+                                .map(|value| {
+                                    format!(
+                                        "{} · {:.0}%",
+                                        localized(
+                                            app.settings.language == "es",
+                                            "Installing",
+                                            "Instalando",
+                                            "Instalando"
+                                        ),
+                                        value * 100.
+                                    )
+                                })
+                                .unwrap_or_else(|| {
+                                    localized(
+                                        app.settings.language == "es",
+                                        "Preparing installation…",
+                                        "Preparando instalación…",
+                                        "Preparando instalação…",
+                                    )
+                                    .to_owned()
+                                }),
+                        ),
                 )
                 .child(kelowa_ui::progress_track(operation.fraction));
             Some(if app.settings.animations {
@@ -243,7 +257,9 @@ fn card_grid(
             })
         } else if let Some((position, operation)) = queued {
             let id = operation.id;
-            let label = if app.settings.language == "es" {
+            let label = if ui::is_pt_br() {
+                format!("Na fila · #{}", position + 1)
+            } else if app.settings.language == "es" {
                 format!("En cola · #{}", position + 1)
             } else {
                 format!("Queued · #{}", position + 1)
@@ -593,7 +609,9 @@ fn catalog_status(app: &KelowaApp) -> Option<Div> {
     }
     if let Some(message) = &app.catalog_error {
         return Some(kelowa_ui::notice(
-            if app.settings.language == "es" {
+            if ui::is_pt_br() {
+                format!("Não foi possível atualizar o catálogo do Flathub: {message}")
+            } else if app.settings.language == "es" {
                 format!("No se pudo actualizar el catálogo de Flathub: {message}")
             } else {
                 format!("The Flathub catalog could not be refreshed: {message}")
@@ -826,7 +844,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                 .text_size(px(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color(kelowa_ui::TEXT))
-                                .child(if spanish { "Prepara Flathub para instalar estas apps" } else { "Set up Flathub to install these apps" }),
+                                .child(localized(spanish, "Set up Flathub to install these apps", "Prepara Flathub para instalar estas apps", "Configure o Flathub para instalar estes aplicativos")),
                         )
                         .child(
                             div()
@@ -834,16 +852,8 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                 .line_height(px(17.))
                                 .text_color(color(kelowa_ui::TEXT_MUTED))
                                 .child(if flatpak_unavailable {
-                                    if spanish {
-                                        "Kelowa instalará Flatpak con el gestor de paquetes del sistema y añadirá Flathub para tu usuario. El sistema solicitará autenticación si hace falta."
-                                    } else {
-                                        "Kelowa will install Flatpak with your system package manager and add Flathub for your user. Your system will ask for authentication if needed."
-                                    }
-                                } else if spanish {
-                                    "Flatpak ya está instalado. Kelowa añadirá Flathub para tu usuario; este paso no necesita permisos de administrador."
-                                } else {
-                                    "Flatpak is already installed. Kelowa will add Flathub for your user; this step does not need administrator access."
-                                }),
+                                    localized(spanish, "Kelowa will install Flatpak with your system package manager and add Flathub for your user. Your system will ask for authentication if needed.", "Kelowa instalará Flatpak con el gestor de paquetes del sistema y añadirá Flathub para tu usuario. El sistema solicitará autenticación si hace falta.", "O Kelowa instalará o Flatpak com o gerenciador de pacotes do sistema e adicionará o Flathub para seu usuário. O sistema solicitará autenticação se necessário.")
+                                } else { localized(spanish, "Flatpak is already installed. Kelowa will add Flathub for your user; this step does not need administrator access.", "Flatpak ya está instalado. Kelowa añadirá Flathub para tu usuario; este paso no necesita permisos de administrador.", "O Flatpak já está instalado. O Kelowa adicionará o Flathub para seu usuário. Esta etapa dispensa permissões de administrador.") }),
                         )
                         .when(interrupted_setup.is_some(), |column| {
                             let in_transaction = interrupted_setup == Some(true);
@@ -853,6 +863,9 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                     .line_height(px(17.))
                                     .text_color(color(kelowa_ui::WARNING))
                                     .child(match (spanish, in_transaction, repair) {
+                                        (_, true, Some(command)) if ui::is_pt_br() => format!("A configuração anterior foi interrompida enquanto o gerenciador de pacotes estava em execução. Se algo falhar, execute `{command}` antes de tentar novamente."),
+                                        (_, true, None) if ui::is_pt_br() => "A configuração anterior foi interrompida enquanto o gerenciador de pacotes estava em execução. Verifique o estado do sistema antes de tentar novamente.".to_string(),
+                                        (_, false, _) if ui::is_pt_br() => "A configuração anterior não foi concluída. Você pode tentar novamente.".to_string(),
                                         (true, true, Some(command)) => format!(
                                             "La preparación anterior se interrumpió mientras el gestor de paquetes trabajaba. Si algo falla, ejecuta `{command}` antes de reintentar."
                                         ),
@@ -869,7 +882,7 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 )
                 .child(ui::button(
                     "discover-setup-flathub",
-                    if busy { if spanish { "Preparando…" } else { "Setting up…" } } else if spanish { "Configurar Flathub" } else { "Set up Flathub" },
+                    if busy { localized(spanish, "Setting up…", "Preparando…", "Configurando…") } else { localized(spanish, "Set up Flathub", "Configurar Flathub", "Configurar Flathub") },
                     ButtonTone::Primary,
                 ).on_click(cx.listener(|app, _, _, cx| {
                     app.services.setup_flatpak();
@@ -885,11 +898,13 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     if app.settings.source_enabled(Backend::Flatpak) && !app.featured_apps.is_empty() {
         page = page.child(featured_showcase(app, cx));
     } else if app.flathub_trending_loading && app.settings.source_enabled(Backend::Flatpak) {
-        page = page.child(ui::loading(if app.settings.language == "es" {
-            "Preparando destacadas"
-        } else {
-            "Preparing featured apps"
-        }));
+        page = page.child(ui::loading(localized(
+            app.settings.language == "es",
+            "Preparing featured apps",
+            "Preparando destacadas",
+            "Preparando aplicativos em destaque",
+        )));
+
         page = page.child(ui::loading_cards(app.settings.animations));
     }
 
@@ -935,20 +950,22 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     {
         page = page.child(carousel_section(
             app,
-            if app.settings.language == "es" {
-                "Tendencias en Flathub"
-            } else {
-                "Trending on Flathub"
-            },
+            localized(
+                app.settings.language == "es",
+                "Trending on Flathub",
+                "Tendencias en Flathub",
+                "Em alta no Flathub",
+            ),
             DiscoverCarousel::Trending,
             cx,
         ));
         if app.flathub_trending_loading && app.flathub_trending.is_empty() {
-            page = page.child(ui::loading(if app.settings.language == "es" {
-                "Consultando tendencias de Flathub"
-            } else {
-                "Loading Flathub trends"
-            }));
+            page = page.child(ui::loading(localized(
+                app.settings.language == "es",
+                "Loading Flathub trends",
+                "Consultando tendencias de Flathub",
+                "Carregando tendências do Flathub",
+            )));
         } else if !app.flathub_trending.is_empty() {
             let featured_ids: std::collections::HashSet<_> = app
                 .featured_apps
@@ -1031,21 +1048,19 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
 
         if app.appimage_catalog_partial {
             page = page.child(kelowa_ui::notice(
-                if app.settings.language == "es" {
-                    "El catálogo AppImage incluye resultados almacenados o parciales. Actualiza la fuente para reintentar."
-                } else {
-                    "The AppImage catalog includes cached or partial results. Refresh the source to retry."
-                },
+                localized(app.settings.language == "es", "The AppImage catalog includes cached or partial results. Refresh the source to retry.", "El catálogo AppImage incluye resultados almacenados o parciales. Actualiza la fuente para reintentar.", "O catálogo AppImage inclui resultados em cache ou parciais. Atualize a fonte para tentar novamente."),
+
                 kelowa_ui::Tone::Neutral,
             ));
         }
 
         if app.appimage_catalog_loading && popular.is_empty() {
-            page = page.child(ui::loading(if app.settings.language == "es" {
-                "Cargando catálogo AppImage"
-            } else {
-                "Loading AppImage catalog"
-            }));
+            page = page.child(ui::loading(localized(
+                app.settings.language == "es",
+                "Loading AppImage catalog",
+                "Cargando catálogo AppImage",
+                "Carregando catálogo AppImage",
+            )));
         } else if !popular.is_empty() {
             page = page.child(carousel_section(
                 app,
@@ -1062,7 +1077,9 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             ));
         } else if let Some(error) = &app.appimage_catalog_error {
             page = page.child(kelowa_ui::notice(
-                if app.settings.language == "es" {
+                if ui::is_pt_br() {
+                    format!("Catálogo AppImage indisponível: {error}")
+                } else if app.settings.language == "es" {
                     format!("Catálogo AppImage no disponible: {error}")
                 } else {
                     format!("AppImage catalog unavailable: {error}")
@@ -1074,11 +1091,12 @@ fn discover(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         if !recent.is_empty() {
             page = page.child(carousel_section(
                 app,
-                if app.settings.language == "es" {
-                    "AppImages actualizadas recientemente"
-                } else {
-                    "Recently updated AppImages"
-                },
+                localized(
+                    app.settings.language == "es",
+                    "Recently updated AppImages",
+                    "AppImages actualizadas recientemente",
+                    "AppImages atualizados recentemente",
+                ),
                 DiscoverCarousel::AppImageRecent,
                 cx,
             ));
@@ -1604,7 +1622,81 @@ fn featured_showcase(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEle
         .into_any_element()
 }
 
+fn localized(spanish: bool, en: &'static str, es: &'static str, pt: &'static str) -> &'static str {
+    if ui::is_pt_br() {
+        pt
+    } else if spanish {
+        es
+    } else {
+        en
+    }
+}
+
+fn portuguese_category(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "Utility" => "Utilitários",
+        "Game" => "Jogos",
+        "Network" => "Internet",
+        "AudioVideo" => "Áudio e vídeo",
+        "Music" => "Música",
+        "Player" => "Reprodutores",
+        "Recorder" => "Gravação",
+        "Video" => "Vídeo",
+        "Midi" => "MIDI",
+        "Audio" => "Áudio",
+        "Math" => "Matemática",
+        "Astronomy" => "Astronomia",
+        "Physics" => "Física",
+        "Database" => "Bancos de dados",
+        "Debugger" => "Depuração",
+        "RevisionControl" => "Controle de versão",
+        "Building" => "Ferramentas de compilação",
+        "WordProcessor" => "Processadores de texto",
+        "Spreadsheet" => "Planilhas",
+        "Presentation" => "Apresentações",
+        "ProjectManagement" => "Gerenciamento de projetos",
+        "Publishing" => "Publicação",
+        "Office" => "Escritório",
+        "Development" => "Desenvolvimento",
+        "Graphics" => "Gráficos",
+        "Education" => "Educação",
+        "Science" => "Ciência",
+        "System" => "Sistema",
+        "Other" => "Outros",
+        "ActionGame" => "Ação",
+        "ArcadeGame" => "Arcade",
+        "StrategyGame" => "Estratégia",
+        "Calculator" => "Calculadoras",
+        "Archiving" => "Compactação e arquivos",
+        "Compression" => "Compactação",
+        "TextEditor" => "Editores de texto",
+        "IDE" => "Ambientes de desenvolvimento",
+        "InstantMessaging" => "Mensagens instantâneas",
+        "Emulator" => "Emuladores",
+        "LogicGame" => "Quebra-cabeças",
+        "Simulation" => "Simulação",
+        "BoardGame" => "Jogos de tabuleiro",
+        "AdventureGame" => "Aventura",
+        "RolePlaying" => "RPG",
+        "CardGame" => "Jogos de cartas",
+        "WebBrowser" => "Navegadores",
+        "Email" => "E-mail",
+        "News" => "Notícias",
+        "Telephony" => "Telefonia",
+        "IRCClient" => "Clientes IRC",
+        "AudioVideoEditing" => "Edição de áudio e vídeo",
+        "Accessories" => "Acessórios",
+        "Settings" => "Configurações",
+        "Finance" => "Finanças",
+        "Security" => "Segurança",
+        _ => return None,
+    })
+}
+
 fn localize_featured_category(category: &str, spanish: bool) -> String {
+    if ui::is_pt_br() {
+        return portuguese_category(category).unwrap_or(category).to_owned();
+    }
     if !spanish {
         return category.to_string();
     }
@@ -1680,7 +1772,9 @@ fn discover_collection_view(
         .min_w(px(0.))
         .child(ui::section(
             collection.title,
-            Some(if app.settings.language == "es" {
+            Some(if ui::is_pt_br() {
+                format!("{total} aplicativos")
+            } else if app.settings.language == "es" {
                 format!("{total} aplicaciones")
             } else {
                 format!("{total} applications")
@@ -1787,7 +1881,11 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
 
     page = page.child(ui::section(
         format!("Flatpak · {query}"),
-        Some(format!("{} applications", app.search_results.len())),
+        Some(if ui::is_pt_br() {
+            format!("{} aplicativos", app.search_results.len())
+        } else {
+            format!("{} applications", app.search_results.len())
+        }),
         None,
     ));
     if let Some(error) = &app.search_local_error {
@@ -1828,7 +1926,11 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .collect();
         page = page.child(ui::section(
             "AppImage · AppImage Vault / PkgForge",
-            Some(format!("{} applications", entries.len())),
+            Some(if ui::is_pt_br() {
+                format!("{} aplicativos", entries.len())
+            } else {
+                format!("{} applications", entries.len())
+            }),
             None,
         ));
         if app.appimage_catalog_loading {
@@ -1841,7 +1943,11 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     if app.settings.source_enabled(Backend::GitHub) {
         page = page.child(ui::section(
             "GitHub projects",
-            Some(format!("{} repositories", app.search_github_results.len())),
+            Some(if ui::is_pt_br() {
+                format!("{} repositórios", app.search_github_results.len())
+            } else {
+                format!("{} repositories", app.search_github_results.len())
+            }),
             None,
         ));
         if let Some(error) = &app.search_github_error {
@@ -1929,12 +2035,24 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 .on_click(cx.listener(move |app, _, _, cx| {
                     let item = entry_for_install.clone();
                     let detail = if item.backend == Backend::Pacman {
-                        "Pacman will perform a full system upgrade as part of installation."
+                        if ui::is_pt_br() {
+                            "O Pacman atualizará todo o sistema durante a instalação."
+                        } else {
+                            "Pacman will perform a full system upgrade as part of installation."
+                        }
                     } else {
-                        "The package manager may install dependencies."
+                        if ui::is_pt_br() {
+                            "O gerenciador de pacotes poderá instalar dependências."
+                        } else {
+                            "The package manager may install dependencies."
+                        }
                     };
                     app.ask_confirmation(
-                        format!("Install {}?", item.name),
+                        if ui::is_pt_br() {
+                            format!("Instalar {}?", item.name)
+                        } else {
+                            format!("Install {}?", item.name)
+                        },
                         format!("{} · {}. {detail}", item.backend, item.package),
                         "Install",
                         ConfirmAction::Install(Box::new(item)),
@@ -2002,7 +2120,14 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         .child(
             ui::button("aur-search", "Search AUR", ButtonTone::Secondary).on_click(cx.listener(
                 |app, _, _, cx| {
-                    app.aur_status = Some("Searching AUR…".into());
+                    app.aur_status = Some(
+                        (if ui::is_pt_br() {
+                            "Buscando no AUR…"
+                        } else {
+                            "Searching AUR…"
+                        })
+                        .into(),
+                    );
                     app.services
                         .aur_search(app.search_query.clone(), app.search_generation);
                     cx.notify();
@@ -2024,11 +2149,19 @@ fn explore(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 .child(format!("{} · {}", package.name, package.version))
                 .child(package.description.clone())
                 .child(ui::meta_row(
-                    "Maintainer",
-                    package
-                        .maintainer
-                        .clone()
-                        .unwrap_or_else(|| "Orphaned".into()),
+                    if ui::is_pt_br() {
+                        "Mantenedor"
+                    } else {
+                        "Maintainer"
+                    },
+                    package.maintainer.clone().unwrap_or_else(|| {
+                        (if ui::is_pt_br() {
+                            "Sem mantenedor"
+                        } else {
+                            "Orphaned"
+                        })
+                        .into()
+                    }),
                 ))
                 .child(
                     ui::button(
@@ -2054,6 +2187,9 @@ fn category_group(id: &str) -> &'static str {
 }
 
 fn category_group_label(group: &str, es: bool) -> &'static str {
+    if ui::is_pt_br() {
+        return portuguese_category(group).unwrap_or("Outros");
+    }
     match (group, es) {
         ("Utility", true) => "Utilidades",
         ("Utility", false) => "Utilities",
@@ -2137,6 +2273,9 @@ fn category_display(id: &str, es: bool) -> String {
 }
 
 fn known_category_translation(id: &str, es: bool) -> Option<&'static str> {
+    if ui::is_pt_br() {
+        return portuguese_category(id);
+    }
     Some(match (id, es) {
         ("Utility", true) => "Utilidades",
         ("Utility", false) => "Utilities",
@@ -2317,11 +2456,15 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         {
             ui::tr("Loading AppImage catalog")
         } else if app.category_subcategory.is_some() || !query.is_empty() {
-            if spanish {
+            if ui::is_pt_br() {
+                format!("{visible_count} de {category_total} aplicativos")
+            } else if spanish {
                 format!("{visible_count} de {category_total} aplicaciones")
             } else {
                 format!("{visible_count} of {category_total} applications")
             }
+        } else if ui::is_pt_br() {
+            format!("{category_total} aplicativos")
         } else if spanish {
             format!("{category_total} aplicaciones")
         } else {
@@ -2640,7 +2783,9 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let category_catalog_count = total_identities.len();
     let category_count_caption =
         if app.category_source != CatalogSourceFilter::Flatpak && app.appimage_catalog_loading {
-            if spanish {
+            if ui::is_pt_br() {
+                "Carregando catálogo AppImage…".to_owned()
+            } else if spanish {
                 "Cargando catálogo AppImage…".to_owned()
             } else {
                 "Loading AppImage catalog…".to_owned()
@@ -2648,30 +2793,21 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         } else if app.category_source == CatalogSourceFilter::All
             && app.appimage_catalog_error.is_some()
         {
-            if spanish {
+            if ui::is_pt_br() {
+                format!("{category_catalog_count} aplicativos · AppImage indisponível")
+            } else if spanish {
                 format!("{category_catalog_count} aplicaciones · AppImage no disponible")
             } else {
                 format!("{category_catalog_count} apps · AppImage unavailable")
             }
-        } else if app.category_source == CatalogSourceFilter::All
-            && !app.appimage_catalog.is_empty()
-            && app.settings.source_enabled(Backend::AppImage)
-        {
-            if spanish {
+        } else {
+            if ui::is_pt_br() {
+                format!("{category_catalog_count} aplicativos disponíveis")
+            } else if spanish {
                 format!("{category_catalog_count} aplicaciones disponibles")
             } else {
                 format!("{category_catalog_count} applications available")
             }
-        } else {
-            format!(
-                "{} {}",
-                category_catalog_count,
-                if spanish {
-                    "aplicaciones disponibles"
-                } else {
-                    "applications available"
-                }
-            )
         };
     page = page.child(
         div()
@@ -2927,11 +3063,12 @@ fn categories(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                                 .text_color(color(kelowa_ui::TEXT_MUTED))
                                 .child(format!(
                                     "{count} {}",
-                                    if spanish {
-                                        "aplicaciones"
-                                    } else {
-                                        "applications"
-                                    }
+                                    localized(
+                                        spanish,
+                                        "applications",
+                                        "aplicaciones",
+                                        "aplicativos"
+                                    )
                                 )),
                         ),
                 )
@@ -3118,7 +3255,11 @@ fn github(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     } else if app.github_repo.is_none() && !app.github_results.is_empty() {
         page = page.child(ui::section(
             "Projects",
-            Some(format!("{} results", app.github_results.len())),
+            Some(if ui::is_pt_br() {
+                format!("{} resultados", app.github_results.len())
+            } else {
+                format!("{} results", app.github_results.len())
+            }),
             None,
         ));
         let mut rows = div().v_flex().gap_2().w_full();
@@ -3401,9 +3542,11 @@ fn github_project_header(
             actions = actions.child(
                 ui::button("github-update-installed", "Update", ButtonTone::Primary).on_click(
                     cx.listener(move |app, _, _, cx| {
+                        let version_label = if ui::is_pt_br() { "Versão" } else { "Version" };
+                        let package_label = if ui::is_pt_br() { "Pacote" } else { "Package" };
                         app.ask_confirmation(
-                            format!("Update {}?", repo.rsplit('/').next().unwrap_or(&repo)),
-                            format!("GitHub: {repo}\nVersion: {current_version} → {}\nPackage: {asset_name}", selected_release.tag),
+                            if ui::is_pt_br() { format!("Atualizar {}?", repo.rsplit('/').next().unwrap_or(&repo)) } else { format!("Update {}?", repo.rsplit('/').next().unwrap_or(&repo)) },
+                            format!("GitHub: {repo}\n{version_label}: {current_version} → {}\n{package_label}: {asset_name}", selected_release.tag),
                             "Update",
                             ConfirmAction::ReleaseAsset {
                                 repo: repo.clone(),
@@ -3475,10 +3618,16 @@ fn github_project_header(
         actions = actions.child(
             ui::button("github-auto-install", "Install", ButtonTone::Primary).on_click(
                 cx.listener(move |app, _, _, cx| {
+                    let version_label = if ui::is_pt_br() { "Versão" } else { "Version" };
+                    let package_label = if ui::is_pt_br() { "Pacote" } else { "Package" };
                     app.ask_confirmation(
-                        format!("Install {name}?"),
+                        if ui::is_pt_br() {
+                            format!("Instalar {name}?")
+                        } else {
+                            format!("Install {name}?")
+                        },
                         format!(
-                            "GitHub: {}\nVersion: {}\nPackage: {}",
+                            "GitHub: {}\n{version_label}: {}\n{package_label}: {}",
                             repo, selected_release.tag, name
                         ),
                         "Install",
@@ -3757,11 +3906,16 @@ fn release_card(
         let installable = app.services.can_install_asset(kind)
             && !asset.incompatible_architecture(std::env::consts::ARCH);
         let recommended = preferred_asset_name.as_deref() == Some(asset.name.as_str());
+        let version_label = if ui::is_pt_br() { "Versão" } else { "Version" };
         let provenance = format!(
-            "GitHub: {}\nVersion: {}\nSHA-256: {}",
+            "GitHub: {}\n{version_label}: {}\nSHA-256: {}",
             repo,
             release.tag,
-            asset.sha256.as_deref().unwrap_or("Not published")
+            asset.sha256.as_deref().unwrap_or(if ui::is_pt_br() {
+                "Não publicado"
+            } else {
+                "Not published"
+            })
         );
         let asset_name = asset.name.clone();
         let repo_for_install = repo.clone();
@@ -3884,7 +4038,7 @@ fn release_card(
                     let name = asset_name.clone();
                     let action = if installable { "Install" } else { "Download" };
                     app.ask_confirmation(
-                        format!("{action} {name}?"),
+                        format!("{} {name}?", ui::tr(action)),
                         provenance.clone(),
                         action,
                         ConfirmAction::ReleaseAsset {
@@ -3954,9 +4108,9 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 let background = if light { 0xF7F7F9 } else { 0x101114 };
                 let surface = if light { 0xE4E5EA } else { 0x24262C };
                 let label = match choice {
-                    ThemeChoice::System => "System",
-                    ThemeChoice::Dark => "Dark",
-                    ThemeChoice::Light => "Light",
+                    ThemeChoice::System => ui::tr("System"),
+                    ThemeChoice::Dark => ui::tr("Dark"),
+                    ThemeChoice::Light => ui::tr("Light"),
                 };
                 div()
                     .id(format!("theme-{}", choice.id()))
@@ -4074,7 +4228,11 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             "Pick any color. It is saved as a hex value.",
             ColorSelect::new(&app.accent_picker)
                 .w(px(176.))
-                .accessibility_label("Custom accent color"),
+                .accessibility_label(if ui::is_pt_br() {
+                    "Cor de destaque personalizada"
+                } else {
+                    "Custom accent color"
+                }),
         ));
         appearance = appearance.child(ui::divider());
         appearance = appearance.child(ui::setting_row(
@@ -4146,7 +4304,11 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         let slider = div().h_flex().gap_2().child(format!("{opacity}%")).child(
             gpui_kit::component::slider::Slider::new(&app.opacity_slider)
                 .w(px(104.))
-                .accessibility_label("Window opacity"),
+                .accessibility_label(if ui::is_pt_br() {
+                    "Opacidade da janela"
+                } else {
+                    "Window opacity"
+                }),
         );
         appearance = appearance.child(ui::divider()).child(ui::setting_row(
             "Window opacity",
@@ -4182,45 +4344,85 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         ui::panel().p(px(16.)).child(ui::setting_row(
             "Language",
             "Change the interface language immediately.",
-            div()
-                .h_flex()
-                .gap_1()
-                .child(ui::segment(
-                    "language-en",
-                    "English",
-                    app.settings.language == "en",
-                    cx.listener(|app, _, window, cx| {
-                        app.settings.language = "en".into();
-                        app.persist(window, cx);
-                        app.search_input.update(cx, |input, cx| {
-                            input.set_placeholder("Search apps, packages and GitHub", window, cx)
-                        });
-                        app.category_search.update(cx, |input, cx| {
-                            input.set_placeholder("Search categories...", window, cx)
-                        });
-                        app.category_app_search.update(cx, |input, cx| {
-                            input.set_placeholder("Search applications...", window, cx)
-                        });
-                    }),
-                ))
-                .child(ui::segment(
-                    "language-es",
-                    "Español",
-                    app.settings.language == "es",
-                    cx.listener(|app, _, window, cx| {
-                        app.settings.language = "es".into();
-                        app.persist(window, cx);
-                        app.search_input.update(cx, |input, cx| {
-                            input.set_placeholder("Buscar apps, paquetes y GitHub", window, cx)
-                        });
-                        app.category_search.update(cx, |input, cx| {
-                            input.set_placeholder("Buscar categorías...", window, cx)
-                        });
-                        app.category_app_search.update(cx, |input, cx| {
-                            input.set_placeholder("Buscar aplicaciones...", window, cx)
-                        });
-                    }),
-                )),
+            div().h_flex().flex_wrap().gap_1().children(
+                [
+                    (
+                        "en",
+                        "English",
+                        [
+                            "Search apps, packages and GitHub",
+                            "Search categories...",
+                            "Search applications...",
+                            "Search GitHub projects, e.g. zed-industries/zed",
+                            "Search installed apps",
+                            "Search activity…",
+                            "Search files…",
+                            "Search updates…",
+                            "Search this collection...",
+                        ],
+                    ),
+                    (
+                        "es",
+                        "Español",
+                        [
+                            "Buscar apps, paquetes y GitHub",
+                            "Buscar categorías...",
+                            "Buscar aplicaciones...",
+                            "Buscar proyectos en GitHub, p. ej. zed-industries/zed",
+                            "Buscar aplicaciones instaladas",
+                            "Buscar actividad…",
+                            "Buscar archivos…",
+                            "Buscar actualizaciones…",
+                            "Buscar en la colección...",
+                        ],
+                    ),
+                    (
+                        "pt-BR",
+                        "Português (Brasil)",
+                        [
+                            "Buscar apps, pacotes e projetos no GitHub",
+                            "Buscar categorias...",
+                            "Buscar aplicativos...",
+                            "Buscar projetos no GitHub, ex.: zed-industries/zed",
+                            "Buscar aplicativos instalados",
+                            "Buscar atividades…",
+                            "Buscar arquivos…",
+                            "Buscar atualizações…",
+                            "Buscar nesta coleção...",
+                        ],
+                    ),
+                ]
+                .into_iter()
+                .map(|(language, label, placeholders)| {
+                    ui::segment(
+                        format!("language-{language}"),
+                        label,
+                        app.settings.language == language,
+                        cx.listener(move |app, _, window, cx| {
+                            app.settings.language = language.into();
+                            app.persist(window, cx);
+                            for (field, placeholder) in [
+                                &app.search_input,
+                                &app.category_search,
+                                &app.category_app_search,
+                                &app.github_query,
+                                &app.installed_search,
+                                &app.downloads_search,
+                                &app.downloads_files_search,
+                                &app.updates_search,
+                                &app.discover_collection_search,
+                            ]
+                            .into_iter()
+                            .zip(placeholders)
+                            {
+                                field.update(cx, |input, cx| {
+                                    input.set_placeholder(placeholder, window, cx)
+                                });
+                            }
+                        }),
+                    )
+                }),
+            ),
         )),
     );
 
@@ -4346,7 +4548,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                     .text_color(color(kelowa_ui::TEXT_MUTED))
                     .child(format!(
                         "{} {}",
-                        if spanish { "Versión" } else { "Version" },
+                        localized(spanish, "Version", "Versión", "Versão"),
                         env!("CARGO_PKG_VERSION")
                     )),
             ),
@@ -4357,16 +4559,17 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .p(px(18.))
             .gap_3()
             .child(ui::meta_row(
-                if spanish {
-                    "Desarrollador"
-                } else {
-                    "Developer"
-                },
+                localized(spanish, "Developer", "Desarrollador", "Desenvolvedor"),
                 "Antwny",
             ))
             .child(ui::meta_row(
-                if spanish { "Licencia" } else { "License" },
-                "GNU GPL v3.0 o posterior",
+                localized(spanish, "License", "Licencia", "Licença"),
+                localized(
+                    spanish,
+                    "GNU GPL v3.0 or later",
+                    "GNU GPL v3.0 o posterior",
+                    "GNU GPL v3.0 ou posterior",
+                ),
             )),
     );
     page = page.child(
@@ -4378,35 +4581,24 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                 div()
                     .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(if spanish {
-                        "Actualizaciones"
-                    } else {
-                        "Software updates"
-                    }),
+                    .child(localized(spanish, "Software updates", "Actualizaciones", "Atualizações")),
             )
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(color(kelowa_ui::TEXT_MUTED))
-                    .child(if spanish {
-                        "Descarga la última versión estable de GitHub y verifica su SHA-256 antes de reemplazar Kelowa."
-                    } else {
-                        "Download the latest stable GitHub release and verify its SHA-256 before replacing Kelowa."
-                    }),
+                    .child(localized(spanish, "Download the latest stable GitHub release and verify its SHA-256 before replacing Kelowa.", "Descarga la última versión estable de GitHub y verifica su SHA-256 antes de reemplazar Kelowa.", "Baixe a versão estável mais recente do GitHub e verifique o SHA-256 antes de substituir o Kelowa.")),
             )
             .child(div().h_flex().flex_wrap().items_center().gap_3().child(
                 ui::button(
                     "about-update-kelowa",
-                    if spanish {
-                        "Buscar actualizaciones"
-                    } else {
-                        "Check for updates"
-                    },
+                    localized(spanish, "Check for updates", "Buscar actualizaciones", "Buscar atualizações"),
+
                     ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.about_update_status = Some((
-                        if app.settings.language == "es" {
+                        if ui::is_pt_br() { "Buscando a versão estável mais recente…".into() } else if app.settings.language == "es" {
                             "Buscando la última versión estable…".into()
                         } else {
                             "Checking for the latest stable version…".into()
@@ -4420,7 +4612,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .when_some(app.self_update_available.as_ref(), |panel, version| panel.child(
                 ui::button(
                     "about-install-kelowa-update",
-                    if spanish { format!("Instalar v{version}") } else { format!("Install v{version}") },
+                    if spanish || ui::is_pt_br() { format!("Instalar v{version}") } else { format!("Install v{version}") },
                     ButtonTone::Primary,
                 ).on_click(cx.listener(|app, _, _, cx| {
                     app.self_update_dismissed = true;
@@ -4452,7 +4644,7 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             }))
             .when(app.restart_update_ready, |panel| panel.child(ui::button(
                 "restart-kelowa-update",
-                if spanish { "Reiniciar Kelowa" } else { "Restart Kelowa" },
+                localized(spanish, "Restart Kelowa", "Reiniciar Kelowa", "Reiniciar Kelowa"),
                 ButtonTone::Primary,
             ).on_click(cx.listener(|_, _, _, cx| {
                 #[cfg(unix)]
@@ -4497,11 +4689,12 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
             .child(
                 ui::button(
                     "about-paypal",
-                    if spanish {
-                        "Donar con PayPal"
-                    } else {
-                        "Donate with PayPal"
-                    },
+                    localized(
+                        spanish,
+                        "Donate with PayPal",
+                        "Donar con PayPal",
+                        "Doar pelo PayPal",
+                    ),
                     ButtonTone::Primary,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -4521,7 +4714,14 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
 
 #[cfg(test)]
 mod featured_category_tests {
-    use super::localize_featured_category;
+    use super::{localize_featured_category, portuguese_category};
+
+    #[test]
+    fn brazilian_portuguese_category_labels() {
+        assert_eq!(portuguese_category("Settings"), Some("Configurações"));
+        assert_eq!(portuguese_category("AudioVideo"), Some("Áudio e vídeo"));
+        assert_eq!(portuguese_category("UnknownCategory"), None);
+    }
 
     #[test]
     fn appstream_categories_have_spanish_labels() {

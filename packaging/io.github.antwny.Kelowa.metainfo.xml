@@ -2,7 +2,9 @@
 <component type="desktop-application">
   <id>io.github.antwny.Kelowa</id>
   <name>Kelowa Store</name>
+  <name xml:lang="pt_BR">Loja Kelowa</name>
   <summary>Discover and manage desktop applications</summary>
+  <summary xml:lang="pt_BR">Descubra e gerencie aplicativos</summary>
   <url type="homepage">https://github.com/antwny/kelowa</url>
   <url type="bugtracker">https://github.com/antwny/kelowa/issues</url>
   <developer id="io.github.antwny"><name>antwny</name></developer>

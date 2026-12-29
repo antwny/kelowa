@@ -4,12 +4,24 @@
 //! needs: application cards, list rows, switches and section headers.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
-static SPANISH: AtomicBool = AtomicBool::new(false);
+const EN: u8 = 0;
+const ES: u8 = 1;
+const PT_BR: u8 = 2;
+static LANGUAGE: AtomicU8 = AtomicU8::new(EN);
 
 pub fn set_language(language: &str) {
-    SPANISH.store(language == "es", Ordering::Relaxed);
+    let id = match language {
+        "pt-BR" => PT_BR,
+        "es" => ES,
+        _ => EN,
+    };
+    LANGUAGE.store(id, Ordering::Relaxed);
+}
+
+pub fn is_pt_br() -> bool {
+    LANGUAGE.load(Ordering::Relaxed) == PT_BR
 }
 
 pub fn installed_version(version: &str) -> String {
@@ -23,8 +35,10 @@ pub fn installed_version(version: &str) -> String {
 }
 
 pub fn tr(text: &str) -> String {
-    if !SPANISH.load(Ordering::Relaxed) {
-        return text.to_string();
+    match LANGUAGE.load(Ordering::Relaxed) {
+        PT_BR => return crate::pt_br::tr(text),
+        ES => {}
+        _ => return text.to_string(),
     }
     match text {
         "Discover" => "Descubrir", "Categories" => "Categorías", "Installed" => "Instaladas",
@@ -618,7 +632,7 @@ pub fn app_card(
                     .text_center()
                     .text_size(px(10.5))
                     .text_color(color(TEXT_MUTED))
-                    .child(kelowa_catalog::flathub::category_label(category)),
+                    .child(tr(&kelowa_catalog::flathub::category_label(category))),
             )
         })
         .when_some(action, |card, action| card.child(action))

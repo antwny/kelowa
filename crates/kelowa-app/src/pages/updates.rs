@@ -1,8 +1,14 @@
 use super::*;
 use kelowa_core::model::Update;
 
-fn tr<'a>(spanish: bool, es: &'a str, en: &'a str) -> &'a str {
-    if spanish { es } else { en }
+fn tr<'a>(spanish: bool, es: &'a str, en: &'a str, pt: &'a str) -> &'a str {
+    if crate::ui::is_pt_br() {
+        pt
+    } else if spanish {
+        es
+    } else {
+        en
+    }
 }
 
 fn is_direct(update: &Update) -> bool {
@@ -33,12 +39,13 @@ fn source_name(update: &Update, spanish: bool) -> &'static str {
         Backend::GitHub => "AppImage · GitHub Releases",
         Backend::AppImage => "AppImage",
         source if source.needs_privilege() => {
-            if spanish {
+            if spanish || crate::ui::is_pt_br() {
                 "Sistema"
             } else {
                 "System"
             }
         }
+        _ if crate::ui::is_pt_br() => "Outro",
         _ => "Other",
     }
 }
@@ -47,8 +54,13 @@ fn format_name(update: &Update, spanish: bool) -> &'static str {
     match update.backend {
         Backend::Flatpak => "Flatpak",
         Backend::GitHub | Backend::AppImage => "AppImage",
-        source if source.needs_privilege() => tr(spanish, "Paquete del sistema", "System package"),
-        _ => tr(spanish, "Otro", "Other"),
+        source if source.needs_privilege() => tr(
+            spanish,
+            "Paquete del sistema",
+            "System package",
+            "Pacote do sistema",
+        ),
+        _ => tr(spanish, "Otro", "Other", "Outro"),
     }
 }
 
@@ -162,7 +174,12 @@ fn row(app: &KelowaApp, update: &Update, spanish: bool, cx: &mut Context<KelowaA
                             17.,
                         )
                         .size(px(26.))
-                        .aria_label(tr(spanish, "Seleccionar actualización", "Select update"))
+                        .aria_label(tr(
+                            spanish,
+                            "Seleccionar actualización",
+                            "Select update",
+                            "Selecionar atualização",
+                        ))
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if !app.updates_selected.remove(&key) {
                                 app.updates_selected.insert(key.clone());
@@ -250,7 +267,12 @@ fn row(app: &KelowaApp, update: &Update, spanish: bool, cx: &mut Context<KelowaA
                                 div()
                                     .text_size(px(11.))
                                     .text_color(color(kelowa_ui::TEXT_MUTED))
-                                    .child(tr(spanish, "Actualizando…", "Updating…")),
+                                    .child(tr(
+                                        spanish,
+                                        "Actualizando…",
+                                        "Updating…",
+                                        "Atualizando…",
+                                    )),
                             )
                             .child(kelowa_ui::progress_track(op.fraction)),
                     )
@@ -260,14 +282,14 @@ fn row(app: &KelowaApp, update: &Update, spanish: bool, cx: &mut Context<KelowaA
                         div()
                             .text_size(px(11.))
                             .text_color(color(kelowa_ui::TEXT_MUTED))
-                            .child(tr(spanish, "Pendiente", "Queued")),
+                            .child(tr(spanish, "Pendiente", "Queued", "Na fila")),
                     )
                 })
                 .when(running.is_some() || queued, |line| {
                     line.child(
                         ui::button(
                             format!("view-update-progress-{}", update.key),
-                            tr(spanish, "Ver progreso", "View progress"),
+                            tr(spanish, "Ver progreso", "View progress", "Ver progresso"),
                             ButtonTone::Ghost,
                         )
                         .on_click(cx.listener(|app, _, _, cx| app.set_page(Page::Downloads, cx))),
@@ -278,7 +300,7 @@ fn row(app: &KelowaApp, update: &Update, spanish: bool, cx: &mut Context<KelowaA
                     line.child(
                         ui::button(
                             format!("update-{}", update.key),
-                            tr(spanish, "Actualizar", "Update"),
+                            tr(spanish, "Actualizar", "Update", "Atualizar"),
                             ButtonTone::Secondary,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
@@ -294,7 +316,12 @@ fn row(app: &KelowaApp, update: &Update, spanish: bool, cx: &mut Context<KelowaA
                         line.child(
                             ui::button(
                                 format!("review-update-{}", update.key),
-                                tr(spanish, "Revisar publicación", "Review release"),
+                                tr(
+                                    spanish,
+                                    "Revisar publicación",
+                                    "Review release",
+                                    "Revisar lançamento",
+                                ),
                                 ButtonTone::Secondary,
                             )
                             .on_click(
@@ -314,7 +341,7 @@ fn row(app: &KelowaApp, update: &Update, spanish: bool, cx: &mut Context<KelowaA
                             IconName::ChevronDown
                         },
                     )
-                    .aria_label(tr(spanish, "Detalles", "Details"))
+                    .aria_label(tr(spanish, "Detalles", "Details", "Detalhes"))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.updates_expanded = if app.updates_expanded.as_deref() == Some(&key) {
                             None
@@ -335,48 +362,71 @@ fn row(app: &KelowaApp, update: &Update, spanish: bool, cx: &mut Context<KelowaA
             .border_color(kelowa_ui::theme::outline());
         if let Some(size) = update.size {
             details = details.child(detail_field(
-                tr(spanish, "Tamaño de descarga", "Download size"),
+                tr(
+                    spanish,
+                    "Tamaño de descarga",
+                    "Download size",
+                    "Tamanho do download",
+                ),
                 human_bytes(size),
             ));
         }
         if let Some(scope) = &update.scope {
             let scope = match scope.as_str() {
-                "user" => tr(spanish, "Instalación de usuario", "User installation").to_owned(),
-                "system" => {
-                    tr(spanish, "Instalación del sistema", "System installation").to_owned()
-                }
+                "user" => tr(
+                    spanish,
+                    "Instalación de usuario",
+                    "User installation",
+                    "Instalação para o usuário",
+                )
+                .to_owned(),
+                "system" => tr(
+                    spanish,
+                    "Instalación del sistema",
+                    "System installation",
+                    "Instalação para todo o sistema",
+                )
+                .to_owned(),
                 other => other.to_owned(),
             };
-            details = details.child(detail_field(tr(spanish, "Alcance", "Scope"), scope));
+            details = details.child(detail_field(
+                tr(spanish, "Alcance", "Scope", "Escopo"),
+                scope,
+            ));
         }
         details = details.child(detail_field(
-            tr(spanish, "Formato", "Format"),
+            tr(spanish, "Formato", "Format", "Formato"),
             format_name(update, spanish).to_owned(),
         ));
         details = details.child(detail_field(
-            tr(spanish, "Identificador", "Identifier"),
+            tr(spanish, "Identificador", "Identifier", "Identificador"),
             update.app_id.clone(),
         ));
         if update.backend == Backend::GitHub {
             details = details.child(detail_field(
-                tr(spanish, "Fuente", "Source"),
+                tr(spanish, "Fuente", "Source", "Fonte"),
                 "GitHub Releases".into(),
             ));
             details = details.child(detail_field(
-                tr(spanish, "Repositorio", "Repository"),
+                tr(spanish, "Repositorio", "Repository", "Repositório"),
                 update.package.clone(),
             ));
             if let Some(release) = &update.github_release {
                 if !release.published_at.is_empty() {
                     details = details.child(detail_field(
-                        tr(spanish, "Publicación", "Published"),
+                        tr(spanish, "Publicación", "Published", "Publicação"),
                         release.published_at.clone(),
                     ));
                 }
                 if !release.body.trim().is_empty() {
                     let notes: String = release.body.chars().take(500).collect();
                     details = details.child(detail_field(
-                        tr(spanish, "Notas de versión", "Release notes"),
+                        tr(
+                            spanish,
+                            "Notas de versión",
+                            "Release notes",
+                            "Notas da versão",
+                        ),
                         notes,
                     ));
                 }
@@ -441,7 +491,12 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
             .child(
                 ui::button(
                     "check-updates",
-                    tr(spanish, "Buscar actualizaciones", "Check updates"),
+                    tr(
+                        spanish,
+                        "Buscar actualizaciones",
+                        "Check updates",
+                        "Buscar atualizações",
+                    ),
                     ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
@@ -453,7 +508,12 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 })),
             )
             .when(app.updates_checking, |line| {
-                line.child(ui::loading(tr(spanish, "Comprobando…", "Checking…")))
+                line.child(ui::loading(tr(
+                    spanish,
+                    "Comprobando…",
+                    "Checking…",
+                    "Verificando…",
+                )))
             }),
     );
 
@@ -463,6 +523,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 spanish,
                 "Resultados parciales o almacenados: alguna fuente no terminó la comprobación.",
                 "Partial or cached results: a source could not complete its check.",
+                "Resultados parciais ou em cache: uma fonte não concluiu a verificação.",
             ),
             kelowa_ui::Tone::Neutral,
         ));
@@ -499,9 +560,19 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                             .child(format!(
                                 "{total} {}",
                                 if total == 1 {
-                                    tr(spanish, "actualización disponible", "available update")
+                                    tr(
+                                        spanish,
+                                        "actualización disponible",
+                                        "available update",
+                                        "atualização disponível",
+                                    )
                                 } else {
-                                    tr(spanish, "actualizaciones disponibles", "available updates")
+                                    tr(
+                                        spanish,
+                                        "actualizaciones disponibles",
+                                        "available updates",
+                                        "atualizações disponíveis",
+                                    )
                                 }
                             )),
                     )
@@ -525,7 +596,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                     parts.push(format!(
                                         "{} {}",
                                         native.len(),
-                                        tr(spanish, "del sistema", "system")
+                                        tr(spanish, "del sistema", "system", "do sistema")
                                     ));
                                 }
                                 if !reviews.is_empty() {
@@ -535,7 +606,8 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                         tr(
                                             spanish,
                                             "publicaciones por revisar",
-                                            "releases to review"
+                                            "releases to review",
+                                            "lançamentos para revisar"
                                         )
                                     ));
                                 }
@@ -547,12 +619,14 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                                 spanish,
                                                 "aplicación seleccionada",
                                                 "application selected",
+                                                "aplicativo selecionado",
                                             )
                                         } else {
                                             tr(
                                                 spanish,
                                                 "aplicaciones seleccionadas",
                                                 "applications selected",
+                                                "aplicativos selecionados",
                                             )
                                         }
                                     ));
@@ -560,18 +634,34 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                 if hidden_selected > 0 {
                                     parts.push(format!(
                                         "{hidden_selected} {}",
-                                        tr(spanish, "fuera del filtro", "outside the filter")
+                                        tr(
+                                            spanish,
+                                            "fuera del filtro",
+                                            "outside the filter",
+                                            "fora do filtro"
+                                        )
                                     ));
                                 }
                                 if let Some(checked) = app.updates_last_checked {
                                     let minutes =
                                         checked.elapsed().map(|d| d.as_secs() / 60).unwrap_or(0);
                                     parts.push(if minutes == 0 {
-                                        tr(spanish, "Comprobado ahora", "Checked just now").into()
+                                        tr(
+                                            spanish,
+                                            "Comprobado ahora",
+                                            "Checked just now",
+                                            "Verificado agora",
+                                        )
+                                        .into()
                                     } else {
                                         format!(
                                             "{} {minutes} min",
-                                            tr(spanish, "Comprobado hace", "Checked")
+                                            tr(
+                                                spanish,
+                                                "Comprobado hace",
+                                                "Checked",
+                                                "Verificado há"
+                                            )
                                         )
                                     });
                                 }
@@ -585,11 +675,11 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                         "update-selection",
                         format!(
                             "{} {update_count} {}",
-                            tr(spanish, "Actualizar", "Update"),
+                            tr(spanish, "Actualizar", "Update", "Atualizar"),
                             if update_count == 1 {
-                                tr(spanish, "aplicación", "application")
+                                tr(spanish, "aplicación", "application", "aplicativo")
                             } else {
-                                tr(spanish, "aplicaciones", "applications")
+                                tr(spanish, "aplicaciones", "applications", "aplicativos")
                             }
                         ),
                         ButtonTone::Primary,
@@ -628,12 +718,12 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 .border_color(kelowa_ui::theme::outline())
                 .child(div().flex_1().text_size(px(12.)).child(format!(
                     "Kelowa {version} · {}",
-                    tr(spanish, "versión nueva", "new version")
+                    tr(spanish, "versión nueva", "new version", "nova versão")
                 )))
                 .child(
                     ui::button(
                         "review-kelowa-update",
-                        tr(spanish, "Ver en Acerca de", "Open About"),
+                        tr(spanish, "Ver en Acerca de", "Open About", "Abrir Sobre"),
                         ButtonTone::Secondary,
                     )
                     .on_click(cx.listener(|app, _, _, cx| app.set_page(Page::About, cx))),
@@ -642,9 +732,17 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
     }
 
     let filters = [
-        ("all", tr(spanish, "Todas", "All"), app.updates.len()),
+        (
+            "all",
+            tr(spanish, "Todas", "All", "Todas"),
+            app.updates.len(),
+        ),
         ("flatpak", "Flatpak", flatpaks.len()),
-        ("system", tr(spanish, "Sistema", "System"), native.len()),
+        (
+            "system",
+            tr(spanish, "Sistema", "System", "Sistema"),
+            native.len(),
+        ),
         (
             "github",
             "GitHub Releases",
@@ -685,11 +783,11 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
             "updates-sort",
             format!(
                 "{}: {}",
-                tr(spanish, "Ordenar", "Sort"),
+                tr(spanish, "Ordenar", "Sort", "Ordenar"),
                 match app.updates_sort {
-                    "source" => tr(spanish, "Origen", "Source"),
-                    "size" => tr(spanish, "Tamaño", "Size"),
-                    _ => tr(spanish, "Nombre", "Name"),
+                    "source" => tr(spanish, "Origen", "Source", "Origem"),
+                    "size" => tr(spanish, "Tamaño", "Size", "Tamanho"),
+                    _ => tr(spanish, "Nombre", "Name", "Nome"),
                 }
             ),
             ButtonTone::Ghost,
@@ -714,9 +812,19 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
             .count();
         let all_selected = !selectable.is_empty() && selected_selectable == selectable.len();
         let select_label = if all_selected {
-            tr(spanish, "Deseleccionar todas", "Deselect all")
+            tr(
+                spanish,
+                "Deseleccionar todas",
+                "Deselect all",
+                "Desmarcar todas",
+            )
         } else {
-            tr(spanish, "Seleccionar disponibles", "Select available")
+            tr(
+                spanish,
+                "Seleccionar disponibles",
+                "Select available",
+                "Selecionar disponíveis",
+            )
         };
         toolbar = toolbar.child(
             div()
@@ -816,29 +924,42 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
     if visible.is_empty() {
         let (title, detail) = if !app.updates_loaded || app.updates_checking {
             (
-                tr(spanish, "Comprobando…", "Checking…"),
+                tr(spanish, "Comprobando…", "Checking…", "Verificando…"),
                 tr(
                     spanish,
                     "Los resultados aparecerán al terminar la comprobación.",
                     "Results will appear after the check.",
+                    "Os resultados aparecerão após a verificação.",
                 ),
             )
         } else if app.updates_stale {
             (
-                tr(spanish, "Comprobación incompleta", "Check incomplete"),
+                tr(
+                    spanish,
+                    "Comprobación incompleta",
+                    "Check incomplete",
+                    "Verificação incompleta",
+                ),
                 tr(
                     spanish,
                     "Reintenta la comprobación para confirmar las fuentes disponibles.",
                     "Retry to confirm the available sources.",
+                    "Tente verificar novamente para confirmar as fontes disponíveis.",
                 ),
             )
         } else if !query.is_empty() || app.updates_filter != "all" {
             (
-                tr(spanish, "Sin coincidencias", "No matches"),
+                tr(
+                    spanish,
+                    "Sin coincidencias",
+                    "No matches",
+                    "Nenhum resultado",
+                ),
                 tr(
                     spanish,
                     "Prueba otra búsqueda o filtro.",
                     "Try another search or filter.",
+                    "Tente outra busca ou outro filtro.",
                 ),
             )
         } else if app
@@ -851,20 +972,28 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                     spanish,
                     "Sin actualizaciones confirmadas",
                     "No confirmed updates",
+                    "Nenhuma atualização confirmada",
                 ),
                 tr(
                     spanish,
                     "Algunos AppImages requieren revisar su publicación o catálogo.",
                     "Some AppImages require a release or catalog review.",
+                    "Alguns AppImages exigem a revisão do lançamento ou do catálogo.",
                 ),
             )
         } else {
             (
-                tr(spanish, "Todo está actualizado", "Everything is up to date"),
+                tr(
+                    spanish,
+                    "Todo está actualizado",
+                    "Everything is up to date",
+                    "Tudo está atualizado",
+                ),
                 tr(
                     spanish,
                     "No hay actualizaciones confirmadas.",
                     "No confirmed updates are available.",
+                    "Não há atualizações confirmadas.",
                 ),
             )
         };
@@ -887,20 +1016,25 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
         if confirmed_count > 0 {
             page = page
                 .child(ui::section(
-                    tr(spanish, "Actualizaciones disponibles", "Available updates"),
+                    tr(
+                        spanish,
+                        "Actualizaciones disponibles",
+                        "Available updates",
+                        "Atualizações disponíveis",
+                    ),
                     None,
                     None,
                 ))
                 .child(confirmed_rows);
         }
         if review_count > 0 {
-            page = page.child(ui::section(tr(spanish, "Publicaciones por revisar", "Releases to review"), Some(tr(spanish, "La publicación es más reciente; confirma un archivo compatible antes de instalar.", "The release is newer; confirm a compatible asset before installing.").to_owned()), None)).child(review_rows);
+            page = page.child(ui::section(tr(spanish, "Publicaciones por revisar", "Releases to review", "Lançamentos para revisar"), Some(tr(spanish, "La publicación es más reciente; confirma un archivo compatible antes de instalar.", "The release is newer; confirm a compatible asset before installing.", "Há uma versão mais recente. Confirme se o arquivo é compatível antes de instalar.").to_owned()), None)).child(review_rows);
         }
         if total_visible > app.updates_limit {
             page = page.child(
                 ui::button(
                     "more-updates",
-                    tr(spanish, "Mostrar más", "Show more"),
+                    tr(spanish, "Mostrar más", "Show more", "Mostrar mais"),
                     ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
@@ -933,6 +1067,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                         spanish,
                         "Los paquetes del sistema se actualizan juntos con su gestor.",
                         "System packages are upgraded together by their package manager.",
+                        "O gerenciador de pacotes atualiza todos os pacotes do sistema em conjunto.",
                     )),
             );
         for backend in native_sources {
@@ -945,6 +1080,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                             spanish,
                             "Actualización del sistema en curso",
                             "System upgrade in progress",
+                            "Atualização do sistema em andamento",
                         )),
                 );
                 continue;
@@ -952,14 +1088,23 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
             group = group.child(
                 ui::button(
                     format!("upgrade-system-{}", backend.id()),
-                    tr(spanish, "Actualizar sistema", "Upgrade system"),
+                    tr(
+                        spanish,
+                        "Actualizar sistema",
+                        "Upgrade system",
+                        "Atualizar sistema",
+                    ),
                     ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.ask_confirmation(
                         ui::tr("Upgrade the entire system?"),
                         backend.label(),
-                        "Upgrade",
+                        if crate::ui::is_pt_br() {
+                            "Atualizar"
+                        } else {
+                            "Upgrade"
+                        },
                         ConfirmAction::Upgrade(backend),
                         cx,
                     )
@@ -990,7 +1135,12 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 IconName::ChevronDown
             },
         )
-        .aria_label(tr(spanish, "Mostrar proyectos", "Show projects"))
+        .aria_label(tr(
+            spanish,
+            "Mostrar proyectos",
+            "Show projects",
+            "Mostrar projetos",
+        ))
         .on_click(cx.listener(|app, _, _, cx| {
             app.updates_show_reviews = !app.updates_show_reviews;
             cx.notify();
@@ -1001,7 +1151,8 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 tr(
                     spanish,
                     "Proyectos pendientes de comprobar",
-                    "Projects to check"
+                    "Projects to check",
+                    "Projetos a verificar"
                 ),
                 manual.len()
             ),
@@ -1047,6 +1198,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                         spanish,
                                         "Versión instalada desconocida",
                                         "Installed version unknown",
+                                        "Versão instalada desconhecida",
                                     )
                                     .to_owned()
                                 } else {
@@ -1056,7 +1208,8 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                                         tr(
                                             spanish,
                                             "publicación sin comprobar",
-                                            "release not checked"
+                                            "release not checked",
+                                            "lançamento não verificado"
                                         )
                                     )
                                 }),
@@ -1064,7 +1217,12 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                         .child(
                             ui::button(
                                 format!("review-release-{repo}"),
-                                tr(spanish, "Revisar publicación", "Review release"),
+                                tr(
+                                    spanish,
+                                    "Revisar publicación",
+                                    "Review release",
+                                    "Revisar lançamento",
+                                ),
                                 ButtonTone::Ghost,
                             )
                             .on_click(cx.listener(
@@ -1078,7 +1236,7 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
                 page = page.child(
                     ui::button(
                         "more-reviewed-projects",
-                        tr(spanish, "Mostrar más", "Show more"),
+                        tr(spanish, "Mostrar más", "Show more", "Mostrar mais"),
                         ButtonTone::Secondary,
                     )
                     .on_click(cx.listener(|app, _, _, cx| {
@@ -1101,7 +1259,8 @@ pub(super) fn updates(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyEl
         page = page.child(div().text_size(px(11.)).text_color(color(kelowa_ui::TEXT_MUTED))
             .child(format!("{untracked_appimages} {}", tr(spanish,
                 "AppImage sin origen actualizable comprobable; revisa su catálogo o proyecto.",
-                "AppImages have no verifiable update source; review their catalog or project."))));
+                "AppImages have no verifiable update source; review their catalog or project.",
+                "em formato AppImage sem fonte de atualização verificável. Confira o catálogo ou o projeto."))));
     }
     page.into_any_element()
 }

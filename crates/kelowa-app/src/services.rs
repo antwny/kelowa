@@ -550,14 +550,10 @@ impl Services {
         self.load_appimage_catalog();
         if settings.source_enabled(Backend::Flatpak) {
             let tx = self.tx.clone();
-            let cache_file = self.paths.app_cache_dir().join(format!(
-                "flathub-trending-{}.json",
-                if settings.language == "es" {
-                    "es"
-                } else {
-                    "en"
-                }
-            ));
+            let cache_file = self
+                .paths
+                .app_cache_dir()
+                .join(format!("flathub-trending-{}.json", settings.language));
             let locale = settings.language.clone();
             self.runtime.spawn(async move {
                 let result = tokio::task::spawn_blocking(move || {
@@ -573,14 +569,10 @@ impl Services {
                 let _ = tx.send(AppEvent::FlathubTrending(result)).await;
             });
             let tx = self.tx.clone();
-            let cache_file = self.paths.app_cache_dir().join(format!(
-                "flathub-popular-{}.json",
-                if settings.language == "es" {
-                    "es"
-                } else {
-                    "en"
-                }
-            ));
+            let cache_file = self
+                .paths
+                .app_cache_dir()
+                .join(format!("flathub-popular-{}.json", settings.language));
             let locale = settings.language.clone();
             self.runtime.spawn(async move {
                 let result = tokio::task::spawn_blocking(move || {
@@ -1034,7 +1026,7 @@ impl Services {
         let db = self.db.clone();
         let tx = self.tx.clone();
         let paths = self.paths.clone();
-        let spanish = self.settings().language == "es";
+        let language = self.settings().language;
         self.runtime.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 for row in db.download_history(usize::MAX)? {
@@ -1055,7 +1047,9 @@ impl Services {
                     let _ = tx
                         .send(AppEvent::Toast {
                             ok: false,
-                            message: if spanish {
+                            message: if language == "pt-BR" {
+                                "Não foi possível excluir os downloads"
+                            } else if language == "es" {
                                 "No se pudieron borrar las descargas"
                             } else {
                                 "Could not delete downloads"
@@ -1167,7 +1161,7 @@ impl Services {
         let db = self.db.clone();
         let tx = self.tx.clone();
         let root = self.paths.downloads_dir();
-        let spanish = self.settings().language == "es";
+        let language = self.settings().language;
         self.runtime.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 if let Some(row) = db
@@ -1177,7 +1171,9 @@ impl Services {
                 {
                     if matches!(row.status.as_str(), "downloading" | "installing") {
                         return Err(kelowa_core::Error::Other(
-                            if spanish {
+                            if language == "pt-BR" {
+                                "O download ainda está em andamento"
+                            } else if language == "es" {
                                 "La descarga sigue en curso"
                             } else {
                                 "Download is still active"
@@ -1679,7 +1675,7 @@ impl Services {
     }
 
     pub fn update_kelowa(self: &Arc<Self>) -> u64 {
-        let spanish = self.settings().language == "es";
+        let language = self.settings().language;
         self.start_operation("Updating Kelowa", move |cancel, progress| async move {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -1692,7 +1688,7 @@ impl Services {
                         update_progress.emit(ProgressEvent::Fraction(fraction, message));
                     },
                     move || update_cancel.is_cancelled(),
-                    spanish,
+                    &language,
                 )
             })
             .await
