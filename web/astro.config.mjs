@@ -4,6 +4,6 @@ export default defineConfig({
   site: 'https://antwny.github.io',
   base: '/kelowa/',
   output: 'static',
-  build: { format: 'file' },
+  build: { format: 'directory' },
   devToolbar: { enabled: false },
 });
