@@ -369,6 +369,7 @@ pub(crate) enum ConfirmAction {
         name: String,
     },
     LocalFile(PathBuf),
+    ConvertPackage(PathBuf),
     DeleteDownloads,
     DeleteDownloadFile(i64),
     RemoveDownloadRecord(i64),
@@ -383,6 +384,13 @@ pub(crate) struct Confirmation {
     detail: String,
     action_label: String,
     action: ConfirmAction,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct TranslationKey {
+    language: &'static str,
+    source: String,
+    name: String,
 }
 
 pub struct KelowaApp {
@@ -553,6 +561,9 @@ pub struct KelowaApp {
     preview_images: Vec<PathBuf>,
     preview_focus: FocusHandle,
     description_expanded: bool,
+    translating: Option<TranslationKey>,
+    translated: Option<(TranslationKey, String)>,
+    translation_paused: Option<TranslationKey>,
 
     pub(crate) operation: Option<OperationState>,
     pub(crate) about_update_status: Option<(String, bool)>,
@@ -954,6 +965,9 @@ impl KelowaApp {
             preview_images: Vec::new(),
             preview_focus: cx.focus_handle(),
             description_expanded: false,
+            translating: None,
+            translated: None,
+            translation_paused: None,
             operation: None,
             about_update_status: None,
             self_update_available: None,
@@ -2585,11 +2599,11 @@ impl KelowaApp {
         }
     }
 
-    pub(crate) fn open_local_file_picker(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_local_file_picker(&mut self, convert: bool, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: true,
+            multiple: !convert,
             prompt: Some(ui::tr("Choose packages").into()),
         });
         cx.spawn(async move |this, cx| {
@@ -2597,7 +2611,17 @@ impl KelowaApp {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(Some(paths))) => {
                     for path in paths {
-                        this.enqueue_local_file(path, cx);
+                        if convert {
+                            this.ask_confirmation(
+                                ui::tr("Convert DEB/RPM to AppImage"),
+                                format!("{}\n\n{}", path.display(), ui::tr("Only convert trusted packages. No installation scripts will run. Homebrew libraries may be copied. The result is saved in Downloads and may not work on other systems.")),
+                                ui::tr("Convert"),
+                                ConfirmAction::ConvertPackage(path),
+                                cx,
+                            );
+                        } else {
+                            this.enqueue_local_file(path, cx);
+                        }
                     }
                 }
                 Ok(Ok(None)) => {}
@@ -2671,6 +2695,9 @@ impl KelowaApp {
                 }
                 ConfirmAction::LocalFile(path) => {
                     self.services.install_local_file(path);
+                }
+                ConfirmAction::ConvertPackage(path) => {
+                    self.services.convert_package(path);
                 }
                 ConfirmAction::DeleteDownloads => {
                     self.services.clear_downloads();
@@ -3465,6 +3492,143 @@ impl KelowaApp {
         Some(bar.into_any_element())
     }
 
+    fn start_translation(&mut self, source: String, name: String, cx: &mut Context<Self>) {
+        let Some(target) = crate::translation::target_language(ui::language()) else {
+            return;
+        };
+        if self.translating.is_some() {
+            return;
+        }
+        let key = TranslationKey {
+            language: target,
+            source,
+            name,
+        };
+        self.translating = Some(key.clone());
+        self.translation_paused = None;
+        let cache = self.services.paths.app_cache_dir();
+        let end = key.source.floor_char_boundary(4000);
+        let input = key.source[..end].to_owned();
+        let app_name = key.name.clone();
+        let job = self.services.runtime.spawn_blocking(move || {
+            crate::translation::translate(&cache, &input, target, &app_name)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job
+                .await
+                .unwrap_or(Err(crate::translation::TranslateError::Failed));
+            let _ = this.update(cx, |this, cx| {
+                if this.translating.as_ref() == Some(&key) {
+                    this.translating = None;
+                }
+                if this.settings.language.as_str() != key.language {
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(mut value) => {
+                        if end < key.source.len() {
+                            value.push_str("… ");
+                            value.push_str(&ui::tr("(partial translation)"));
+                        }
+                        this.translated = Some((key, value));
+                    }
+                    Err(error) => {
+                        this.translation_paused = Some(key);
+                        this.push_toast(ui::tr(error.message()), false, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn translation_panel(
+        &mut self,
+        text: String,
+        app_name: String,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let panel = div().v_flex().items_start().gap_2();
+        let Some(target) = crate::translation::target_language(ui::language()) else {
+            return panel;
+        };
+        if text.trim().is_empty() {
+            return panel;
+        }
+        let key = TranslationKey {
+            language: target,
+            source: text.clone(),
+            name: app_name.clone(),
+        };
+        if let Some((translated_key, translated)) = &self.translated
+            && translated_key == &key
+        {
+            // Render third-party output as plain text, never Markdown or links.
+            let translated = translated.clone();
+            return panel
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(TEXT_MUTED))
+                        .child(ui::tr("Automatic translation · MyMemory")),
+                )
+                .child(div().w_full().child(translated))
+                .child(
+                    ui::button(
+                        "hide-translation",
+                        ui::tr("Hide translation"),
+                        ui::ButtonTone::Ghost,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.translation_paused = this.translated.take().map(|(key, _)| key);
+                        cx.notify();
+                    })),
+                );
+        }
+        if let Some(pending) = &self.translating {
+            return panel.child(if pending == &key {
+                ui::tr("Translating…")
+            } else {
+                ui::tr("Another translation is in progress…")
+            });
+        }
+        if self.settings.translate_catalog
+            && self.translation_paused.as_ref() != Some(&key)
+            && crate::translation::should_translate(target, &text)
+            && (self.page != Page::Github
+                || (std::env::var_os("GITHUB_TOKEN").is_none()
+                    && std::env::var_os("KELOWA_GITHUB_TOKEN").is_none()))
+        {
+            self.start_translation(text, app_name, cx);
+            return panel.child(ui::tr("Translating…"));
+        }
+        let notice = if target == "pt-BR" {
+            ui::tr("Sends the description to MyMemory to translate it into Portuguese.")
+        } else {
+            ui::tr("Sends the description to MyMemory to translate it into Spanish.")
+        };
+        panel
+            .child(
+                ui::button(
+                    "translate-catalog",
+                    ui::tr("Translate description"),
+                    ui::ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_translation(text.clone(), app_name.clone(), cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(color(TEXT_MUTED))
+                    .child(notice),
+            )
+    }
+
     pub(crate) fn detail_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = self.selected.clone() else {
             return kelowa_ui::empty_state(
@@ -3879,6 +4043,25 @@ impl KelowaApp {
                 actions,
             ))
             .child(metrics);
+        if crate::translation::target_language(ui::language()).is_some()
+            && ((entry.backend == Backend::Flatpak && entry.origin.as_deref() == Some("flathub"))
+                || (entry.backend == Backend::AppImage
+                    && matches!(
+                        entry.catalog_provider.as_deref(),
+                        Some("AppImage Vault" | "PkgForge AnyLinux")
+                    )))
+        {
+            let text = if entry.description.trim().is_empty()
+                || entry.description.trim() == entry.summary.trim()
+            {
+                entry.summary.clone()
+            } else {
+                format!("{}\n\n{}", entry.summary, entry.description)
+            };
+            if !text.trim().is_empty() {
+                page = page.child(self.translation_panel(text, entry.name.clone(), cx));
+            }
+        }
         let identity = entry.canonical_app_id.as_deref().unwrap_or(&entry.app_id);
         let mut seen_alternatives = std::collections::HashSet::new();
         let alternatives: Vec<AppEntry> = self

@@ -53,6 +53,7 @@ pub struct Settings {
     pub blur: bool,
     /// Interface language: `en`, `es` or `pt-BR`.
     pub language: String,
+    pub translate_catalog: bool,
     /// Per-source enablement. A missing key means "enabled by default".
     pub sources: BTreeMap<String, bool>,
     pub flathub_remote: String,
@@ -78,6 +79,7 @@ impl Default for Settings {
             window_opacity: 100,
             blur: false,
             language: "en".into(),
+            translate_catalog: true,
             sources: BTreeMap::new(),
             flathub_remote: "flathub".into(),
             catalog_refresh_hours: 24,

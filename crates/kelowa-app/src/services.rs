@@ -2211,6 +2211,36 @@ impl Services {
                 .unwrap_or(false)
     }
 
+    pub(crate) fn convert_package(self: &Arc<Self>, path: PathBuf) {
+        let dir = self.paths.downloads_dir();
+        let db = self.db.clone();
+        let label = format!(
+            "{}: {}",
+            crate::ui::tr("Convert"),
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        self.start_operation_key(
+            format!("convert:{}", path.display()),
+            label,
+            move |cancel, _| async move {
+                let file = kelowa_backends::convert::package(&path, &dir, &cancel).await?;
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                db.record_download(kelowa_database::DownloadRecord {
+                    name: &name,
+                    path: &file.to_string_lossy(),
+                    url: "",
+                    app_id: "",
+                    status: "downloaded",
+                    size: file.metadata().ok().map(|meta| meta.len()),
+                    sha256: None,
+                    error: None,
+                    owner_pid: std::process::id(),
+                })?;
+                Ok(file.display().to_string())
+            },
+        );
+    }
+
     pub(crate) fn inspect_local_file(
         &self,
         path: &std::path::Path,

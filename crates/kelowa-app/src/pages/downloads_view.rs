@@ -339,7 +339,15 @@ pub(super) fn downloads(
                     ),
                     ButtonTone::Secondary,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.open_local_file_picker(cx))),
+                .on_click(cx.listener(|app, _, _, cx| app.open_local_file_picker(false, cx))),
+            )
+            .child(
+                ui::button(
+                    "convert-package",
+                    "Convert DEB/RPM to AppImage",
+                    ButtonTone::Secondary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.open_local_file_picker(true, cx))),
             )
             .child(
                 ui::button(
