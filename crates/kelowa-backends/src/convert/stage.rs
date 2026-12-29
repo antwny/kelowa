@@ -304,7 +304,17 @@ fn stage(root: &Path, cancel: &CancelToken) -> Result<PathBuf> {
     let launcher = root.join(format!("{id}.desktop"));
     fs::File::create_new(&launcher).and_then(|mut f| writeln!(f,
         "[Desktop Entry]\nType=Application\nName={name}\nExec={}\nIcon={id}\nCategories=Utility;\nTerminal=false",
-        format!("AppRun {arg}").trim_end())).map_err(|e| Error::io(launcher,e))?;
+        format!("AppRun {arg}").trim_end())).map_err(|e| Error::io(&launcher,e))?;
+    if matches!(arg, "%u" | "%U")
+        && let Ok(mime) = field("MimeType")
+        && let Some(handler) = kelowa_desktop::entry::LoginHandler::declared(name, mime)
+    {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&launcher)
+            .map_err(|e| Error::io(&launcher, e))?;
+        writeln!(file, "MimeType={};", handler.mime()).map_err(|e| Error::io(&launcher, e))?;
+    }
     check(cancel)?;
     Ok(exe)
 }
@@ -374,7 +384,7 @@ mod tests {
         fs::write(root.join("opt/demo/demo.svg"), "<svg/>").unwrap();
         fs::write(
             root.join("usr/share/applications/demo.desktop"),
-            "[Desktop Entry]\nType=Application\nName=Demo\nExec=/usr/bin/demo %U\nIcon=demo\n",
+            "[Desktop Entry]\nType=Application\nName=Claude\nExec=/usr/bin/demo %U\nIcon=demo\nMimeType=x-scheme-handler/claude;x-scheme-handler/https;\n",
         )
         .unwrap();
         assert_eq!(stage(&root, &CancelToken::new()).unwrap(), exe);
@@ -385,6 +395,9 @@ mod tests {
                 .contains("Exec=AppRun %U\n")
         );
         assert!(!root.join("AppRun").exists());
+        let text = fs::read_to_string(root.join("demo.desktop")).unwrap();
+        assert!(text.contains("MimeType=x-scheme-handler/claude;\n"));
+        assert!(!text.contains("https"));
     }
 
     #[test]

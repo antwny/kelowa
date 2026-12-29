@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
     return 0;
 }
 C
-printf '[Desktop Entry]\nType=Application\nName=Demo\nExec=demo %%F\nIcon=demo\n' >files/usr/share/applications/demo.desktop
+printf '[Desktop Entry]\nType=Application\nName=Claude\nExec=demo %%U\nIcon=demo\nMimeType=x-scheme-handler/claude;\n' >files/usr/share/applications/demo.desktop
 echo '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>' >files/usr/share/pixmaps/demo.svg
 mkdir -p package/DEBIAN
 cp -r files/usr package/
@@ -70,6 +70,8 @@ for pkg in demo-deb.deb demo-rpm.rpm collision.deb collision.rpm upper.DEB; do
     test -x "$image"
     test ! -e "$work/unexpected"
     test "$("$image" 'argument with spaces')" = 'argument with spaces'
+    callback='claude://example.invalid/callback?code=test%20only&state=a%2Bb'
+    test "$("$image" "$callback")" = "$callback"
     if "$kelowa" --convert-appimage "$work/$pkg"; then
         echo 'Overwrote an existing AppImage' >&2
         exit 1

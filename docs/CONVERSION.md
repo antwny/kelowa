@@ -40,6 +40,19 @@ overwritten. Only the GUI adds a download history row.
   AppDir are normalized so the resulting AppImage stays readable regardless of
   the user's umask.
 
+## Browser sign-in
+
+For Claude and Lumo, conversion preserves the declared `claude://` or
+`proton-lumo://` handler when the original launcher accepts URLs. Install the
+converted AppImage using Kelowa before starting sign-in. Running a standalone
+file does not register it with the desktop. Reconvert and reinstall older
+images. Other integration tools must also preserve `MimeType` and `%u`/`%U`.
+
+Check the association with `gio mime x-scheme-handler/claude` or
+`gio mime x-scheme-handler/proton-lumo`. Kelowa does not override an existing
+default. Select the trusted app you started sign-in from. The app, not Kelowa,
+receives and validates the callback. Never share the login URL.
+
 ## Libraries and limitations
 
 The converter reads ELF dependency tags without launching the application.
