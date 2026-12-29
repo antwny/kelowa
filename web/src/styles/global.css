@@ -317,6 +317,9 @@ h2 {
 .hero h1 span:last-child {
   white-space: nowrap;
 }
+html[lang="pt-BR"] .hero h1 span:last-child {
+  white-space: normal;
+}
 .hero__lead {
   max-width: 520px;
   margin-top: 28px;

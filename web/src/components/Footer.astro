@@ -1,4 +1,11 @@
 ---
+import type { SiteContent } from "../content/site";
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content: t } = Astro.props;
 const base = import.meta.env.BASE_URL;
 ---
 
@@ -7,9 +14,10 @@ const base = import.meta.env.BASE_URL;
     <div class="footer-top">
       <div>
         <h2>
-          <span>Made for Linux.</span><br /><span>Built for freedom.</span>
+          <span>{t.footer.line1}</span><br /><span>{t.footer.line2}</span>
         </h2>
-      </div><a class="button button--light" href="#download">Install Kelowa</a>
+      </div>
+      <a class="button button--light" href="#download">{t.footer.install}</a>
     </div>
     <div class="footer-grid">
       <a class="brand" href="#top"
@@ -18,34 +26,38 @@ const base = import.meta.env.BASE_URL;
         ></a
       >
       <div>
-        <p>Project</p><a href="https://github.com/antwny/kelowa">GitHub</a><a
-          href="https://github.com/antwny/kelowa/releases/latest">Releases</a
-        ><a href="https://github.com/antwny/kelowa/tree/main/docs"
-          >Documentation</a
-        ><a href="https://github.com/antwny/kelowa/blob/main/LICENSE"
+        <p>{t.footer.project}</p>
+        <a href="https://github.com/antwny/kelowa">GitHub</a>
+        <a href="https://github.com/antwny/kelowa/releases/latest"
+          >{t.footer.releases}</a
+        >
+        <a href="https://github.com/antwny/kelowa/tree/main/docs"
+          >{t.footer.documentation}</a
+        >
+        <a href="https://github.com/antwny/kelowa/blob/main/LICENSE"
           >GPL-3.0-or-later</a
         >
       </div>
       <div>
-        <p>Community</p><a href="https://github.com/antwny/kelowa/issues"
-          >Report an issue</a
-        ><a
-          href="https://github.com/antwny/kelowa/blob/main/docs/CONTRIBUTING.md"
-          >Contribute</a
-        ><a href="https://www.youtube.com/@antwny">YouTube</a><a
-          href="https://www.reddit.com/user/antw-ny/">Reddit</a
+        <p>{t.footer.community}</p>
+        <a href="https://github.com/antwny/kelowa/issues">{t.footer.report}</a>
+        <a href="https://github.com/antwny/kelowa/blob/main/docs/CONTRIBUTING.md"
+          >{t.footer.contribute}</a
         >
+        <a href="https://www.youtube.com/@antwny">YouTube</a>
+        <a href="https://www.reddit.com/user/antw-ny/">Reddit</a>
       </div>
       <div>
-        <p>More</p><a
+        <p>{t.footer.more}</p>
+        <a
           href="https://www.paypal.com/donate/?business=antwnyab@gmail.com&no_recurring=0&currency_code=USD"
           >PayPal</a
-        ><a href="https://antwny.github.io/aura/">Aura, another project</a>
+        >
+        <a href="https://antwny.github.io/aura/">{t.footer.aura}</a>
       </div>
-    </div><div class="footer-bottom">
-      <span>© 2027 Kelowa</span><span
-        >An open catalog for the Linux desktop.</span
-      >
+    </div>
+    <div class="footer-bottom">
+      <span>{t.footer.copyright}</span><span>{t.footer.tagline}</span>
     </div>
   </div>
 </footer>

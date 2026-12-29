@@ -1,23 +1,42 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const dist = resolve(root, 'dist');
-const html = readFileSync(resolve(dist, 'index.html'), 'utf8');
 const base = '/kelowa/';
-const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
+const pages = [];
+
+function collectHtml(dir) {
+  for (const entry of readdirSync(dir)) {
+    const path = resolve(dir, entry);
+    if (statSync(path).isDirectory()) collectHtml(path);
+    else if (entry.endsWith('.html')) pages.push(path);
+  }
+}
+
+collectHtml(dist);
+
 const missing = [];
 
-for (const [, raw] of html.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
-  const value = raw.replaceAll('&amp;', '&');
-  if (value.startsWith('#')) {
-    if (!ids.has(value.slice(1))) missing.push(value);
-    continue;
+for (const page of pages.sort()) {
+  const html = readFileSync(page, 'utf8');
+  const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
+  for (const [, raw] of html.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
+    const value = raw.replaceAll('&amp;', '&');
+    if (value.startsWith('#')) {
+      if (!ids.has(value.slice(1))) missing.push(`${relative(dist, page)}: ${value}`);
+      continue;
+    }
+    if (!value.startsWith(base)) continue;
+    const pathname = decodeURIComponent(value.split(/[?#]/, 1)[0].slice(base.length));
+    let file = resolve(dist, pathname || 'index.html');
+    if (existsSync(file) && statSync(file).isDirectory()) {
+      file = resolve(file, 'index.html');
+    }
+    if (!file.startsWith(`${dist}/`) || !existsSync(file)) {
+      missing.push(`${relative(dist, page)}: ${value}`);
+    }
   }
-  if (!value.startsWith(base)) continue;
-  const pathname = decodeURIComponent(value.split(/[?#]/, 1)[0].slice(base.length));
-  const file = resolve(dist, pathname || 'index.html');
-  if (!file.startsWith(`${dist}/`) || !existsSync(file)) missing.push(value);
 }
 
 if (missing.length) {
