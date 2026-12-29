@@ -389,6 +389,7 @@ pub(crate) struct Confirmation {
 struct TranslationKey {
     language: &'static str,
     source: String,
+    name: String,
 }
 
 pub struct KelowaApp {
@@ -3477,7 +3478,7 @@ impl KelowaApp {
         Some(bar.into_any_element())
     }
 
-    fn start_translation(&mut self, source: String, cx: &mut Context<Self>) {
+    fn start_translation(&mut self, source: String, name: String, cx: &mut Context<Self>) {
         let Some(target) = crate::translation::target_language(ui::language()) else {
             return;
         };
@@ -3487,16 +3488,17 @@ impl KelowaApp {
         let key = TranslationKey {
             language: target,
             source,
+            name,
         };
         self.translating = Some(key.clone());
         self.translation_paused = None;
         let cache = self.services.paths.app_cache_dir();
         let end = key.source.floor_char_boundary(4000);
         let input = key.source[..end].to_owned();
-        let job = self
-            .services
-            .runtime
-            .spawn_blocking(move || crate::translation::translate(&cache, &input, target));
+        let app_name = key.name.clone();
+        let job = self.services.runtime.spawn_blocking(move || {
+            crate::translation::translate(&cache, &input, target, &app_name)
+        });
         cx.spawn(async move |this, cx| {
             let result = job
                 .await
@@ -3528,7 +3530,12 @@ impl KelowaApp {
         .detach();
     }
 
-    pub(crate) fn translation_panel(&mut self, text: String, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn translation_panel(
+        &mut self,
+        text: String,
+        app_name: String,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let panel = div().v_flex().items_start().gap_2();
         let Some(target) = crate::translation::target_language(ui::language()) else {
             return panel;
@@ -3539,6 +3546,7 @@ impl KelowaApp {
         let key = TranslationKey {
             language: target,
             source: text.clone(),
+            name: app_name.clone(),
         };
         if let Some((translated_key, translated)) = &self.translated
             && translated_key == &key
@@ -3579,7 +3587,7 @@ impl KelowaApp {
                 || (std::env::var_os("GITHUB_TOKEN").is_none()
                     && std::env::var_os("KELOWA_GITHUB_TOKEN").is_none()))
         {
-            self.start_translation(text, cx);
+            self.start_translation(text, app_name, cx);
             return panel.child(ui::tr("Translating…"));
         }
         let notice = if target == "pt-BR" {
@@ -3595,7 +3603,7 @@ impl KelowaApp {
                     ui::ButtonTone::Secondary,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_translation(text.clone(), cx);
+                    this.start_translation(text.clone(), app_name.clone(), cx);
                     cx.notify();
                 })),
             )
@@ -4037,7 +4045,7 @@ impl KelowaApp {
                 format!("{}\n\n{}", entry.summary, entry.description)
             };
             if !text.trim().is_empty() {
-                page = page.child(self.translation_panel(text, cx));
+                page = page.child(self.translation_panel(text, entry.name.clone(), cx));
             }
         }
         let identity = entry.canonical_app_id.as_deref().unwrap_or(&entry.app_id);

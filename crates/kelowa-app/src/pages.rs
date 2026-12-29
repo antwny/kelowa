@@ -3422,6 +3422,7 @@ fn github_project_header(
         .as_ref()
         .map(|r| r.description.clone())
         .unwrap_or_default();
+    let translation_name = name.clone();
     let stars = repo.as_ref().map(|r| r.stars);
     let license = repo.as_ref().map(|r| r.license.as_str()).unwrap_or("");
     let icon_tile = div()
@@ -3731,7 +3732,7 @@ fn github_project_header(
         .when(
             crate::translation::target_language(ui::language()).is_some()
                 && !description.trim().is_empty(),
-            |page| page.child(app.translation_panel(description, cx)),
+            |page| page.child(app.translation_panel(description, translation_name, cx)),
         )
         .child(metrics)
 }

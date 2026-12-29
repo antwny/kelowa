@@ -72,14 +72,112 @@ fn parse(bytes: &[u8]) -> Result<String, TranslateError> {
     Ok(text)
 }
 
+const NAME_TOKEN_PREFIX: &str = "[[KELOWA_NAME_";
+
+struct ProtectedName {
+    text: String,
+    /// Placeholder and the original spelling found in the catalog text.
+    names: Vec<(String, String)>,
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn name_boundary(text: &str, start: usize, end: usize, name: &str) -> bool {
+    let starts_word = name.chars().next().is_some_and(is_word_char);
+    let ends_word = name.chars().next_back().is_some_and(is_word_char);
+    let before_word = text[..start].chars().next_back().is_some_and(is_word_char);
+    let after_word = text[end..].chars().next().is_some_and(is_word_char);
+    !(starts_word && before_word || ends_word && after_word)
+}
+
+/// Replace the store's original application name with neutral placeholders so
+/// machine translation cannot rewrite it. ASCII matching is case-insensitive
+/// while preserving the catalog's original spelling on restoration.
+fn protect_app_name(text: &str, app_name: &str) -> ProtectedName {
+    let name = app_name.trim();
+    if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
+        return ProtectedName {
+            text: text.to_owned(),
+            names: Vec::new(),
+        };
+    }
+    let lowered_text;
+    let lowered_name;
+    let (search_text, search_name): (&str, &str) = if name.is_ascii() {
+        lowered_text = text.to_ascii_lowercase();
+        lowered_name = name.to_ascii_lowercase();
+        (&lowered_text, &lowered_name)
+    } else {
+        (text, name)
+    };
+    let mut result = String::with_capacity(text.len());
+    let mut names = Vec::new();
+    let mut cursor = 0;
+    while let Some(offset) = search_text[cursor..].find(search_name) {
+        let start = cursor + offset;
+        let end = start + search_name.len();
+        result.push_str(&text[cursor..start]);
+        if name_boundary(text, start, end, name) {
+            let token = format!("{NAME_TOKEN_PREFIX}{}]]", names.len());
+            result.push_str(&token);
+            names.push((token, text[start..end].to_owned()));
+        } else {
+            result.push_str(&text[start..end]);
+        }
+        cursor = end;
+    }
+    result.push_str(&text[cursor..]);
+    ProtectedName {
+        text: result,
+        names,
+    }
+}
+
+fn restore_app_name(
+    translated: String,
+    names: &[(String, String)],
+) -> Result<String, TranslateError> {
+    let mut result = translated;
+    for (token, original) in names {
+        if !result.contains(token.as_str()) {
+            return Err(TranslateError::Failed);
+        }
+        result = result.replace(token, original);
+    }
+    if result.contains(NAME_TOKEN_PREFIX) {
+        return Err(TranslateError::Failed);
+    }
+    Ok(result)
+}
+
+fn safe_chunk_end(text: &str, end: usize) -> usize {
+    let cut = text[..end]
+        .rfind(char::is_whitespace)
+        .filter(|&i| i > LIMIT / 2)
+        .unwrap_or(end);
+    let prefix = &text[..cut];
+    if let Some(open) = prefix.rfind("[[") {
+        let tail = &prefix[open..];
+        if NAME_TOKEN_PREFIX.starts_with(tail)
+            || (tail.starts_with(NAME_TOKEN_PREFIX) && !tail.contains("]]"))
+        {
+            return open;
+        }
+    }
+    cut
+}
+
 fn chunks(mut text: &str) -> Vec<&str> {
     let mut result = Vec::new();
     while text.len() > LIMIT {
         let end = text.floor_char_boundary(LIMIT);
-        let cut = text[..end]
-            .rfind(char::is_whitespace)
-            .filter(|&i| i > LIMIT / 2)
-            .unwrap_or(end);
+        let cut = safe_chunk_end(text, end);
+        if cut == 0 {
+            // Only reachable for an unclosed placeholder larger than LIMIT.
+            break;
+        }
         result.push(&text[..cut]);
         text = text[cut..].trim_start();
     }
@@ -140,16 +238,23 @@ fn cached(
     Ok(value)
 }
 
-/// Translate `text` into the selected interface language. Results are cached
-/// per target language so Spanish and Brazilian Portuguese never collide.
-pub fn translate(cache: &Path, text: &str, language: &str) -> Result<String, TranslateError> {
+/// Translate `text` into the selected interface language while preserving the
+/// store's original application name. Results are cached per target language
+/// so Spanish and Brazilian Portuguese never collide.
+pub fn translate(
+    cache: &Path,
+    text: &str,
+    language: &str,
+    app_name: &str,
+) -> Result<String, TranslateError> {
     let target = target_language(language).ok_or(TranslateError::Failed)?;
     let dir = cache.join(format!("translations/mymemory-en-{target}"));
+    let protected = protect_app_name(text.trim(), app_name);
     let mut translated = Vec::new();
-    for part in chunks(text.trim()) {
+    for part in chunks(&protected.text) {
         translated.push(cached(&dir, part, |part| request(part, target))?);
     }
-    Ok(translated.join(" "))
+    restore_app_name(translated.join(" "), &protected.names)
 }
 
 #[cfg(test)]
@@ -166,6 +271,44 @@ mod tests {
         assert!(should_translate("es", "Games"));
         assert!(!should_translate("en", "Games"));
         assert!(!should_translate("es", "123"));
+    }
+
+    #[test]
+    fn preserves_original_app_name_case_insensitively() {
+        let protected = protect_app_name("Firefox is fast. Use FIREFOX, not Firefoxer.", "firefox");
+        assert_eq!(
+            protected.text,
+            "[[KELOWA_NAME_0]] is fast. Use [[KELOWA_NAME_1]], not Firefoxer."
+        );
+        let restored = restore_app_name(
+            "O [[KELOWA_NAME_0]] é rápido. Use [[KELOWA_NAME_1]], não Firefoxer.".into(),
+            &protected.names,
+        )
+        .unwrap();
+        assert_eq!(restored, "O Firefox é rápido. Use FIREFOX, não Firefoxer.");
+    }
+
+    #[test]
+    fn missing_name_placeholder_fails_instead_of_leaking() {
+        let protected = protect_app_name("Firefox is fast", "Firefox");
+        assert!(restore_app_name("El zorro es rápido".into(), &protected.names).is_err());
+        assert!(restore_app_name("[[KELOWA_NAME_0".into(), &[]).is_err());
+        let empty = protect_app_name("Games", "");
+        assert_eq!(empty.text, "Games");
+        assert!(empty.names.is_empty());
+    }
+
+    #[test]
+    fn chunks_do_not_split_name_placeholders() {
+        let text = format!("{}[[KELOWA_NAME_0]] final", "x".repeat(495));
+        let parts = chunks(&text);
+        assert_eq!(parts.concat(), text);
+        assert!(parts.iter().all(|part| part.len() <= LIMIT));
+        assert!(
+            parts
+                .iter()
+                .any(|part| part.starts_with("[[KELOWA_NAME_0]]"))
+        );
     }
 
     #[test]
@@ -214,5 +357,18 @@ mod tests {
         assert_ne!(pt, "Discover applications");
         assert_ne!(es, "Discover applications");
         println!("pt-BR: {pt} | es: {es}");
+    }
+
+    #[test]
+    #[ignore = "requires MyMemory network access"]
+    fn live_translation_preserves_original_app_name() {
+        let cache = tempfile::tempdir().unwrap();
+        for language in ["pt-BR", "es"] {
+            let text = "Firefox is a fast browser. Use Firefox for private browsing.";
+            let translated = translate(cache.path(), text, language, "Firefox").unwrap();
+            assert!(translated.contains("Firefox"));
+            assert!(!translated.contains(NAME_TOKEN_PREFIX));
+            println!("{language}: {translated}");
+        }
     }
 }
