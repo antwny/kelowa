@@ -3707,7 +3707,7 @@ fn github_project_header(
             icon_tile.into_any_element(),
             name,
             owner,
-            description,
+            description.clone(),
             div()
                 .h_flex()
                 .gap_2()
@@ -3728,6 +3728,11 @@ fn github_project_header(
                 }),
             actions,
         ))
+        .when(
+            crate::translation::target_language(ui::language()).is_some()
+                && !description.trim().is_empty(),
+            |page| page.child(app.translation_panel(description, cx)),
+        )
         .child(metrics)
 }
 
@@ -4429,6 +4434,22 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     // Behavior ---------------------------------------------------------
     page = page.child(ui::section("Behavior", None, None));
     let mut behavior = ui::panel().p(px(16.)).gap(px(2.));
+    if crate::translation::target_language(ui::language()).is_some() {
+        behavior = behavior
+            .child(ui::setting_row(
+                ui::tr("Translate descriptions automatically"),
+                ui::tr("When you open details, sends the public English text to MyMemory. Translations are kept in the local cache."),
+                ui::switch(
+                    "translate-catalog-auto",
+                    app.settings.translate_catalog,
+                    cx.listener(|app, _, window, cx| {
+                        app.settings.translate_catalog = !app.settings.translate_catalog;
+                        app.persist(window, cx);
+                    }),
+                ),
+            ))
+            .child(ui::divider());
+    }
     behavior = behavior.child(ui::setting_row(
         "Collapse the sidebar",
         "Keep every icon and show its label on hover.",

@@ -9,6 +9,7 @@ mod featured;
 mod pages;
 mod pt_br;
 mod services;
+mod translation;
 mod ui;
 mod updater;
 
