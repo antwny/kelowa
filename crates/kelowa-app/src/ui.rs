@@ -50,7 +50,7 @@ pub fn tr(text: &str) -> String {
     }
     match text {
         "Translate descriptions automatically" => "Traducir descripciones automáticamente",
-        "When you open details, sends the public English text to MyMemory. Translations are kept in the local cache." => "Al abrir los detalles, envía el texto público en inglés a MyMemory. Las traducciones se guardan en la caché local.",
+        "When you open details, sends the public description text to MyMemory. Translations are kept in the local cache." => "Al abrir los detalles, envía la descripción pública a MyMemory. Las traducciones se guardan en la caché local.",
         "Automatic translation · MyMemory" => "Traducción automática · MyMemory",
         "Hide translation" => "Ocultar traducción",
         "Translating…" => "Traduciendo…",
@@ -63,6 +63,7 @@ pub fn tr(text: &str) -> String {
         "(partial translation)" => "(traducción parcial)",
         "Convert" => "Convertir",
         "Convert DEB/RPM to AppImage" => "Convertir DEB/RPM a AppImage",
+        "Kelowa may download a SHA-256-verified AppImage runtime." => "Kelowa puede descargar un runtime AppImage verificado mediante SHA-256.",
         "Only convert trusted packages. No installation scripts will run. Homebrew libraries may be copied. The result is saved in Downloads and may not work on other systems." => "Convierte solo paquetes de confianza. No se ejecutarán scripts de instalación. Se podrán copiar bibliotecas de Homebrew. El archivo se guardará en Descargas y podría no funcionar en otros sistemas.",
         "Discover" => "Descubrir", "Categories" => "Categorías", "Installed" => "Instaladas",
         "Updates" => "Actualizaciones", "Sources" => "Fuentes", "Downloads" => "Descargas",

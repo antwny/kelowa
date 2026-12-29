@@ -2,7 +2,9 @@
 
 In **Downloads**, choose **Convert DEB/RPM to AppImage**, select one trusted
 package and confirm. This is separate from package installation. No root,
-native package manager, network access or maintainer scripts are required.
+native package manager or maintainer scripts are required. The first
+conversion may download the small AppImage runtime once if it is not bundled
+with Kelowa; package extraction itself runs locally.
 The same conversion is available from the command line:
 
 ```sh
@@ -11,23 +13,32 @@ kelowa --convert-appimage ./example.rpm
 ```
 
 The CLI prints the result path. Files go to
-`$XDG_DATA_HOME/kelowa-store/downloads` (normally under `~/.local/share`).
-Existing files are not overwritten. Only the GUI adds a download history row.
+`$XDG_DATA_HOME/kelowa-store/downloads` (normally under `~/.local/share`) as
+`name-deb-ARCH.AppImage` or `name-rpm-ARCH.AppImage`. Existing files are not
+overwritten. Only the GUI adds a download history row.
 
 ## Requirements
 
 - `bsdtar`, `readelf` and `mksquashfs`. On Linux with Homebrew:
   `brew install libarchive binutils squashfs`. The converter also checks
   the prefix's `bin` and the corresponding formula's `opt/.../bin`.
-- A trusted, standalone, native AppImage type 2 runtime. Builders can set
-  `RUNTIME_FILE=/absolute/path/to/runtime-x86_64` when running
-  `packaging/build-appimage.sh` to include it. Otherwise set
-  `KELOWA_APPIMAGE_RUNTIME` to its absolute path. Obtain and verify it
-  independently from [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime/releases).
-  The format check does not authenticate its publisher.
+- A trusted, standalone, native AppImage type 2 runtime. A build can bundle
+  one by setting `RUNTIME_FILE=/absolute/path/to/runtime-x86_64` when running
+  `packaging/build-appimage.sh`. Without a bundled runtime, Kelowa downloads a
+  pinned release from
+  [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime/releases),
+  verifies its SHA-256 and caches it under
+  `$XDG_CACHE_HOME/kelowa-store/runtime`. Set `KELOWA_APPIMAGE_RUNTIME` to an
+  absolute path to use an explicitly chosen runtime instead; that override is
+  only checked for the expected format, not authenticated.
 - A single graphical desktop entry, PNG or SVG icon and native ELF executable
   in `/usr/bin` or `/opt`, with a simple Exec line. No wrappers, services,
   multiple launchers or arbitrary command flags. Package scripts are not run.
+- Packages are rejected before extraction if their contents would expand past
+  8 GiB or contain more than 200,000 entries. Listings larger than 8 MiB
+  are rejected rather than checked only partially. File permissions in the staged
+  AppDir are normalized so the resulting AppImage stays readable regardless of
+  the user's umask.
 
 ## Libraries and limitations
 

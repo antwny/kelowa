@@ -6,7 +6,7 @@ arch=('x86_64' 'aarch64')
 license=('GPL-3.0-or-later')
 depends=('libxcb' 'libxkbcommon-x11' 'vulkan-icd-loader' 'gcc-libs')
 makedepends=('cargo' 'clang' 'pkgconf' 'fontconfig')
-optdepends=('flatpak: Flatpak integration' 'squashfs-tools: AppImage metadata' 'gtk3: desktop launcher' 'polkit: native package authorization')
+optdepends=('flatpak: Flatpak integration' 'squashfs-tools: AppImage metadata and DEB/RPM conversion' 'libarchive: DEB/RPM conversion' 'binutils: DEB/RPM conversion' 'gtk3: desktop launcher' 'polkit: native package authorization')
 source=("kelowa-$pkgver.tar.gz")
 sha256sums=('@SHA256@')
 

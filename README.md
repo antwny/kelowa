@@ -30,7 +30,9 @@ You can also download the [Linux x86-64 tar.gz release](https://github.com/antwn
 
 <img src="web/public/media/screenshots/discover-feed.en.webp" alt="Discover feed in Kelowa in English" width="100%">
 
-Linux x86-64 · Wayland & X11 · Vulkan · No sudo required to install Kelowa itself · [Installation guide](docs/INSTALL.md) · [View installer](install.sh)
+[Site em português do Brasil](https://antwny.github.io/kelowa/pt-br/) · As capturas de tela ainda mostram a interface em inglês.
+
+Linux x86-64 · Wayland & X11 · Vulkan · No sudo required to install Kelowa itself · [Installation guide](docs/INSTALL.md) · [Guia em português](docs/INSTALL.pt-BR.md) · [View installer](install.sh)
 
 ---
 
@@ -48,6 +50,7 @@ and download pages.
 - **Flatpak** — Discover, install and update apps from Flathub.
 - **AppImage** — Discover and install apps with desktop integration.
 - **[Experimental local conversion](docs/CONVERSION.md)** — Convert supported desktop DEB and RPM packages to AppImage without installing them.
+- **[Automatic catalog translation](docs/TRANSLATION.md)** — Translate public app descriptions on demand into Spanish or Brazilian Portuguese using MyMemory, with local caching and original app names preserved.
 - **PkgForge AnyLinux** — Browse its AppImage metadata alongside AppImage Vault; Kelowa resolves compatible GitHub release assets only when you install.
 - **Local packages** — Open AppImage, Flatpak, DEB, RPM and Pacman files from your file manager or choose them in Downloads. Kelowa confirms the file and installs it with the appropriate backend.
 - **GitHub Releases** — Find, download and install compatible release assets.

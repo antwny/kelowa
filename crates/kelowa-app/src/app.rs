@@ -2614,7 +2614,7 @@ impl KelowaApp {
                         if convert {
                             this.ask_confirmation(
                                 ui::tr("Convert DEB/RPM to AppImage"),
-                                format!("{}\n\n{}", path.display(), ui::tr("Only convert trusted packages. No installation scripts will run. Homebrew libraries may be copied. The result is saved in Downloads and may not work on other systems.")),
+                                format!("{}\n\n{} {}", path.display(), ui::tr("Only convert trusted packages. No installation scripts will run. Homebrew libraries may be copied. The result is saved in Downloads and may not work on other systems."), ui::tr("Kelowa may download a SHA-256-verified AppImage runtime.")),
                                 ui::tr("Convert"),
                                 ConfirmAction::ConvertPackage(path),
                                 cx,
@@ -3507,11 +3507,10 @@ impl KelowaApp {
         self.translating = Some(key.clone());
         self.translation_paused = None;
         let cache = self.services.paths.app_cache_dir();
-        let end = key.source.floor_char_boundary(4000);
-        let input = key.source[..end].to_owned();
+        let source = key.source.clone();
         let app_name = key.name.clone();
         let job = self.services.runtime.spawn_blocking(move || {
-            crate::translation::translate(&cache, &input, target, &app_name)
+            crate::translation::translate(&cache, &source, target, &app_name)
         });
         cx.spawn(async move |this, cx| {
             let result = job
@@ -3526,8 +3525,9 @@ impl KelowaApp {
                     return;
                 }
                 match result {
-                    Ok(mut value) => {
-                        if end < key.source.len() {
+                    Ok(output) => {
+                        let mut value = output.text;
+                        if output.partial {
                             value.push_str("… ");
                             value.push_str(&ui::tr("(partial translation)"));
                         }

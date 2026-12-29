@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0 — 2026-12-29
+
+- Adiciona interface em português do Brasil, detecção de localidade pt-BR, instalador e site traduzidos.
+- Adiciona tradução automática sob demanda das descrições públicas do catálogo com cache local por idioma e preservação do nome original dos aplicativos.
+- Adiciona conversão experimental local de pacotes DEB/RPM em AppImage, com runtime AppImage verificado, fallback de bibliotecas do Homebrew e proteções de extração e permissões.
+- Melhora a compatibilidade com hosts image-managed Bluefin e GNOME OS e respeita `XDG_DATA_DIRS`.
+
+## 0.6.0 — 2026-12-19
+
+- Refina o banner em destaque, seleção de capturas, atalhos de categoria, cartões de coleção e navegação em carrossel.
+- Adiciona navegação completa pelas coleções e reorganiza Fontes em torno de gerenciadores e catálogos disponíveis.
+- Melhora Instalados, Atualizações, seleção por atualização e histórico de downloads.
+- Preserva permissões executáveis ao restaurar uma autoatualização com falha e permite cancelar durante o download.
+- Usa cores semânticas de superfície na navegação e nos controles de busca em temas claros e personalizados.
+
 ## 0.5.0 — 2026-12-09
 
 - Refine navigation, header spacing, featured banner and app cards across light and dark themes.

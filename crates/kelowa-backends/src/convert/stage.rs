@@ -25,6 +25,47 @@ fn check(cancel: &CancelToken) -> Result<()> {
     }
 }
 
+const MAX_EXPANDED_SIZE: u64 = 8 * 1024 * 1024 * 1024;
+
+async fn check_expanded_size(tool: &str, archive: &Path, cancel: &CancelToken) -> Result<()> {
+    check(cancel)?;
+    let path = archive.to_str().ok_or_else(|| unsafe_path(archive))?;
+    let mut total = 0u64;
+    let mut valid = true;
+    let mut entries = 0u64;
+    let listing = CommandSpec::new(tool)
+        .env("LC_ALL", "C")
+        .args(["--numeric-owner", "-tvf", path])
+        .timeout(Duration::from_secs(120))
+        .output();
+    // Unlike progress streaming, bounded capture rejects incomplete listings.
+    let output = tokio::select! {
+        result = listing => result?.require_success("bsdtar")?,
+        _ = cancel.cancelled() => return Err(Error::Cancelled),
+    };
+    for line in output.stdout.lines() {
+        entries += 1;
+        let size = line
+            .split_whitespace()
+            .nth(4)
+            .and_then(|value| value.parse::<u64>().ok());
+        match size {
+            Some(size) => total = total.saturating_add(size),
+            None => valid = false,
+        }
+    }
+    if !valid || entries > 200_000 {
+        return Err(unsupported("Could not verify the package contents safely"));
+    }
+    if total > MAX_EXPANDED_SIZE {
+        return Err(Error::Verification(format!(
+            "Package would expand beyond the {} limit",
+            kelowa_core::util::human_bytes(MAX_EXPANDED_SIZE)
+        )));
+    }
+    Ok(())
+}
+
 async fn extract(
     tool: &str,
     source: &Path,
@@ -95,9 +136,11 @@ pub(super) async fn prepare(source: &Path, appdir: &Path, cancel: &CancelToken) 
             {
                 return Err(unsupported("Unsupported Debian data archive"));
             }
+            check_expanded_size(&tool, data, cancel).await?;
             extract(&tool, data, &root, &[], cancel).await?;
         }
         Some("rpm") if magic.starts_with(b"\xed\xab\xee\xdb") => {
+            check_expanded_size(&tool, &source, cancel).await?;
             extract(&tool, &source, &root, &[], cancel).await?;
         }
         _ => return Err(unsupported("Expected a local .deb or .rpm package")),
@@ -116,10 +159,20 @@ fn stage(root: &Path, cancel: &CancelToken) -> Result<PathBuf> {
     let mut dirs = vec![root.to_owned()];
     let mut desktops = Vec::new();
     let mut icons = Vec::new();
+    let mut expanded = 0u64;
     while let Some(dir) = dirs.pop() {
         for p in children(&dir)? {
             check(cancel)?;
             let meta = p.symlink_metadata().map_err(|e| Error::io(&p, e))?;
+            if meta.is_file() {
+                expanded = expanded.saturating_add(meta.len());
+                if expanded > MAX_EXPANDED_SIZE {
+                    return Err(Error::Verification(format!(
+                        "Package expands beyond the {} limit",
+                        kelowa_core::util::human_bytes(MAX_EXPANDED_SIZE)
+                    )));
+                }
+            }
             if dir == root
                 && (p.ends_with("AppRun")
                     || p.ends_with(".DirIcon")
@@ -292,6 +345,21 @@ fn native_elf(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rejects_oversized_or_incomplete_listings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = tmp.path().join("listing");
+        for line in ["-rw-r--r-- 0 0 0 8589934593 Dec 1 00:00 file", "invalid"] {
+            fs::write(&tool, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(
+                check_expanded_size(tool.to_str().unwrap(), tmp.path(), &CancelToken::new())
+                    .await
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn normalizes_launcher_and_resolves_internal_link() {

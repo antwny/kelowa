@@ -33,6 +33,7 @@ Description: Kelowa test
 EOF
 printf '#!/bin/sh\ntouch "%s/unexpected"\n' "$work" >package/DEBIAN/postinst
 chmod 755 package/DEBIAN/postinst
+chmod 755 package/DEBIAN
 dpkg-deb --build package demo-deb.deb
 cat >demo.spec <<EOF
 Name: kelowatest
@@ -59,8 +60,13 @@ if HOMEBREW_PREFIX="$work/empty" "$kelowa" --convert-appimage demo-deb.deb; then
     echo 'Missing dependency accepted' >&2
     exit 1
 fi
-for pkg in demo-deb.deb demo-rpm.rpm; do
+cp demo-deb.deb collision.deb
+cp demo-rpm.rpm collision.rpm
+cp demo-deb.deb upper.DEB
+for pkg in demo-deb.deb demo-rpm.rpm collision.deb collision.rpm upper.DEB; do
     image=$("$kelowa" --convert-appimage "$work/$pkg")
+    ext=${pkg##*.}
+    test "$(basename "$image")" = "${pkg%.*}-${ext,,}-$(uname -m).AppImage"
     test -x "$image"
     test ! -e "$work/unexpected"
     test "$("$image" 'argument with spaces')" = 'argument with spaces'
@@ -68,5 +74,5 @@ for pkg in demo-deb.deb demo-rpm.rpm; do
         echo 'Overwrote an existing AppImage' >&2
         exit 1
     fi
-    echo "OK: $pkg"
+    echo "OK: $pkg -> $(basename "$image")"
 done

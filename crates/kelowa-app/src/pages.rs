@@ -4439,7 +4439,7 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         behavior = behavior
             .child(ui::setting_row(
                 ui::tr("Translate descriptions automatically"),
-                ui::tr("When you open details, sends the public English text to MyMemory. Translations are kept in the local cache."),
+                ui::tr("When you open details, sends the public description text to MyMemory. Translations are kept in the local cache."),
                 ui::switch(
                     "translate-catalog-auto",
                     app.settings.translate_catalog,

@@ -1,6 +1,6 @@
-//! Automatic on-demand translation of English catalog copy into the currently
-//! selected Kelowa interface language. Never submit account data, local paths,
-//! search queries or entire catalog feeds.
+//! Automatic on-demand translation of public catalog descriptions into the
+//! currently selected Kelowa interface language. Never submit account data,
+//! local paths, search queries or entire catalog feeds.
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const LIMIT: usize = 500; // MyMemory's q parameter is limited in UTF-8 bytes.
+const MAX_TRANSLATION_BYTES: usize = 4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateError {
@@ -31,13 +32,20 @@ struct Reply {
     response_status: serde_json::Value,
     response_data: Option<Translation>,
     #[serde(default)]
-    quota_finished: bool,
+    response_details: Option<String>,
+    #[serde(default)]
+    quota_finished: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Translation {
     translated_text: String,
+}
+
+pub struct TranslationOutput {
+    pub text: String,
+    pub partial: bool,
 }
 
 /// MyMemory language pair target for each non-English language supported by
@@ -54,10 +62,21 @@ pub fn should_translate(language: &str, text: &str) -> bool {
     target_language(language).is_some() && text.chars().any(char::is_alphabetic)
 }
 
-fn parse(bytes: &[u8]) -> Result<String, TranslateError> {
+fn parse(bytes: &[u8], source: &str) -> Result<String, TranslateError> {
     let reply: Reply = serde_json::from_slice(bytes).map_err(|_| TranslateError::Failed)?;
-    if reply.quota_finished || reply.response_status == 429 || reply.response_status == "429" {
+    if reply.quota_finished == Some(true)
+        || reply.response_status == 429
+        || reply.response_status == "429"
+    {
         return Err(TranslateError::Quota);
+    }
+    if reply
+        .response_details
+        .as_deref()
+        .is_some_and(|details| details.to_ascii_uppercase().contains("DISTINCT LANGUAGES"))
+    {
+        // MyMemory reports this when auto-detection already matches the target.
+        return Ok(source.to_owned());
     }
     if reply.response_status != 200 && reply.response_status != "200" {
         return Err(TranslateError::Failed);
@@ -152,10 +171,10 @@ fn restore_app_name(
     Ok(result)
 }
 
-fn safe_chunk_end(text: &str, end: usize) -> usize {
+fn safe_cut_end(text: &str, end: usize, min: usize) -> usize {
     let cut = text[..end]
         .rfind(char::is_whitespace)
-        .filter(|&i| i > LIMIT / 2)
+        .filter(|&i| i > min)
         .unwrap_or(end);
     let prefix = &text[..cut];
     if let Some(open) = prefix.rfind("[[") {
@@ -173,7 +192,7 @@ fn chunks(mut text: &str) -> Vec<&str> {
     let mut result = Vec::new();
     while text.len() > LIMIT {
         let end = text.floor_char_boundary(LIMIT);
-        let cut = safe_chunk_end(text, end);
+        let cut = safe_cut_end(text, end, LIMIT / 2);
         if cut == 0 {
             // Only reachable for an unclosed placeholder larger than LIMIT.
             break;
@@ -187,10 +206,31 @@ fn chunks(mut text: &str) -> Vec<&str> {
     result
 }
 
+/// Protect the original app name first, then truncate only at a safe boundary,
+/// so an app name that straddles the limit can never be sent partially.
+fn prepare(text: &str, app_name: &str) -> (ProtectedName, bool) {
+    let mut protected = protect_app_name(text.trim(), app_name);
+    let mut partial = false;
+    if protected.text.len() > MAX_TRANSLATION_BYTES {
+        let end = protected.text.floor_char_boundary(MAX_TRANSLATION_BYTES);
+        let cut = safe_cut_end(&protected.text, end, end / 2);
+        if cut > 0 {
+            protected.text.truncate(cut);
+            let trimmed = protected.text.trim_end().len();
+            protected.text.truncate(trimmed);
+            protected
+                .names
+                .retain(|(token, _)| protected.text.contains(token.as_str()));
+            partial = true;
+        }
+    }
+    (protected, partial)
+}
+
 fn request(text: &str, target: &str) -> Result<String, TranslateError> {
     let response = ureq::get("https://api.mymemory.translated.net/get")
         .query("q", text)
-        .query("langpair", format!("en|{target}"))
+        .query("langpair", format!("Autodetect|{target}"))
         .config()
         .https_only(true)
         .max_redirects(0)
@@ -211,7 +251,22 @@ fn request(text: &str, target: &str) -> Result<String, TranslateError> {
         .take(128 * 1024)
         .read_to_end(&mut bytes)
         .map_err(|_| TranslateError::Failed)?;
-    parse(&bytes)
+    parse(&bytes, text)
+}
+
+fn valid_tokens(source: &str, value: &str) -> bool {
+    let mut rest = value.to_owned();
+    for part in source.split(NAME_TOKEN_PREFIX).skip(1) {
+        let Some((index, _)) = part.split_once("]]") else {
+            return false;
+        };
+        let token = format!("{NAME_TOKEN_PREFIX}{index}]]");
+        if rest.matches(&token).count() != 1 {
+            return false;
+        }
+        rest = rest.replace(&token, "");
+    }
+    !rest.contains(NAME_TOKEN_PREFIX)
 }
 
 fn cached(
@@ -225,10 +280,14 @@ fn cached(
         && meta.len() <= 4096
         && let Ok(value) = std::fs::read_to_string(&path)
         && !value.trim().is_empty()
+        && valid_tokens(text, &value)
     {
         return Ok(value);
     }
     let value = fetch(text)?;
+    if !valid_tokens(text, &value) {
+        return Err(TranslateError::Failed);
+    }
     if std::fs::create_dir_all(dir).is_ok()
         && let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir)
         && tmp.write_all(value.as_bytes()).is_ok()
@@ -246,15 +305,18 @@ pub fn translate(
     text: &str,
     language: &str,
     app_name: &str,
-) -> Result<String, TranslateError> {
+) -> Result<TranslationOutput, TranslateError> {
     let target = target_language(language).ok_or(TranslateError::Failed)?;
-    let dir = cache.join(format!("translations/mymemory-en-{target}"));
-    let protected = protect_app_name(text.trim(), app_name);
+    let dir = cache.join(format!("translations/mymemory-auto-{target}"));
+    let (protected, partial) = prepare(text, app_name);
     let mut translated = Vec::new();
     for part in chunks(&protected.text) {
         translated.push(cached(&dir, part, |part| request(part, target))?);
     }
-    restore_app_name(translated.join(" "), &protected.names)
+    Ok(TranslationOutput {
+        text: restore_app_name(translated.join(" "), &protected.names)?,
+        partial,
+    })
 }
 
 #[cfg(test)]
@@ -312,6 +374,24 @@ mod tests {
     }
 
     #[test]
+    fn truncation_happens_after_name_protection() {
+        let prefix = format!("{} ", "a".repeat(MAX_TRANSLATION_BYTES - 7));
+        let text = format!("{prefix}Firefox is a fast browser.");
+        let (prepared, partial) = prepare(&text, "Firefox");
+        assert!(partial);
+        assert!(prepared.text.len() <= MAX_TRANSLATION_BYTES);
+        assert!(!prepared.text.contains("Firefox"));
+        assert!(prepared.names.is_empty());
+        assert!(
+            !prepared.text.contains("[[")
+                || prepared
+                    .names
+                    .iter()
+                    .all(|(token, _)| prepared.text.contains(token.as_str()))
+        );
+    }
+
+    #[test]
     fn respects_utf8_byte_limit() {
         let text = "🦀".repeat(300);
         let parts = chunks(&text);
@@ -322,25 +402,39 @@ mod tests {
 
     #[test]
     fn rejects_quota_and_error_responses() {
+        assert_eq!(parse(br#"{"responseStatus":"403","responseDetails":"PLEASE SELECT TWO DISTINCT LANGUAGES","quotaFinished":null}"#, "Jogos").unwrap(), "Jogos");
+        assert!(!valid_tokens("[[KELOWA_NAME_0]]", "Firefox"));
         assert_eq!(
-            parse(br#"{"responseStatus":200,"responseData":{"translatedText":"Jogos"}}"#).unwrap(),
+            parse(
+                br#"{"responseStatus":200,"responseData":{"translatedText":"Jogos"}}"#,
+                "Games"
+            )
+            .unwrap(),
             "Jogos"
         );
         assert_eq!(
-            parse(br#"{"responseStatus":"429","quotaFinished":true}"#),
+            parse(br#"{"responseStatus":"429","quotaFinished":true}"#, "Games"),
             Err(TranslateError::Quota)
         );
         assert_eq!(
-            parse(br#"{"responseStatus":403}"#),
+            parse(br#"{"responseStatus":403}"#, "Games"),
             Err(TranslateError::Failed)
+        );
+        assert_eq!(
+            parse(
+                br#"{"responseStatus":"403","responseDetails":"PLEASE SELECT TWO DISTINCT LANGUAGES"}"#,
+                "Juegos"
+            )
+            .unwrap(),
+            "Juegos"
         );
     }
 
     #[test]
     fn cache_is_keyed_by_source_and_target_and_never_stores_failures() {
         let dir = tempfile::tempdir().unwrap();
-        let pt = dir.path().join("translations/mymemory-en-pt-BR");
-        let es = dir.path().join("translations/mymemory-en-es");
+        let pt = dir.path().join("translations/mymemory-auto-pt-BR");
+        let es = dir.path().join("translations/mymemory-auto-es");
         assert!(cached(&pt, "Games", |_| Err(TranslateError::Failed)).is_err());
         cached(&pt, "Games", |_| Ok("Jogos".into())).unwrap();
         assert_eq!(cached(&pt, "Games", |_| panic!()).unwrap(), "Jogos");
@@ -366,9 +460,10 @@ mod tests {
         for language in ["pt-BR", "es"] {
             let text = "Firefox is a fast browser. Use Firefox for private browsing.";
             let translated = translate(cache.path(), text, language, "Firefox").unwrap();
-            assert!(translated.contains("Firefox"));
-            assert!(!translated.contains(NAME_TOKEN_PREFIX));
-            println!("{language}: {translated}");
+            assert!(translated.text.contains("Firefox"));
+            assert!(!translated.partial);
+            assert!(!translated.text.contains(NAME_TOKEN_PREFIX));
+            println!("{language}: {}", translated.text);
         }
     }
 }

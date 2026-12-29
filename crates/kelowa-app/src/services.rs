@@ -24,6 +24,55 @@ use kelowa_core::model::{
     AppEntry, Backend, IconRef, InstalledApp, ProgressEvent, Release, Update,
 };
 
+fn conversion_error(error: kelowa_core::Error, language: &str) -> kelowa_core::Error {
+    use kelowa_core::Error;
+    match (language, error) {
+        ("pt-BR", Error::CommandMissing(tool)) => Error::Other(format!(
+            "Ferramenta necessária não encontrada: {tool}. Instale bsdtar, readelf e mksquashfs ou use o Homebrew."
+        )),
+        ("es", Error::CommandMissing(tool)) => Error::Other(format!(
+            "No se encontró la herramienta necesaria: {tool}. Instala bsdtar, readelf y mksquashfs o usa Homebrew."
+        )),
+        ("pt-BR", Error::Verification(detail))
+            if detail.starts_with("Missing shared libraries:") =>
+        {
+            Error::Other(format!(
+                "Bibliotecas compartilhadas ausentes:{}",
+                detail.trim_start_matches("Missing shared libraries:")
+            ))
+        }
+        ("es", Error::Verification(detail))
+            if detail.starts_with("Missing shared libraries:") =>
+        {
+            Error::Other(format!(
+                "Bibliotecas compartidas ausentes:{}",
+                detail.trim_start_matches("Missing shared libraries:")
+            ))
+        }
+        ("pt-BR", Error::Network(_) | Error::Http { .. }) => Error::Other(
+            "Não foi possível baixar o runtime AppImage necessário. Verifique a conexão ou defina KELOWA_APPIMAGE_RUNTIME."
+                .into(),
+        ),
+        ("es", Error::Network(_) | Error::Http { .. }) => Error::Other(
+            "No se pudo descargar el runtime AppImage necesario. Comprueba la conexión o define KELOWA_APPIMAGE_RUNTIME."
+                .into(),
+        ),
+        ("pt-BR", Error::Unsupported(detail)) => {
+            Error::Other(format!("Conversão não suportada: {detail}"))
+        }
+        ("es", Error::Unsupported(detail)) => {
+            Error::Other(format!("Conversión no compatible: {detail}"))
+        }
+        ("pt-BR", Error::Verification(detail)) => {
+            Error::Other(format!("Falha na verificação da conversão: {detail}"))
+        }
+        ("es", Error::Verification(detail)) => {
+            Error::Other(format!("Falló la verificación de la conversión: {detail}"))
+        }
+        (_, error) => error,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalPackageKind {
     AppImage,
@@ -2235,6 +2284,7 @@ impl Services {
     pub(crate) fn convert_package(self: &Arc<Self>, path: PathBuf) {
         let dir = self.paths.downloads_dir();
         let db = self.db.clone();
+        let language = self.settings().language;
         let label = format!(
             "{}: {}",
             crate::ui::tr("Convert"),
@@ -2244,7 +2294,9 @@ impl Services {
             format!("convert:{}", path.display()),
             label,
             move |cancel, _| async move {
-                let file = kelowa_backends::convert::package(&path, &dir, &cancel).await?;
+                let file = kelowa_backends::convert::package(&path, &dir, &cancel)
+                    .await
+                    .map_err(|error| conversion_error(error, &language))?;
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
                 db.record_download(kelowa_database::DownloadRecord {
                     name: &name,
