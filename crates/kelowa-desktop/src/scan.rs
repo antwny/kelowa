@@ -79,8 +79,10 @@ pub fn scan_desktop_entries() -> Vec<DesktopEntry> {
     } else if let Some(home) = &home {
         dirs.push(home.join(".local/share/applications"));
     }
-    dirs.push(PathBuf::from("/usr/local/share/applications"));
-    dirs.push(PathBuf::from("/usr/share/applications"));
+    let data_dirs = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    dirs.extend(application_dirs(&data_dirs));
     dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
     if let Some(home) = &home {
         dirs.push(home.join(".local/share/flatpak/exports/share/applications"));
@@ -106,6 +108,12 @@ pub fn scan_desktop_entries() -> Vec<DesktopEntry> {
     let mut out: Vec<DesktopEntry> = seen.into_values().collect();
     out.sort_by_key(|a| a.name.to_lowercase());
     out
+}
+
+fn application_dirs(value: &std::ffi::OsStr) -> impl Iterator<Item = PathBuf> + '_ {
+    std::env::split_paths(value)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join("applications"))
 }
 
 fn parse_desktop_file(path: &std::path::Path) -> Option<DesktopEntry> {
@@ -162,6 +170,18 @@ fn parse_desktop_file(path: &std::path::Path) -> Option<DesktopEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn respects_prefix_order_and_ignores_relative_data_dirs() {
+        let dirs = application_dirs("/brew/share::relative:/usr/share".as_ref());
+        assert_eq!(
+            dirs.collect::<Vec<_>>(),
+            [
+                PathBuf::from("/brew/share/applications"),
+                PathBuf::from("/usr/share/applications"),
+            ]
+        );
+    }
 
     #[test]
     fn parses_minimal_entry() {

@@ -1292,14 +1292,14 @@ impl Services {
             });
         }
         if apt_query.trim().chars().count() >= 2 {
+            let allow_native = self.allow_native_tools();
             let settings = self.settings();
             let tx = self.tx.clone();
             self.runtime.spawn(async move {
                 let mut results = Vec::new();
-                for backend in native::ADAPTERS
-                    .into_iter()
-                    .filter(|b| settings.source_enabled(b.source()) && b.available())
-                {
+                for backend in native::ADAPTERS.into_iter().filter(|b| {
+                    allow_native && settings.source_enabled(b.source()) && b.available()
+                }) {
                     match backend.search(&apt_query, 30).await {
                         Ok(packages) => results.extend(packages),
                         Err(error) => {
@@ -1719,6 +1719,13 @@ impl Services {
         });
     }
 
+    fn allow_native_tools(&self) -> bool {
+        self.system
+            .lock()
+            .ok()
+            .is_some_and(|system| system.as_ref().is_some_and(|host| !host.is_image_managed()))
+    }
+
     /// Installs Flatpak through the detected native package manager (with its
     /// normal authentication prompt) and adds Flathub to the user's scope.
     pub fn setup_flatpak(self: &Arc<Self>) -> u64 {
@@ -1739,8 +1746,10 @@ impl Services {
         } else {
             [Backend::Pacman, Backend::Apt, Backend::Dnf, Backend::Zypper]
         };
+        let allow_native = self.allow_native_tools();
         let manager = manager_order
             .into_iter()
+            .filter(|_| allow_native)
             .find(|source| native::adapter(*source).is_some_and(|adapter| adapter.available()));
         let services = self.clone();
         self.start_operation("Setting up Flathub", move |cancel, progress| async move {
@@ -1792,6 +1801,9 @@ impl Services {
     }
 
     pub fn install_app(self: &Arc<Self>, entry: AppEntry) -> Option<u64> {
+        if native::adapter(entry.backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         if !self.settings().source_enabled(entry.backend) {
             let _ = self.tx.try_send(AppEvent::Toast {
                 ok: false,
@@ -1987,6 +1999,9 @@ impl Services {
         name: String,
         scope: Option<String>,
     ) -> Option<u64> {
+        if native::adapter(backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         let operation_key = format!(
             "remove:{}:{}:{}",
             backend.id(),
@@ -2042,6 +2057,9 @@ impl Services {
     }
 
     pub fn update_item(self: &Arc<Self>, update: Update) -> Option<u64> {
+        if native::adapter(update.backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         if update.backend == Backend::GitHub {
             let release = update.github_release?;
             let asset_name = update.github_asset_name?;
@@ -2130,6 +2148,9 @@ impl Services {
     }
 
     pub fn update_all(self: &Arc<Self>, backend: Backend) -> Option<u64> {
+        if native::adapter(backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         let operation_key = format!("update-all:{}", backend.id());
         match backend {
             Backend::Flatpak => {

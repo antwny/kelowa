@@ -18,7 +18,18 @@ pub struct SystemInfo {
 }
 
 impl SystemInfo {
+    pub fn is_image_managed(&self) -> bool {
+        self.distro_id == "bluefin"
+            || self.distro_id.starts_with("bluefin-")
+            || std::iter::once(self.distro_id.as_str())
+                .chain(self.distro_like.split_whitespace())
+                .any(|id| matches!(id, "org.gnome.os" | "gnomeos" | "gnome-os"))
+    }
+
     pub fn native_backend(&self) -> Option<Backend> {
+        if self.is_image_managed() {
+            return None;
+        }
         let family = format!("{} {}", self.distro_id, self.distro_like);
         let words: Vec<&str> = family.split_whitespace().collect();
         if words
@@ -192,7 +203,7 @@ pub async fn detect() -> SystemInfo {
         detail: "Public GitHub API; set GITHUB_TOKEN for a higher rate limit".into(),
     };
 
-    SystemInfo {
+    let mut system = SystemInfo {
         version_id: os_release.get("VERSION_ID").cloned().unwrap_or_default(),
         distro_like: os_release.get("ID_LIKE").cloned().unwrap_or_default(),
         session: std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into()),
@@ -204,7 +215,18 @@ pub async fn detect() -> SystemInfo {
         backends: vec![flatpak, apt, pacman, aur, dnf, zypper, appimage, github],
         polkit_agent: polkit_agent_running(),
         desktop,
+    };
+    if system.is_image_managed() {
+        for status in &mut system.backends {
+            if crate::native::adapter(status.backend).is_some() {
+                *status = unavailable(
+                    status.backend,
+                    "Image-managed host; use Flatpak or AppImage",
+                );
+            }
+        }
     }
+    system
 }
 
 fn unavailable(backend: Backend, detail: &str) -> BackendStatus {
@@ -279,6 +301,10 @@ mod tests {
             ("ubuntu", "debian", Some(Backend::Apt)),
             ("cachyos", "arch", Some(Backend::Pacman)),
             ("fedora", "", Some(Backend::Dnf)),
+            ("bluefin", "fedora", None),
+            ("bluefin-dakota", "org.gnome.os", None),
+            ("org.gnome.os", "debian", None),
+            ("derivative", "fedora org.gnome.os", None),
             ("opensuse-tumbleweed", "suse", Some(Backend::Zypper)),
             ("unknown", "", None),
         ] {
