@@ -356,6 +356,7 @@ pub(crate) enum ConfirmAction {
         name: String,
     },
     LocalFile(PathBuf),
+    ConvertPackage(PathBuf),
     DeleteDownloads,
     DeleteDownloadFile(i64),
     RemoveDownloadRecord(i64),
@@ -2497,11 +2498,11 @@ impl KelowaApp {
         }
     }
 
-    pub(crate) fn open_local_file_picker(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_local_file_picker(&mut self, convert: bool, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: true,
+            multiple: !convert,
             prompt: Some(ui::tr("Choose packages").into()),
         });
         cx.spawn(async move |this, cx| {
@@ -2509,7 +2510,17 @@ impl KelowaApp {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(Some(paths))) => {
                     for path in paths {
-                        this.enqueue_local_file(path, cx);
+                        if convert {
+                            this.ask_confirmation(
+                                ui::tr("Convert DEB/RPM to AppImage"),
+                                format!("{}\n\n{}", path.display(), ui::tr("Only convert trusted packages. No installation scripts will run. Homebrew libraries may be copied. The result is saved in Downloads and may not work on other systems.")),
+                                ui::tr("Convert"),
+                                ConfirmAction::ConvertPackage(path),
+                                cx,
+                            );
+                        } else {
+                            this.enqueue_local_file(path, cx);
+                        }
                     }
                 }
                 Ok(Ok(None)) => {}
@@ -2579,6 +2590,9 @@ impl KelowaApp {
                 }
                 ConfirmAction::LocalFile(path) => {
                     self.services.install_local_file(path);
+                }
+                ConfirmAction::ConvertPackage(path) => {
+                    self.services.convert_package(path);
                 }
                 ConfirmAction::DeleteDownloads => {
                     self.services.clear_downloads();

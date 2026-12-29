@@ -47,6 +47,7 @@ and download pages.
 - **Discover** — Explore popular apps, trending projects and recent releases.
 - **Flatpak** — Discover, install and update apps from Flathub.
 - **AppImage** — Discover and install apps with desktop integration.
+- **[Experimental local conversion](docs/CONVERSION.md)** — Convert supported desktop DEB and RPM packages to AppImage without installing them.
 - **PkgForge AnyLinux** — Browse its AppImage metadata alongside AppImage Vault; Kelowa resolves compatible GitHub release assets only when you install.
 - **Local packages** — Open AppImage, Flatpak, DEB, RPM and Pacman files from your file manager or choose them in Downloads. Kelowa confirms the file and installs it with the appropriate backend.
 - **GitHub Releases** — Find, download and install compatible release assets.

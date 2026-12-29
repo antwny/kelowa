@@ -27,6 +27,9 @@ pub fn tr(text: &str) -> String {
         return text.to_string();
     }
     match text {
+        "Convert" => "Convertir",
+        "Convert DEB/RPM to AppImage" => "Convertir DEB/RPM a AppImage",
+        "Only convert trusted packages. No installation scripts will run. Homebrew libraries may be copied. The result is saved in Downloads and may not work on other systems." => "Convierte solo paquetes de confianza. No se ejecutarán scripts de instalación. Se podrán copiar bibliotecas de Homebrew. El archivo se guardará en Descargas y podría no funcionar en otros sistemas.",
         "Discover" => "Descubrir", "Categories" => "Categorías", "Installed" => "Instaladas",
         "Updates" => "Actualizaciones", "Sources" => "Fuentes", "Downloads" => "Descargas",
         "Settings" => "Ajustes", "About" => "Acerca de", "Search results" => "Resultados de búsqueda",
