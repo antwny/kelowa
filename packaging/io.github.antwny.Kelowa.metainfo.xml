@@ -10,9 +10,9 @@
   <developer id="io.github.antwny"><name>antwny</name></developer>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="0.7.0" date="2026-12-29">
+    <release version="0.7.0" date="2027-01-01">
       <description>
-        <p>Add Brazilian Portuguese localisation, automatic catalogue description translation and a Portuguese website.</p>
+        <p>Add Brazilian Portuguese localisation, optional catalogue description translation and a multilingual website with documentation.</p>
         <p>Add experimental local DEB/RPM to AppImage conversion with Homebrew library fallback and a verified runtime download.</p>
         <p>Improve compatibility with image-managed Bluefin and GNOME OS hosts.</p>
       </description>

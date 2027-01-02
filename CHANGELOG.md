@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.7.0 — 2026-12-29
+## 0.7.0 — 2027-01-01
 
 - Adiciona interface em português do Brasil, detecção de localidade pt-BR, instalador e site traduzidos.
-- Adiciona tradução automática sob demanda das descrições públicas do catálogo com cache local por idioma e preservação do nome original dos aplicativos.
+- Adiciona tradução opcional das descrições públicas do catálogo com cache local por idioma e preservação do nome original dos aplicativos. A tradução automática vem desativada por padrão e pode ser ativada nas configurações; também é possível traduzir manualmente cada descrição.
+- Adiciona documentação web em espanhol e português do Brasil, além de uma seção de colaboradores no Sobre.
 - Adiciona conversão experimental local de pacotes DEB/RPM em AppImage, com runtime AppImage verificado, fallback de bibliotecas do Homebrew e proteções de extração e permissões.
 - Melhora a compatibilidade com hosts image-managed Bluefin e GNOME OS e respeita `XDG_DATA_DIRS`.
 
