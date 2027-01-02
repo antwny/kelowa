@@ -1,0 +1,45 @@
+---
+title: Contribuir
+description: Prepara el entorno de desarrollo y propone cambios concretos para Kelowa.
+---
+
+## Antes de cambiar el código
+
+Lee la [guía para contribuir](https://github.com/antwny/kelowa/blob/main/docs/CONTRIBUTING.md), las notas de arquitectura y la lista de dependencias. Busca issues o conversaciones existentes antes de empezar una función extensa. Mantén cada cambio en el crate responsable del comportamiento.
+
+## Preparar el entorno
+
+Clona el repositorio y usa las dependencias bloqueadas del workspace:
+
+```sh
+git clone https://github.com/antwny/kelowa.git
+cd kelowa
+cargo build --locked -p kelowa-app
+```
+
+Para trabajar en la web:
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+La portada usa Astro y la documentación Astro Starlight. El texto de portada vive en `web/src/content/site.ts`; los originales y traducciones de documentación están en `web/src/content/docs/`.
+
+## Límites del código
+
+- Mantén el renderizado GPUI en la capa de aplicación y lleva el trabajo largo a servicios o backends.
+- Conserva el comportamiento de instalación y eliminación de cada backend.
+- Ejecuta comandos bloqueantes del sistema fuera de la ruta de renderizado.
+- Expón estados de carga, vacío y error sin bloquear las demás páginas.
+- Limita las respuestas de red y valida datos externos antes de usarlos.
+- Evita dependencias nuevas cuando un crate del workspace o una API del sistema ya resuelva el problema.
+
+## Antes de abrir un pull request
+
+Formatea Rust con `cargo fmt --all`. Compila los destinos afectados y ejecuta las comprobaciones pertinentes. Para cambios de documentación, ejecuta `npm run build` y `npm run check:links` en `web/`. Describe el comportamiento visible, las limitaciones y las comprobaciones que realmente ejecutaste.
+
+## Informar de errores
+
+Incluye pasos para reproducir y detalles del entorno. Oculta tokens, cuentas, rutas personales y nombres de proyectos privados. No adjuntes paquetes si no tienes permiso para redistribuirlos.

@@ -1,0 +1,29 @@
+---
+title: Updates
+description: Understand application updates, Kelowa updates, and package manager ownership.
+---
+
+## Application updates
+
+The **Updates** page groups updates that Kelowa can identify from configured sources. Select the applications to update and review their source and version details before starting. Update availability depends on fresh catalog and release metadata; an offline source can leave information stale.
+
+Flatpak updates are handled through Flatpak. Native package updates are handled by the distribution's package manager. GitHub release updates depend on matching the installed project and a compatible release asset. Kelowa does not claim that every application has a universal update path.
+
+## Pre-releases
+
+The **Show pre-releases** setting controls whether GitHub releases marked as pre-release are considered during matching. Pre-releases can contain incomplete or unstable software. Review the project's release notes and publisher before installing one.
+
+## Update Kelowa
+
+The About page can check for the latest stable Kelowa release and install an update for a user-owned native installation. The updater verifies the published SHA-256 checksum before replacing files. The running application may need to restart to use the new version.
+
+If Kelowa was installed by a distribution package manager, update it through that manager. The self-updater does not own or replace package-manager-managed files.
+
+## Stale or missing updates
+
+1. Check the source status in **Sources**.
+2. Refresh catalog metadata if the source supports it.
+3. Confirm that the installed package still corresponds to the repository or app ID shown in its details.
+4. For a native package, check the host's configured repositories and update it with the native package manager if needed.
+
+An update appearing in a list is metadata, not a guarantee that installation will succeed. The package may have been withdrawn, a release asset may not match the host architecture, or the system may lack a required tool.

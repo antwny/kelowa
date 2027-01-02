@@ -28,7 +28,7 @@ use kelowa_core::model::{
 use kelowa_database::{DownloadRow, OperationRow};
 use kelowa_ui::{ACCENT, BG, ELEVATED, ERROR, SUCCESS, SURFACE, TEXT, TEXT_MUTED, alpha, color};
 
-use crate::services::{AppEvent, Services};
+use crate::services::{AppEvent, Contributor, Services};
 use crate::ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -563,10 +563,14 @@ pub struct KelowaApp {
     description_expanded: bool,
     translating: Option<TranslationKey>,
     translated: Option<(TranslationKey, String)>,
+    translated_visible: bool,
     translation_paused: Option<TranslationKey>,
 
     pub(crate) operation: Option<OperationState>,
     pub(crate) about_update_status: Option<(String, bool)>,
+    pub(crate) contributors: Vec<Contributor>,
+    pub(crate) contributors_loading: bool,
+    pub(crate) contributors_error: Option<String>,
     pub(crate) self_update_available: Option<String>,
     pub(crate) self_update_dismissed: bool,
     pub(crate) restart_update_ready: bool,
@@ -967,9 +971,13 @@ impl KelowaApp {
             description_expanded: false,
             translating: None,
             translated: None,
+            translated_visible: false,
             translation_paused: None,
             operation: None,
             about_update_status: None,
+            contributors: Vec::new(),
+            contributors_loading: true,
+            contributors_error: None,
             self_update_available: None,
             self_update_dismissed: false,
             restart_update_ready: false,
@@ -1152,6 +1160,20 @@ impl KelowaApp {
     pub(crate) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         match event {
             AppEvent::OpenLocalFile(path) => self.enqueue_local_file(path, cx),
+            AppEvent::Contributors(result) => {
+                self.contributors_loading = false;
+                match result {
+                    Ok(contributors) => {
+                        self.contributors = contributors;
+                        self.contributors_error = None;
+                    }
+                    Err(error) => {
+                        if self.contributors.is_empty() {
+                            self.contributors_error = Some(error);
+                        }
+                    }
+                }
+            }
             AppEvent::WindowEffects(caps) => self.capabilities = caps,
             AppEvent::CatalogProgress(message) => {
                 self.catalog_loading = Some(message);
@@ -3532,6 +3554,7 @@ impl KelowaApp {
                             value.push_str(&ui::tr("(partial translation)"));
                         }
                         this.translated = Some((key, value));
+                        this.translated_visible = true;
                     }
                     Err(error) => {
                         this.translation_paused = Some(key);
@@ -3550,7 +3573,7 @@ impl KelowaApp {
         app_name: String,
         cx: &mut Context<Self>,
     ) -> Div {
-        let panel = div().v_flex().items_start().gap_2();
+        let panel = div().v_flex().items_start().gap_1();
         let Some(target) = crate::translation::target_language(ui::language()) else {
             return panel;
         };
@@ -3567,32 +3590,57 @@ impl KelowaApp {
         {
             // Render third-party output as plain text, never Markdown or links.
             let translated = translated.clone();
+            let showing_translation = self.translated_visible;
             return panel
                 .child(
                     div()
-                        .text_size(px(12.))
-                        .text_color(color(TEXT_MUTED))
-                        .child(ui::tr("Automatic translation · MyMemory")),
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(color(TEXT_MUTED))
+                                .child(ui::tr(if showing_translation {
+                                    "Translated with MyMemory"
+                                } else {
+                                    "Original description"
+                                })),
+                        )
+                        .child(
+                            ui::button(
+                                "toggle-description-translation",
+                                ui::tr(if showing_translation {
+                                    "View original"
+                                } else {
+                                    "View translation"
+                                }),
+                                ui::ButtonTone::Ghost,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.translated_visible = !this.translated_visible;
+                                cx.notify();
+                            })),
+                        ),
                 )
-                .child(div().w_full().child(translated))
-                .child(
-                    ui::button(
-                        "hide-translation",
-                        ui::tr("Hide translation"),
-                        ui::ButtonTone::Ghost,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.translation_paused = this.translated.take().map(|(key, _)| key);
-                        cx.notify();
-                    })),
-                );
+                .child(div().w_full().child(if showing_translation {
+                    translated
+                } else {
+                    text
+                }));
         }
         if let Some(pending) = &self.translating {
-            return panel.child(if pending == &key {
-                ui::tr("Translating…")
-            } else {
-                ui::tr("Another translation is in progress…")
-            });
+            return panel.child(div().w_full().child(text)).child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(TEXT_MUTED))
+                    .child(if pending == &key {
+                        ui::tr("Translating…")
+                    } else {
+                        ui::tr("Another translation is in progress…")
+                    }),
+            );
         }
         if self.settings.translate_catalog
             && self.translation_paused.as_ref() != Some(&key)
@@ -3601,32 +3649,28 @@ impl KelowaApp {
                 || (std::env::var_os("GITHUB_TOKEN").is_none()
                     && std::env::var_os("KELOWA_GITHUB_TOKEN").is_none()))
         {
-            self.start_translation(text, app_name, cx);
-            return panel.child(ui::tr("Translating…"));
+            self.start_translation(text.clone(), app_name, cx);
+            return panel.child(div().w_full().child(text)).child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(TEXT_MUTED))
+                    .child(ui::tr("Translating…")),
+            );
         }
-        let notice = if target == "pt-BR" {
-            ui::tr("Sends the description to MyMemory to translate it into Portuguese.")
-        } else {
-            ui::tr("Sends the description to MyMemory to translate it into Spanish.")
-        };
+        let source = text.clone();
         panel
             .child(
                 ui::button(
                     "translate-catalog",
                     ui::tr("Translate description"),
-                    ui::ButtonTone::Secondary,
+                    ui::ButtonTone::Ghost,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_translation(text.clone(), app_name.clone(), cx);
+                    this.start_translation(source.clone(), app_name.clone(), cx);
                     cx.notify();
                 })),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(TEXT_MUTED))
-                    .child(notice),
-            )
+            .child(div().w_full().child(text))
     }
 
     pub(crate) fn detail_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -4043,25 +4087,14 @@ impl KelowaApp {
                 actions,
             ))
             .child(metrics);
-        if crate::translation::target_language(ui::language()).is_some()
+        let can_translate_description = !entry.description.trim().is_empty()
+            && crate::translation::target_language(ui::language()).is_some()
             && ((entry.backend == Backend::Flatpak && entry.origin.as_deref() == Some("flathub"))
                 || (entry.backend == Backend::AppImage
                     && matches!(
                         entry.catalog_provider.as_deref(),
                         Some("AppImage Vault" | "PkgForge AnyLinux")
-                    )))
-        {
-            let text = if entry.description.trim().is_empty()
-                || entry.description.trim() == entry.summary.trim()
-            {
-                entry.summary.clone()
-            } else {
-                format!("{}\n\n{}", entry.summary, entry.description)
-            };
-            if !text.trim().is_empty() {
-                page = page.child(self.translation_panel(text, entry.name.clone(), cx));
-            }
-        }
+                    )));
         let identity = entry.canonical_app_id.as_deref().unwrap_or(&entry.app_id);
         let mut seen_alternatives = std::collections::HashSet::new();
         let alternatives: Vec<AppEntry> = self
@@ -4165,11 +4198,30 @@ impl KelowaApp {
         } else if !entry.screenshots.is_empty() && !self.screenshots.contains_key(&entry.key) {
             page = page.child(div().child(ui::tr("Loading project screenshots…")));
         }
+        let translated_description = can_translate_description
+            .then(|| self.translation_panel(entry.description.clone(), entry.name.clone(), cx));
         page = page
             .child(div().v_flex().gap_2().when(
-                !entry.description.trim().is_empty()
-                    && entry.description.trim() != entry.summary.trim(),
+                translated_description.is_some()
+                    || (!entry.description.trim().is_empty()
+                        && entry.description.trim() != entry.summary.trim()),
                 |section| {
+                    if let Some(panel) = translated_description {
+                        return section.child(
+                            div()
+                                .v_flex()
+                                .gap_3()
+                                .w_full()
+                                .max_w(px(860.))
+                                .child(
+                                    div()
+                                        .text_size(px(17.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(ui::tr("Description")),
+                                )
+                                .child(panel),
+                        );
+                    }
                     let long = entry.description.chars().count() > 360;
                     let description = if long && !self.description_expanded {
                         kelowa_core::util::truncate_chars(&entry.description, 360)

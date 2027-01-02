@@ -1,0 +1,36 @@
+---
+title: Architecture
+description: A practical overview of Kelowa's UI, service, backend, and data layers.
+---
+
+Kelowa is a Rust workspace organized around a native GPUI interface and backend crates. The UI requests work through services and receives events; it does not directly perform long-running package operations while rendering a page.
+
+## Workspace crates
+
+| Crate | Responsibility |
+| --- | --- |
+| `kelowa-app` | Application entry point, GPUI screens, navigation, user interactions, and service orchestration |
+| `kelowa-core` | Shared application models, configuration, errors, and utilities |
+| `kelowa-backends` | Native package, Flatpak, AppImage, GitHub, download, and conversion operations |
+| `kelowa-catalog` | Catalog ingestion, AppImage and Flathub discovery, icons, and metadata |
+| `kelowa-desktop` | Desktop integration, launch behavior, system detection, and window effects |
+| `kelowa-database` | Persistent download and operation records |
+| `kelowa-ui` | Shared GPUI styling and widgets |
+
+## UI and service boundary
+
+The root application owns view state and renders the current page from that state. A dedicated Tokio runtime handles asynchronous and blocking work. Services send typed `AppEvent` values over a channel. The event pump updates application state on the GPUI side and notifies the view.
+
+Network and package work should not block the render path. Blocking system commands and synchronous HTTP clients are run on a blocking worker. Long operations report progress and can be queued or cancelled where the backend allows it.
+
+## Backend boundaries
+
+Each backend keeps its own capabilities and install semantics. The UI displays source identity, while the backend decides which command or API is valid. Bluefin and GNOME OS detection deliberately gates native host package operations. This avoids treating an image-managed operating system as an ordinary mutable Fedora host.
+
+## Persistent state
+
+Configuration and caches are user-scoped. The database records operation and download history. Cache entries can be refreshed or rebuilt; they are not the authoritative source of package ownership. The operating system's package database, Flatpak installation, or upstream release remains authoritative for the source that owns an app.
+
+## Web documentation
+
+The public site and documentation are built in the `web/` Astro project. The landing page stays at `/kelowa/`; Starlight documentation is mounted at `/kelowa/docs/` and builds static pages with local search indexing. Documentation pages are Markdown or MDX files under `web/src/content/docs/docs/`.

@@ -1,0 +1,45 @@
+---
+title: Contribuir
+description: Prepare o ambiente de desenvolvimento e proponha mudanças focadas para o Kelowa.
+---
+
+## Antes de alterar o código
+
+Leia o [guia de contribuição](https://github.com/antwny/kelowa/blob/main/docs/CONTRIBUTING.md), as notas de arquitetura e a lista de dependências. Procure issues ou discussões existentes antes de começar um recurso grande. Mantenha as alterações no crate responsável pelo comportamento.
+
+## Preparar o ambiente
+
+Clone o repositório e use as dependências travadas do workspace:
+
+```sh
+git clone https://github.com/antwny/kelowa.git
+cd kelowa
+cargo build --locked -p kelowa-app
+```
+
+Para desenvolver a web:
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+A página inicial usa Astro e a documentação usa Astro Starlight. O conteúdo da página fica em `web/src/content/site.ts`; os originais e as traduções da documentação ficam em `web/src/content/docs/`.
+
+## Limites do código
+
+- Mantenha a renderização GPUI na camada da aplicação e mova tarefas longas para serviços ou backends.
+- Preserve o comportamento de instalação e remoção próprio de cada backend.
+- Execute comandos bloqueantes do sistema fora do caminho de renderização.
+- Mostre estados de carregamento, vazio e erro sem bloquear outras telas.
+- Limite respostas de rede e valide dados externos antes de usá-los.
+- Evite dependências novas quando um crate do workspace ou uma API da plataforma já resolver o problema.
+
+## Antes de abrir um pull request
+
+Formate alterações Rust com `cargo fmt --all`. Compile os destinos afetados e execute as verificações relevantes. Para documentação web, rode `npm run build` e `npm run check:links` dentro de `web/`. Descreva o comportamento visível, os limites e as verificações realmente executadas.
+
+## Relatar um bug
+
+Inclua passos para reproduzir e detalhes do ambiente. Oculte tokens, dados de conta, caminhos pessoais e nomes de projetos privados. Não anexe pacotes sem permissão de redistribuição.

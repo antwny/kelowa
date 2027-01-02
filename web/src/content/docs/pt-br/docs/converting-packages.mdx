@@ -1,0 +1,44 @@
+---
+title: Converter pacotes locais para AppImage
+description: Use a conversão experimental de DEB/RPM e conheça suas limitações.
+---
+
+O Kelowa oferece um conversor **experimental** para pacotes DEB e RPM locais de fontes confiáveis. Ele organiza os arquivos do pacote em um AppDir e cria um AppImage sem executar scripts de manutenção nem instalar o pacote por um gerenciador nativo.
+
+É uma conversão de formato, não um sandbox. A extração não é isolada, o espaço expandido não tem limite rígido e o resultado depende do ABI, dos serviços de desktop, do runtime e das permissões do host.
+
+## Requisitos
+
+O conversor executa ferramentas externas como `bsdtar`, `readelf` e `mksquashfs`. Instale-as pela distribuição ou pelo Homebrew. A compilação pode incluir um runtime AppImage tipo 2; caso contrário, o Kelowa pode baixar um runtime independente fixado por SHA-256. Também é possível indicar um runtime confiável em `KELOWA_APPIMAGE_RUNTIME`.
+
+## Converter no Kelowa
+
+1. Mantenha o DEB ou RPM original em uma pasta local.
+2. Abra **Downloads** e escolha a ação de conversão para o arquivo.
+3. Confira o caminho do resultado e qualquer aviso de biblioteca ausente.
+4. Execute o AppImage gerado como usuário e verifique o comportamento.
+
+O comando é:
+
+```sh
+kelowa --convert-appimage ~/Downloads/example.deb
+```
+
+Use um arquivo `.rpm` da mesma forma. A conversão não instala o pacote original no host.
+
+## Dependências e bibliotecas Homebrew
+
+O conversor lê dependências ELF e procura bibliotecas em caminhos locais disponíveis, incluindo locais do Homebrew quando aplicável. Alguns aplicativos carregam bibliotecas dinamicamente com `dlopen`; elas podem não aparecer nas dependências ELF normais. Se o aplicativo informar que uma biblioteca está ausente, confira a mensagem e use as dicas de dependência documentadas ou instale o runtime necessário de uma fonte confiável.
+
+Serviços de desktop como DBusMenu ou bibliotecas Ayatana também podem ser necessários para menus e indicadores. A pilha gráfica, os serviços da sessão e outros componentes continuam sendo fornecidos pelo host.
+
+## Confiança e limitações
+
+- Converta somente pacotes confiáveis. A extração não é uma barreira de segurança.
+- Uma conversão bem-sucedida não torna o pacote seguro.
+- Não use opções que desativem o sandbox para forçar a inicialização.
+- Se precisar de uma verificação offline, faça uma execução sem rede e depois valide o app normalmente no ambiente desejado.
+- Wayland nativo, GNOME OS, login de contas, fluxos online e todo ABI não são garantidos.
+- O Kelowa rejeita listagens incompletas e colisões de arquivos, mas não impõe um limite completo de recursos ou espaço de extração.
+
+Veja as [notas de conversão](https://github.com/antwny/kelowa/blob/main/docs/CONVERSION.md) para detalhes de implementação.

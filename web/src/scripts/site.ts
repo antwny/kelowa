@@ -49,14 +49,6 @@ updateNav();
 window.addEventListener("scroll", updateNav, { passive: true });
 
 document
-  .querySelectorAll<HTMLAnchorElement>("[data-lang-switch]")
-  .forEach((link) => {
-    link.addEventListener("click", () => {
-      if (location.hash) link.hash = location.hash;
-    });
-  });
-
-document
   .querySelectorAll<HTMLButtonElement>("[data-copy]")
   .forEach((button) => {
     const originalLabel = button.textContent || "";

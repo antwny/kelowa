@@ -9,22 +9,20 @@ interface Props {
 const { content: t } = Astro.props;
 const base = import.meta.env.BASE_URL;
 const origin = "https://antwny.github.io";
-const canonical = `${origin}${base}${t.path}`;
+const canonical = `${origin}${base}`;
 const englishUrl = `${origin}${base}`;
-const portugueseUrl = `${origin}${base}pt-br/`;
 const media = `${origin}${base}media/screenshots/discover-hero.en.png`;
 ---
 
 <!doctype html>
-<html lang={t.lang}>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#ffffff" />
     <meta name="description" content={t.description} />
     <meta property="og:type" content="website" />
-    <meta property="og:locale" content={t.locale} />
-    <meta property="og:locale:alternate" content={t.alternateLocale} />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:title" content={t.title} />
     <meta property="og:description" content={t.description} />
     <meta property="og:url" content={canonical} />
@@ -36,7 +34,6 @@ const media = `${origin}${base}media/screenshots/discover-hero.en.png`;
     <link rel="icon" type="image/svg+xml" href={`${base}kelowa.svg`} />
     <link rel="canonical" href={canonical} />
     <link rel="alternate" hreflang="en" href={englishUrl} />
-    <link rel="alternate" hreflang="pt-BR" href={portugueseUrl} />
     <link rel="alternate" hreflang="x-default" href={englishUrl} />
     <title>{t.title}</title>
   </head>

@@ -1,0 +1,36 @@
+---
+title: Arquitetura
+description: Visão geral da interface, dos serviços, dos backends e dos dados do Kelowa.
+---
+
+O Kelowa é um workspace Rust com uma interface nativa GPUI e crates para os backends. A interface solicita o trabalho aos serviços e recebe eventos; ela não executa operações longas de pacotes durante a renderização.
+
+## Crates do workspace
+
+| Crate | Responsabilidade |
+| --- | --- |
+| `kelowa-app` | Inicialização, telas GPUI, navegação, interações e coordenação dos serviços |
+| `kelowa-core` | Modelos compartilhados, configuração, erros e utilitários |
+| `kelowa-backends` | Operações nativas, Flatpak, AppImage, GitHub, downloads e conversão |
+| `kelowa-catalog` | Catálogos, descoberta Flathub e AppImage, ícones e metadados |
+| `kelowa-desktop` | Integração desktop, inicialização de apps, detecção do sistema e efeitos de janela |
+| `kelowa-database` | Registros persistentes de operações e downloads |
+| `kelowa-ui` | Estilos e widgets GPUI compartilhados |
+
+## Limite entre interface e serviços
+
+A aplicação raiz mantém o estado das telas e renderiza a página atual. Um runtime Tokio dedicado processa tarefas assíncronas e bloqueantes. Os serviços enviam valores tipados `AppEvent` por um canal. O consumidor atualiza o estado no lado GPUI e notifica a interface.
+
+Operações de rede e pacotes não devem bloquear a renderização. Comandos do sistema e clientes HTTP síncronos rodam em workers bloqueantes. Operações longas informam o progresso e podem ser enfileiradas ou canceladas quando o backend permite.
+
+## Limites dos backends
+
+Cada backend mantém suas capacidades e semântica de instalação. A interface exibe a identidade da fonte, enquanto o backend decide qual comando ou API usar. A detecção de Bluefin e GNOME OS bloqueia deliberadamente operações de gerenciadores nativos no host, evitando tratar um sistema por imagem como Fedora mutável.
+
+## Estado persistente
+
+Configuração e caches são do usuário. O banco de dados registra operações e downloads. Caches podem ser atualizados ou recriados; não são a fonte autoritativa de propriedade do pacote. A base do sistema, a instalação Flatpak ou o lançamento upstream continua sendo a autoridade da fonte que mantém um aplicativo.
+
+## Documentação web
+
+A página pública e a documentação são geradas pelo projeto Astro em `web/`. A página inicial continua em `/kelowa/`; o Starlight publica páginas estáticas em `/kelowa/docs/`, com busca local. Os originais e as traduções ficam em `web/src/content/docs/`.

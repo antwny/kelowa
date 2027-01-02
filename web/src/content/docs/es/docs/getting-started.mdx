@@ -1,0 +1,41 @@
+---
+title: Primeros pasos
+description: Busca, revisa, instala, actualiza y elimina aplicaciones con Kelowa.
+---
+
+## Primer inicio
+
+Kelowa abre en **Descubrir**. La página puede mostrar aplicaciones destacadas, opciones populares, lanzamientos recientes y secciones del catálogo. El contenido depende de las fuentes activadas y de la conexión de red. Si una sección está cargando o no está disponible, Kelowa lo indica; una respuesta vacía de red no impide usar las funciones de aplicaciones instaladas ni de archivos locales.
+
+La barra lateral abre **Descubrir**, **Categorías**, **Instaladas**, **Actualizaciones**, **Fuentes**, **Descargas**, **Ajustes** y **Acerca de**. Puedes contraerla desde Ajustes. La búsqueda del encabezado consulta las fuentes activadas.
+
+## Buscar una aplicación
+
+1. Escribe al menos dos caracteres o explora una categoría.
+2. Revisa la fuente de cada resultado. Puede haber nombres parecidos en Flatpak, AppImage, GitHub y paquetes nativos.
+3. Abre los detalles para revisar descripción, origen, identificador, versión y acciones disponibles.
+4. Confirma la fuente y el paquete antes de instalar. Un nombre visible coincidente no demuestra que dos paquetes sean el mismo.
+
+Cada proveedor ofrece información diferente. Flathub incluye catálogo y categorías; GitHub permite buscar proyectos y archivos de lanzamientos; los backends nativos dependen de las herramientas y repositorios del sistema.
+
+## Instalar y eliminar
+
+Elige **Instalar** en los detalles de la aplicación. Kelowa muestra el progreso y pone en cola las operaciones que no pueden ejecutarse a la vez. Espera al estado final antes de cerrar la aplicación si todavía hay una transacción del gestor del sistema.
+
+Abre **Instaladas** para buscar aplicaciones instaladas. La página distingue la fuente y permite filtrar y ordenar. Usa la acción de eliminación del backend correspondiente; los paquetes nativos se eliminan mediante el gestor de la distribución.
+
+## Consultar el historial
+
+**Descargas** contiene la actividad y los archivos guardados. La actividad registra el resultado de instalaciones, descargas, conversiones y otras operaciones admitidas. En la vista de archivos puedes buscar instaladores locales y abrirlos con Kelowa si su formato está soportado.
+
+## Identificar la fuente
+
+Antes de confirmar una instalación, revisa la fuente y el identificador. Un ID de Flatpak, un repositorio de GitHub, un AppImage y un nombre de paquete nativo tienen comportamientos distintos de actualización y eliminación. Consulta [Fuentes y catálogos](./sources/).
+
+## Si no aparece el resultado
+
+- Comprueba que la fuente correspondiente esté activada en **Fuentes**.
+- Revisa la conexión o la configuración del repositorio.
+- Prueba con un nombre más general o con el identificador exacto.
+- Abre un archivo descargado desde **Descargas** o pásalo a Kelowa como se explica en [Flujos de uso](./workflows/).
+- Lee el estado y el error de la fuente antes de reintentar. Repetir una petición no instala una herramienta que falta ni corrige la configuración del repositorio.

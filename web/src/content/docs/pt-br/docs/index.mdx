@@ -1,0 +1,45 @@
+---
+title: Documentação do Kelowa
+description: Guias para instalar, configurar e usar a loja de aplicativos Kelowa.
+template: splash
+hero:
+  title: Uma loja. Além das distribuições.
+  tagline: Descubra, instale e gerencie aplicativos Linux em uma única interface.
+  actions:
+    - text: Primeiros passos
+      link: ./getting-started/
+      icon: right-arrow
+    - text: Ver no GitHub
+      link: https://github.com/antwny/kelowa
+      icon: external
+      variant: minimal
+---
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+Kelowa é uma loja nativa para Linux, escrita em Rust e GPUI. Ela reúne fontes de software e mantém visíveis as capacidades e os limites de cada uma.
+
+<CardGrid stagger>
+  <Card title="Primeiros passos" icon="rocket" href="./getting-started/">Conheça as telas principais e faça sua primeira instalação.</Card>
+  <Card title="Instalação" icon="download" href="./installing/">Instale o Kelowa para seu usuário, por pacote ou a partir do código-fonte.</Card>
+  <Card title="Fontes e catálogos" icon="open-book" href="./sources/">Veja as diferenças entre Flatpak, AppImage, GitHub e repositórios nativos.</Card>
+  <Card title="Desktops imutáveis" icon="seti:linux" href="./immutable-desktops/">Use o Kelowa no Bluefin e no GNOME OS.</Card>
+  <Card title="Converter pacotes" icon="package" href="./converting-packages/">Conheça a conversão experimental de DEB e RPM para AppImage.</Card>
+  <Card title="Segurança e privacidade" icon="shield-check" href="./security/">Entenda privilégios, conexões e limites de confiança.</Card>
+</CardGrid>
+
+## Conteúdo
+
+| Guia | Assunto |
+| --- | --- |
+| [Primeiros passos](./getting-started/) | Descoberta, detalhes, instalação e remoção |
+| [Instalar o Kelowa](./installing/) | Instalação por usuário, pacotes e compilação |
+| [Fontes e catálogos](./sources/) | Capacidades de cada backend |
+| [Fluxos de uso](./workflows/) | Busca, arquivos locais e histórico |
+| [Atualizações](./updates/) | Aplicativos, Kelowa e gerenciadores de pacotes |
+| [Desktops imutáveis](./immutable-desktops/) | Bluefin, GNOME OS e caminhos XDG |
+| [Conversão de pacotes](./converting-packages/) | DEB/RPM para AppImage experimental |
+| [Configurações e traduções](./settings/) | Aparência, idioma e descrições traduzidas |
+| [Arquitetura](./architecture/) | Interface, serviços, backends e dados |
+| [Segurança e privacidade](./security/) | Privilégios, rede e confiança |
+| [Solução de problemas](./troubleshooting/) | Erros comuns e recuperação |
+| [Contribuir](./contributing/) | Ambiente de desenvolvimento e mudanças |

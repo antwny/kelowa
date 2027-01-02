@@ -50,9 +50,11 @@ pub fn tr(text: &str) -> String {
     }
     match text {
         "Translate descriptions automatically" => "Traducir descripciones automáticamente",
-        "When you open details, sends the public description text to MyMemory. Translations are kept in the local cache." => "Al abrir los detalles, envía la descripción pública a MyMemory. Las traducciones se guardan en la caché local.",
-        "Automatic translation · MyMemory" => "Traducción automática · MyMemory",
-        "Hide translation" => "Ocultar traducción",
+        "When enabled, automatically sends public descriptions to MyMemory. Manual translation remains available on details pages." => "Al activarla, envía automáticamente descripciones públicas a MyMemory. La traducción manual sigue disponible en los detalles.",
+        "Translated with MyMemory" => "Traducido con MyMemory",
+        "Original description" => "Descripción original",
+        "View original" => "Ver original",
+        "View translation" => "Ver traducción",
         "Translating…" => "Traduciendo…",
         "Another translation is in progress…" => "Hay otra traducción en curso…",
         "Translate description" => "Traducir descripción",

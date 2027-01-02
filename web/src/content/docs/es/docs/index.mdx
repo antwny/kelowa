@@ -1,0 +1,45 @@
+---
+title: Documentación de Kelowa
+description: Guías para instalar, configurar y usar la tienda de aplicaciones Kelowa.
+template: splash
+hero:
+  title: Una tienda. Más allá de las distribuciones.
+  tagline: Descubre, instala y gestiona aplicaciones Linux desde una sola interfaz.
+  actions:
+    - text: Empieza aquí
+      link: ./getting-started/
+      icon: right-arrow
+    - text: Ver en GitHub
+      link: https://github.com/antwny/kelowa
+      icon: external
+      variant: minimal
+---
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+Kelowa es una tienda nativa para Linux, escrita con Rust y GPUI. Reúne fuentes de software y mantiene visibles las capacidades y límites de cada una.
+
+<CardGrid stagger>
+  <Card title="Primeros pasos" icon="rocket" href="./getting-started/">Conoce las pantallas principales y completa tu primera instalación.</Card>
+  <Card title="Instalación" icon="download" href="./installing/">Instala Kelowa como usuario, mediante un paquete o desde el código fuente.</Card>
+  <Card title="Fuentes y catálogos" icon="open-book" href="./sources/">Consulta las diferencias entre Flatpak, AppImage, GitHub y repositorios nativos.</Card>
+  <Card title="Escritorios inmutables" icon="seti:linux" href="./immutable-desktops/">Usa Kelowa en Bluefin y GNOME OS.</Card>
+  <Card title="Convertir paquetes" icon="package" href="./converting-packages/">Conoce la conversión experimental de DEB y RPM a AppImage.</Card>
+  <Card title="Seguridad y privacidad" icon="shield-check" href="./security/">Revisa privilegios, conexiones y límites de confianza.</Card>
+</CardGrid>
+
+## Contenido
+
+| Guía | Tema |
+| --- | --- |
+| [Primeros pasos](./getting-started/) | Descubrimiento, detalles, instalación y eliminación |
+| [Instalar Kelowa](./installing/) | Instalación de usuario, paquetes y compilación |
+| [Fuentes y catálogos](./sources/) | Capacidades de cada backend |
+| [Flujos de uso](./workflows/) | Búsqueda, archivos locales e historial |
+| [Actualizaciones](./updates/) | Apps, Kelowa y gestores de paquetes |
+| [Escritorios inmutables](./immutable-desktops/) | Bluefin, GNOME OS y rutas XDG |
+| [Conversión de paquetes](./converting-packages/) | DEB/RPM a AppImage experimental |
+| [Ajustes y traducciones](./settings/) | Apariencia, idioma y descripciones traducidas |
+| [Arquitectura](./architecture/) | Interfaz, servicios, backends y datos |
+| [Seguridad y privacidad](./security/) | Privilegios, red y confianza |
+| [Solución de problemas](./troubleshooting/) | Errores comunes y recuperación |
+| [Contribuir](./contributing/) | Entorno de desarrollo y cambios |

@@ -4439,7 +4439,7 @@ fn settings(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         behavior = behavior
             .child(ui::setting_row(
                 ui::tr("Translate descriptions automatically"),
-                ui::tr("When you open details, sends the public description text to MyMemory. Translations are kept in the local cache."),
+                ui::tr("When enabled, automatically sends public descriptions to MyMemory. Manual translation remains available on details pages."),
                 ui::switch(
                     "translate-catalog-auto",
                     app.settings.translate_catalog,
@@ -4575,25 +4575,16 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
                     )),
             ),
     );
-    page = page.child(
-        ui::panel()
-            .w_full()
-            .p(px(18.))
-            .gap_3()
-            .child(ui::meta_row(
-                localized(spanish, "Developer", "Desarrollador", "Desenvolvedor"),
-                "Antwny",
-            ))
-            .child(ui::meta_row(
-                localized(spanish, "License", "Licencia", "Licença"),
-                localized(
-                    spanish,
-                    "GNU GPL v3.0 or later",
-                    "GNU GPL v3.0 o posterior",
-                    "GNU GPL v3.0 ou posterior",
-                ),
-            )),
-    );
+    page = page.child(contributors_section(app, cx));
+    page = page.child(ui::panel().w_full().p(px(18.)).gap_3().child(ui::meta_row(
+        localized(spanish, "License", "Licencia", "Licença"),
+        localized(
+            spanish,
+            "GNU GPL v3.0 or later",
+            "GNU GPL v3.0 o posterior",
+            "GNU GPL v3.0 ou posterior",
+        ),
+    )));
     page = page.child(
         ui::panel()
             .w_full()
@@ -4732,6 +4723,224 @@ fn about(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
         .justify_center()
         .child(page)
         .into_any_element()
+}
+
+fn contributors_section(app: &KelowaApp, cx: &mut Context<KelowaApp>) -> Div {
+    let heading = div()
+        .h_flex()
+        .justify_center()
+        .text_size(px(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(localized(
+            app.settings.language == "es",
+            "Made with ",
+            "Hecho con ",
+            "Feito com ",
+        ))
+        .child(div().text_color(color(kelowa_ui::ACCENT)).child("♥"))
+        .child(localized(
+            app.settings.language == "es",
+            " by",
+            " por",
+            " por",
+        ));
+
+    let mut section = ui::panel().w_full().p(px(18.)).gap(px(14.)).child(heading);
+    if app.contributors_loading {
+        return section.child(
+            div()
+                .w_full()
+                .h_flex()
+                .justify_center()
+                .py(px(10.))
+                .text_size(px(12.))
+                .text_color(color(kelowa_ui::TEXT_MUTED))
+                .child(localized(
+                    app.settings.language == "es",
+                    "Loading GitHub contributors…",
+                    "Cargando colaboradores de GitHub…",
+                    "Carregando colaboradores do GitHub…",
+                )),
+        );
+    }
+
+    if app.contributors.is_empty() {
+        let message = if app.contributors_error.is_some() {
+            localized(
+                app.settings.language == "es",
+                "GitHub contributors are unavailable right now.",
+                "Los colaboradores de GitHub no están disponibles ahora.",
+                "Os colaboradores do GitHub não estão disponíveis agora.",
+            )
+        } else {
+            localized(
+                app.settings.language == "es",
+                "No contributors were returned by GitHub.",
+                "GitHub no devolvió colaboradores.",
+                "O GitHub não retornou colaboradores.",
+            )
+        };
+        let contributors_url = "https://github.com/antwny/kelowa/graphs/contributors".to_string();
+        return section.child(
+            div()
+                .v_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(kelowa_ui::TEXT_MUTED))
+                        .child(message),
+                )
+                .child(
+                    ui::button(
+                        "about-contributors-fallback",
+                        "GitHub contributors",
+                        ButtonTone::Ghost,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Err(error) = app.services.open_url(contributors_url.clone()) {
+                            app.push_toast(error.user_message(), false, cx);
+                        }
+                    })),
+                ),
+        );
+    }
+
+    let mut primary = div()
+        .h_flex()
+        .flex_wrap()
+        .justify_center()
+        .items_start()
+        .gap(px(14.));
+    for contributor in app.contributors.iter().take(5) {
+        primary = primary.child(contributor_card(contributor, 48., cx));
+    }
+    section = section.child(primary);
+
+    let extra = app.contributors.iter().skip(5).take(6).collect::<Vec<_>>();
+    if !extra.is_empty() {
+        let mut stack = div().h_flex().items_center().justify_center().gap_0();
+        for (index, contributor) in extra.iter().enumerate() {
+            let mut avatar = contributor_avatar(contributor, 34.);
+            if index > 0 {
+                avatar = avatar.ml(px(-9.));
+            }
+            let url = contributor.html_url.clone();
+            let avatar = avatar
+                .id(format!("about-contributor-avatar-{}", contributor.login))
+                .role(Role::Button)
+                .tab_index(0)
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Err(error) = app.services.open_url(url.clone()) {
+                        app.push_toast(error.user_message(), false, cx);
+                    }
+                }));
+            stack = stack.child(avatar);
+        }
+        section = section.child(stack);
+    }
+
+    let remaining = app.contributors.len().saturating_sub(11);
+    if remaining > 0 {
+        let contributors_url = "https://github.com/antwny/kelowa/graphs/contributors".to_string();
+        section = section.child(
+            div()
+                .id("about-more-contributors")
+                .role(Role::Button)
+                .tab_index(0)
+                .w_full()
+                .h_flex()
+                .justify_center()
+                .text_size(px(12.))
+                .text_color(color(kelowa_ui::TEXT_MUTED))
+                .child(format!(
+                    "{} {remaining} {}",
+                    localized(app.settings.language == "es", "and", "y", "e"),
+                    localized(
+                        app.settings.language == "es",
+                        "more contributors",
+                        "colaboradores más",
+                        "mais colaboradores"
+                    )
+                ))
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Err(error) = app.services.open_url(contributors_url.clone()) {
+                        app.push_toast(error.user_message(), false, cx);
+                    }
+                })),
+        );
+    }
+    section
+}
+
+fn contributor_card(
+    contributor: &crate::services::Contributor,
+    diameter: f32,
+    cx: &mut Context<KelowaApp>,
+) -> impl IntoElement {
+    let url = contributor.html_url.clone();
+    div()
+        .id(format!("about-contributor-{}", contributor.login))
+        .role(Role::Button)
+        .tab_index(0)
+        .v_flex()
+        .items_center()
+        .gap(px(6.))
+        .w(px(82.))
+        .min_w(px(0.))
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            if let Err(error) = app.services.open_url(url.clone()) {
+                app.push_toast(error.user_message(), false, cx);
+            }
+        }))
+        .child(contributor_avatar(contributor, diameter))
+        .child(
+            div()
+                .w_full()
+                .text_size(px(11.))
+                .text_color(color(kelowa_ui::TEXT))
+                .text_center()
+                .text_ellipsis()
+                .child(contributor.login.clone()),
+        )
+}
+
+fn contributor_avatar(contributor: &crate::services::Contributor, diameter: f32) -> Div {
+    let base = div()
+        .size(px(diameter))
+        .flex_shrink_0()
+        .rounded_full()
+        .overflow_hidden()
+        .border_1()
+        .border_color(kelowa_ui::theme::outline())
+        .bg(kelowa_ui::theme::card_surface());
+    if let Some(path) = contributor.avatar_path.clone() {
+        base.child(
+            img(path)
+                .size_full()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover),
+        )
+    } else {
+        let initials = contributor
+            .login
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string();
+        base.flex().items_center().justify_center().child(
+            div()
+                .text_size(px(diameter * 0.43))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(kelowa_ui::TEXT_MUTED))
+                .child(initials),
+        )
+    }
 }
 
 #[cfg(test)]

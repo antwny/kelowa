@@ -1,0 +1,28 @@
+---
+title: Security and privacy
+description: Understand privileges, source trust, network requests, and package conversion risks.
+---
+
+## Privileges and package ownership
+
+Installing Kelowa for the current user does not require root. Some system package transactions may request elevated authorization through the distribution's normal mechanisms. Review those prompts and confirm that the package and operation are expected.
+
+Kelowa does not bypass the package manager's ownership model. Image-managed Bluefin and GNOME OS hosts do not get a mutable native-manager fallback. Use Flatpak user remotes or other supported user-level workflows there.
+
+## Trust the source
+
+Kelowa aggregates software metadata; discovery is not a security endorsement. Check the publisher, project URL, package ID, release, and requested permissions. A GitHub repository or AppImage may be compromised even if its URL is valid. An archive checksum confirms file integrity against the published checksum, not the publisher's intent.
+
+## Local package conversion
+
+DEB/RPM conversion is experimental. The input archive is extracted without a sandbox, and the process does not impose a hard cap on expanded disk usage. Maintainer scripts are not run, but files from the package become part of the generated AppDir and can execute when the AppImage is launched. Convert only packages from sources you trust.
+
+## Network requests
+
+Kelowa contacts configured catalogs and release APIs to retrieve metadata and files. GitHub public endpoints have rate limits. Translation requests send only public catalog description text when the optional translation feature is enabled. The API provider can retain or process submitted text according to its own policies; disable automatic translation if you do not want those requests.
+
+Tokens are user-provided configuration. Do not paste them into public logs, screenshots, or issue reports. GitHub translation requests are skipped when a GitHub token is configured.
+
+## Reporting an issue
+
+Share the version, distribution, backend, and relevant sanitized error. Remove personal paths, usernames, credentials, private repository names, and unrelated database contents. Do not attach a package you do not have permission to redistribute.

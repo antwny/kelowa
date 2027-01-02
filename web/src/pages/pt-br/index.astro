@@ -1,6 +1,17 @@
 ---
-import HomePage from "../../components/HomePage.astro";
-import { siteContent } from "../../content/site";
+const docsUrl = `${import.meta.env.BASE_URL}pt-br/docs/`;
 ---
 
-<HomePage content={siteContent["pt-BR"]} />
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="refresh" content={`0;url=${docsUrl}`} />
+    <link rel="canonical" href={docsUrl} />
+    <title>Documentação do Kelowa</title>
+  </head>
+  <body>
+    <p>Abrindo a documentação do Kelowa… <a href={docsUrl}>Continuar</a></p>
+  </body>
+</html>

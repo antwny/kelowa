@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -298,6 +299,7 @@ const CATALOG_META_KEY: &str = "flathub_refreshed_at";
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
+    Contributors(std::result::Result<Vec<Contributor>, String>),
     OpenLocalFile(PathBuf),
     WindowEffects(kelowa_desktop::effects::Capabilities),
     CatalogProgress(String),
@@ -421,6 +423,22 @@ pub enum AppEvent {
     InstallInterrupted(String),
 }
 
+#[derive(Debug, Clone)]
+pub struct Contributor {
+    pub login: String,
+    pub html_url: String,
+    pub avatar_path: Option<PathBuf>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct GitHubContributorResponse {
+    login: String,
+    avatar_url: String,
+    html_url: String,
+    #[serde(rename = "type")]
+    account_type: String,
+}
+
 pub struct Services {
     pub paths: Paths,
     pub db: Database,
@@ -523,6 +541,29 @@ impl Services {
 
     pub fn settings(&self) -> Settings {
         self.settings.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Fetches the repository contributor list once per application session.
+    /// The request and avatar downloads run on the blocking pool so GitHub
+    /// availability never delays the window or its other services.
+    pub fn load_contributors(self: &Arc<Self>) {
+        let tx = self.tx.clone();
+        let cache = self.paths.app_cache_dir().join("contributors");
+        self.runtime.spawn(async move {
+            let cached_dir = cache.clone();
+            if let Ok(Ok(cached)) =
+                tokio::task::spawn_blocking(move || read_cached_contributors(&cached_dir)).await
+                && !cached.is_empty()
+            {
+                let _ = tx.send(AppEvent::Contributors(Ok(cached))).await;
+            }
+            let result =
+                tokio::task::spawn_blocking(move || fetch_kelowa_contributors_with_retry(&cache))
+                    .await
+                    .map_err(|error| format!("Contributor request failed: {error}"))
+                    .and_then(|result| result);
+            let _ = tx.send(AppEvent::Contributors(result)).await;
+        });
     }
 
     pub fn update_settings(&self, settings: Settings) {
@@ -2877,6 +2918,155 @@ fn local_package_id(kind: kelowa_core::model::AssetKind, path: &std::path::Path)
     };
     let package = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && kelowa_core::util::is_safe_token(&package)).then_some(package)
+}
+
+fn fetch_kelowa_contributors_with_retry(
+    cache: &std::path::Path,
+) -> Result<Vec<Contributor>, String> {
+    let mut last_error = None;
+    for attempt in 0..3 {
+        match fetch_kelowa_contributors(cache) {
+            Ok(contributors) => return Ok(contributors),
+            Err(error) => {
+                let rate_limited = error.contains("rate limit") || error.contains("HTTP 403");
+                last_error = Some(error);
+                if rate_limited || attempt == 2 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(350 * (attempt + 1) as u64));
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "GitHub contributors are unavailable.".into()))
+}
+
+fn read_cached_contributors(cache: &std::path::Path) -> Result<Vec<Contributor>, String> {
+    let data = std::fs::read(cache.join("contributors.json"))
+        .map_err(|error| format!("Could not read contributor cache: {error}"))?;
+    let accounts: Vec<GitHubContributorResponse> = serde_json::from_slice(&data)
+        .map_err(|error| format!("Could not parse contributor cache: {error}"))?;
+    Ok(accounts
+        .into_iter()
+        .filter(|account| {
+            account.account_type != "Bot" && !account.login.to_ascii_lowercase().ends_with("[bot]")
+        })
+        .enumerate()
+        .map(|(index, account)| Contributor {
+            avatar_path: (index < 11)
+                .then(|| contributor_avatar_path(cache, &account.login))
+                .filter(|path| path.is_file()),
+            login: account.login,
+            html_url: account.html_url,
+        })
+        .collect())
+}
+
+fn contributor_avatar_path(cache: &std::path::Path, login: &str) -> PathBuf {
+    let safe_login: String = login
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    cache.join(format!("{safe_login}.png"))
+}
+
+fn fetch_kelowa_contributors(cache: &std::path::Path) -> Result<Vec<Contributor>, String> {
+    let mut accounts = Vec::new();
+    let mut page = 1usize;
+    loop {
+        let url = format!(
+            "https://api.github.com/repos/antwny/kelowa/contributors?per_page=100&page={page}"
+        );
+        let response = ureq::get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Kelowa")
+            .config()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .timeout_connect(Some(Duration::from_secs(7)))
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .map_err(|error| format!("Could not connect to GitHub: {error}"))?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(if status == 403 || status == 429 {
+                "GitHub API rate limit reached. Try again later.".into()
+            } else {
+                format!("GitHub returned HTTP {status} while loading contributors.")
+            });
+        }
+        let mut reader = response.into_body().into_reader().take(2 * 1024 * 1024 + 1);
+        let mut text = String::new();
+        reader
+            .read_to_string(&mut text)
+            .map_err(|error| format!("Could not read GitHub contributors: {error}"))?;
+        if text.len() > 2 * 1024 * 1024 {
+            return Err("GitHub contributor response exceeded 2 MB.".into());
+        }
+        let batch: Vec<GitHubContributorResponse> = serde_json::from_str(&text)
+            .map_err(|error| format!("GitHub returned invalid contributor data: {error}"))?;
+        let batch_len = batch.len();
+        accounts.extend(batch.into_iter().filter(|account| {
+            account.account_type != "Bot" && !account.login.to_ascii_lowercase().ends_with("[bot]")
+        }));
+        if batch_len < 100 {
+            break;
+        }
+        page = page.saturating_add(1);
+    }
+
+    std::fs::create_dir_all(cache)
+        .map_err(|error| format!("Could not create contributor cache: {error}"))?;
+    std::fs::write(
+        cache.join("contributors.json"),
+        serde_json::to_vec(&accounts)
+            .map_err(|error| format!("Could not encode contributor cache: {error}"))?,
+    )
+    .map_err(|error| format!("Could not save contributor cache: {error}"))?;
+    let mut contributors = Vec::with_capacity(accounts.len());
+    for (index, account) in accounts.into_iter().enumerate() {
+        let avatar_path = if index < 11 {
+            let path = contributor_avatar_path(cache, &account.login);
+            let cached = path.is_file().then(|| path.clone());
+            download_contributor_avatar(&account.avatar_url)
+                .ok()
+                .and_then(|bytes| std::fs::write(&path, bytes).ok().map(|_| path))
+                .or(cached)
+        } else {
+            None
+        };
+        contributors.push(Contributor {
+            login: account.login,
+            html_url: account.html_url,
+            avatar_path,
+        });
+    }
+    Ok(contributors)
+}
+
+fn download_contributor_avatar(url: &str) -> Result<Vec<u8>, String> {
+    let response = ureq::get(url)
+        .header("User-Agent", "Kelowa")
+        .config()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .timeout_connect(Some(Duration::from_secs(7)))
+        .build()
+        .call()
+        .map_err(|error| format!("Could not download contributor avatar: {error}"))?;
+    let mut reader = response.into_body().into_reader().take(8 * 1024 * 1024 + 1);
+    let mut bytes = Vec::new();
+    reader
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Could not read contributor avatar: {error}"))?;
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return Err("Contributor avatar was empty or exceeded 8 MB.".into());
+    }
+    Ok(bytes)
 }
 
 fn parse_flathub_stats(json: &serde_json::Value) -> Option<u64> {

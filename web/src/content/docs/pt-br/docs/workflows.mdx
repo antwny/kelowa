@@ -1,0 +1,38 @@
+---
+title: Fluxos de uso
+description: Busque, instale, organize downloads e abra pacotes locais.
+---
+
+## Buscar com precisão
+
+Use a busca no cabeçalho para consultar o catálogo inteiro ou o campo de busca de uma tela para filtrar aquela página. O comportamento depende das fontes ativadas. Para projetos GitHub, tente o nome completo do repositório, como `zed-industries/zed`. Para aplicativos instalados, o ID ou o nome do pacote pode ser mais preciso que o nome exibido.
+
+Se um resultado parecer incorreto, compare a identificação da fonte e o ID. Não deduza quem mantém o pacote pelo ícone ou pelo nome.
+
+## Instalar um resultado
+
+Abra os detalhes e confira o publicador, a fonte, o ID do pacote e a versão. Escolha a ação de instalação e acompanhe o progresso no painel de operações. Se outra operação estiver ativa, o Kelowa pode colocar esta na fila. Uma operação na fila ainda não alterou o sistema.
+
+Se a instalação falhar, leia o estado completo antes de tentar novamente. Uma ferramenta ausente, uma autorização recusada, um erro de rede e um conflito de pacotes exigem soluções diferentes.
+
+## Abrir um instalador local
+
+O Kelowa aceita arquivos locais compatíveis pelo fluxo de abertura de arquivos. Também é possível informar o caminho no terminal:
+
+```sh
+kelowa ~/Downloads/example.AppImage
+```
+
+A associação de arquivos do desktop pode oferecer o Kelowa para pacotes compatíveis. As ações disponíveis dependem do formato e das ferramentas instaladas. Abrir um arquivo local não significa que ele foi analisado ou verificado como seguro.
+
+## Encontrar downloads e atividades
+
+Abra **Downloads** para ver atividades e arquivos salvos. Busque ou filtre a lista se ela for extensa. O estado indica se uma operação terminou, falhou, foi cancelada ou continua em andamento. Um arquivo salvo e um aplicativo instalado são estados diferentes: baixar um instalador não o instala.
+
+## Cancelar e fechar
+
+Algumas operações podem ser canceladas; outras já iniciaram uma transação do gerenciador de pacotes. O Kelowa avisa se fechar o app puder interromper uma operação ativa. Quando possível, deixe o gerenciador concluir e confira o resultado em Downloads ou Instalados.
+
+## Compartilhar detalhes úteis de um problema
+
+Ao relatar uma falha, inclua a versão do Kelowa, a distribuição, a fonte, o ID do pacote, o formato do arquivo e a mensagem exibida. Remova caminhos privados, tokens, nomes de usuário e outros dados pessoais dos logs antes de publicá-los.

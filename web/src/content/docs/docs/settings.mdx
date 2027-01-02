@@ -1,0 +1,30 @@
+---
+title: Settings and translations
+description: Configure appearance, language, catalog description translation, and saved preferences.
+---
+
+## Appearance
+
+Open **Settings** to choose the color theme, accent, density, window effects, and sidebar behavior available in the current desktop environment. The theme can follow system settings or use an explicit light or dark appearance. Blur and opacity depend on compositor support; Kelowa hides or disables options when that support cannot be detected reliably.
+
+The application stores preferences in the user's Kelowa configuration directory. Changing visual settings does not change package sources or installation ownership.
+
+## Interface language
+
+Kelowa supports English, Spanish, and Brazilian Portuguese in the desktop application. A supported Portuguese system locale can select `pt-BR` on first launch. A saved language preference takes priority. Changing the interface language updates labels and search placeholders without requiring a restart.
+
+The official website currently uses English. Portuguese UI support in the desktop app is independent of the website language.
+
+## Translate public catalog descriptions
+
+When the interface language is Spanish or Brazilian Portuguese, Kelowa can translate public English catalog descriptions on demand using MyMemory. The setting is available under **Settings → Behavior**. The user can also request, hide, or retry a translation from application details.
+
+Only the public description text is sent for translation. Search terms, account data, local paths, configured tokens, and entire catalog feeds are not sent. When a GitHub token is configured, automatic GitHub description translation is skipped. Original app names are protected and restored after translation.
+
+Machine translation may be incomplete or inaccurate. Very long descriptions can be partially translated. Failed responses and quota errors are not saved in the translation cache; a successful result is cached locally by source text and target language.
+
+See [Translation behavior](https://github.com/antwny/kelowa/blob/main/docs/TRANSLATION.md) for the implementation notes and provider behavior.
+
+## Saved data
+
+Kelowa keeps preferences, catalog caches, downloaded files, and operation records in user-owned data locations. Removing the application executable does not necessarily erase those records. Before deleting configuration or application data, decide whether you need the saved preferences and history.

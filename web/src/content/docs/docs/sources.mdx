@@ -1,0 +1,38 @@
+---
+title: Sources and catalogs
+description: Learn what Kelowa discovers and installs from each software source.
+---
+
+Kelowa presents several sources in one interface. Each source retains its own package identity, installation method, update behavior, and system boundary. Enabling a source does not grant Kelowa additional privileges.
+
+## Flatpak and Flathub
+
+Flathub provides the main application catalog, including AppStream names, descriptions, categories, icons, and metadata. Installation and removal use Flatpak. Kelowa can use a user remote, so a per-user installation does not require a system-wide remote change.
+
+The details page displays the app ID and available metadata. The installed list and updates page identify Flatpak apps separately from native packages. Catalog refresh updates cached metadata; it does not install applications.
+
+## AppImage
+
+AppImage is a portable application format. Kelowa can discover entries from its configured catalog, save a release, integrate a local AppImage with the desktop, and launch it. AppImages are separate from distribution packages and do not use a host package manager for their internal contents.
+
+Downloaded AppImages should come from a source you trust. A valid AppImage container does not prove that the application itself is safe.
+
+## GitHub Releases
+
+GitHub support searches repositories and release assets. Kelowa can inspect release metadata and show compatible assets for supported architectures and formats. Installation from a release is distinct from using GitHub as a package manager: the repository publishes files, while Kelowa validates and installs the selected file according to its format.
+
+The public API has rate limits. Setting `GITHUB_TOKEN` can raise the limit for supported GitHub requests; the token is not needed for public repository access. Do not share a token in issue reports or logs.
+
+## Native package managers
+
+On mutable distributions, Kelowa can search or operate through a supported native manager such as APT, DNF, Pacman, or Zypper. The host's package manager remains authoritative for repository configuration, package ownership, upgrades, and removal. System package operations may need elevated authorization depending on the desktop and manager.
+
+Kelowa avoids choosing a native manager on image-managed Bluefin and GNOME OS hosts. See [Immutable desktops](./immutable-desktops/).
+
+## Arch User Repository
+
+The AUR source is for browsing and inspecting package recipes. Kelowa does not turn an AUR result into a trusted binary package or bypass the user's AUR helper and review process. Inspect a recipe and use your chosen helper according to your own workflow.
+
+## Choose by identity, not just by name
+
+Two results called the same thing can be different packages maintained by different publishers. Compare the source, package ID, project URL, release, and publisher before installing. This matters especially when a project appears in both Flathub and GitHub Releases.

@@ -1,0 +1,38 @@
+---
+title: Daily workflows
+description: Search, install, manage downloads, and open local package files.
+---
+
+## Search precisely
+
+Search the whole catalog from the header, or use the search field on a page to narrow that page. Search behavior depends on enabled sources. For GitHub projects, use a repository name such as `zed-industries/zed` when possible. For installed applications, the app ID or package name can be more precise than the display name.
+
+When a result looks wrong, compare its source badge and identifier. Do not infer package ownership from a logo or display name alone.
+
+## Install from a result
+
+Open the detail view and check the publisher, source, package ID, and version. Select the install action and follow progress in the operation panel. If another action is already running, Kelowa may queue this one. A queued action has not yet changed the system.
+
+If the install fails, read the full status before retrying. A missing tool, rejected authorization request, network error, and package conflict need different fixes.
+
+## Open a local installer
+
+Kelowa accepts supported local files through its file-open flow. You can also invoke it with a file path:
+
+```sh
+kelowa ~/Downloads/example.AppImage
+```
+
+The desktop file association may offer Kelowa for supported local packages. The exact actions depend on the file type and available system tools. Local file handling does not mean the file has been scanned or verified as safe.
+
+## Find downloads and activity
+
+Open **Downloads** to view operation activity and saved files. Search or filter the list when it is long. The activity status indicates whether an operation completed, failed, was cancelled, or is still running. A saved file and an installed application are different states: downloading an installer does not install it.
+
+## Handle cancellation and closing
+
+Some operations can be cancelled; others have already entered a package-manager transaction. Kelowa warns if closing could interrupt active work. Allow the package manager to finish when possible, then confirm the final status in Downloads or Installed.
+
+## Share useful issue details
+
+When reporting a failed workflow, include the Kelowa version, distribution, source, package ID, file format, and the visible error text. Remove private paths, access tokens, usernames, or other personal data from logs before posting them publicly.

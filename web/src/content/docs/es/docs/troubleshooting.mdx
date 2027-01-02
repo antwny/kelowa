@@ -1,0 +1,55 @@
+---
+title: Solución de problemas
+description: Resuelve problemas comunes de búsqueda, instalación, inicio, actualizaciones e integración.
+---
+
+## Kelowa no abre una ventana
+
+Ejecuta Kelowa desde una terminal para ver los errores de inicio:
+
+```sh
+kelowa
+```
+
+Comprueba que el binario corresponda a tu arquitectura y que estén instaladas las bibliotecas gráficas y de ventanas necesarias. En una sesión remota o sin pantalla, GPUI puede no encontrar un display o contexto gráfico válido. Consulta las [dependencias](https://github.com/antwny/kelowa/blob/main/docs/DEPENDENCIES.md) de compilación y ejecución para Linux.
+
+## No aparecen resultados
+
+- Comprueba que la fuente esté activada y su estado sea correcto.
+- Revisa la conexión para catálogos en línea y GitHub.
+- Busca con el ID del paquete o el nombre completo del repositorio.
+- AUR permite explorar e inspeccionar; los resultados nativos dependen de los repositorios del host.
+- En Bluefin o GNOME OS, la falta de búsqueda de paquetes nativos es intencional.
+
+## Límite de la API de GitHub
+
+Las peticiones públicas a GitHub tienen límites. Espera y vuelve a intentarlo o configura `GITHUB_TOKEN` para aumentar el límite de las solicitudes compatibles. No publiques el token. Si falla la carga de colaboradores en Acerca de, Kelowa muestra un fallback con un enlace a GitHub.
+
+## Falla una operación de paquete
+
+Lee el error de la fuente. Una operación nativa puede fallar porque un repositorio no está disponible, se rechazó la autorización o el gestor descartó la transacción. Una operación Flatpak puede fallar por un remoto ausente o una referencia no resoluble. Un archivo GitHub podría no ser compatible con la arquitectura o el formato.
+
+No repitas una operación fallida sin entender la causa. Comprueba si hay una operación activa o en cola.
+
+## No aparece un lanzador de escritorio
+
+Revisa los directorios XDG y la carpeta `applications/`:
+
+```sh
+printf '%s\n' "$XDG_DATA_DIRS"
+find "$HOME/.local/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null
+```
+
+Las entradas de `XDG_DATA_DIRS` deben ser rutas absolutas. Reinicia Kelowa después de cambiar el entorno y valida el archivo `.desktop` con las herramientas del escritorio.
+
+## El AppImage convertido informa de bibliotecas ausentes
+
+Algunas bibliotecas se cargan dinámicamente y no aparecen en las dependencias ELF normales. Instala la dependencia desde una fuente confiable y vuelve a intentarlo. La integración de escritorio también puede necesitar DBusMenu, Ayatana o servicios de sesión del host. Lee primero [Conversión de paquetes](./converting-packages/).
+
+## La actualización no reemplaza Kelowa
+
+El actualizador propio sirve para instalaciones nativas del usuario. Actualiza un paquete de distribución con su gestor. Confirma la ruta actual con `command -v kelowa` y revisa la guía de instalación antes de cambiar de canal.
+
+## ¿Necesitas más ayuda?
+
+Abre un [issue en GitHub](https://github.com/antwny/kelowa/issues/new) con versión, distribución, fuente, pasos para reproducir y salida depurada. No incluyas tokens ni archivos privados.

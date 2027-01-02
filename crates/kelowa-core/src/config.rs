@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::paths::Paths;
 
-pub const CURRENT_VERSION: u32 = 1;
+pub const CURRENT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -79,7 +79,7 @@ impl Default for Settings {
             window_opacity: 100,
             blur: false,
             language: "en".into(),
-            translate_catalog: true,
+            translate_catalog: false,
             sources: BTreeMap::new(),
             flathub_remote: "flathub".into(),
             catalog_refresh_hours: 24,
@@ -120,6 +120,11 @@ impl Settings {
         };
         match serde_json::from_str::<Self>(&text) {
             Ok(mut settings) => {
+                // Automatic catalog translation used to be enabled by default.
+                // Move existing default-on preferences to the new opt-in state.
+                if settings.version < 2 {
+                    settings.translate_catalog = false;
+                }
                 settings.sanitize();
                 settings
             }

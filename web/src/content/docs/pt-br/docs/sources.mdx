@@ -1,0 +1,38 @@
+---
+title: Fontes e catálogos
+description: Saiba o que o Kelowa encontra e instala em cada fonte de software.
+---
+
+O Kelowa reúne várias fontes em uma única interface. Cada fonte mantém a identidade do pacote, o método de instalação, o comportamento de atualização e os limites próprios do sistema. Ativar uma fonte não concede privilégios adicionais ao Kelowa.
+
+## Flatpak e Flathub
+
+O Flathub oferece o catálogo principal de aplicativos, com nomes AppStream, descrições, categorias, ícones e metadados. A instalação e a remoção usam Flatpak. O Kelowa pode usar um remoto de usuário, então uma instalação pessoal não precisa alterar os remotos do sistema.
+
+A tela de detalhes mostra o ID do aplicativo e os metadados disponíveis. As listas de instalados e atualizações distinguem aplicativos Flatpak dos pacotes nativos. Atualizar o catálogo renova os metadados em cache; não instala aplicativos.
+
+## AppImage
+
+AppImage é um formato portátil de aplicativo. O Kelowa pode encontrar itens no catálogo configurado, salvar um lançamento, integrar um AppImage local ao desktop e iniciá-lo. AppImages são separados dos pacotes da distribuição e não usam o gerenciador do host para seu conteúdo interno.
+
+Baixe AppImages de fontes confiáveis. Um contêiner AppImage válido não prova que o aplicativo seja seguro.
+
+## GitHub Releases
+
+A integração com GitHub busca repositórios e arquivos de lançamentos. O Kelowa pode inspecionar metadados e mostrar arquivos compatíveis com a arquitetura e os formatos disponíveis. Instalar um lançamento não transforma o GitHub em gerenciador de pacotes: o repositório publica arquivos, e o Kelowa valida e instala o arquivo escolhido conforme seu formato.
+
+A API pública tem limites de uso. Definir `GITHUB_TOKEN` pode aumentar o limite de solicitações compatíveis; o token não é necessário para acessar repositórios públicos. Não compartilhe tokens em relatos de problemas ou logs.
+
+## Gerenciadores de pacotes nativos
+
+Em distribuições mutáveis, o Kelowa pode buscar ou operar por meio de gerenciadores nativos como APT, DNF, Pacman ou Zypper. O gerenciador do host continua responsável por repositórios, propriedade dos pacotes, atualizações e remoção. Operações de sistema podem solicitar autorização elevada.
+
+O Kelowa evita escolher um gerenciador nativo em hosts Bluefin e GNOME OS gerenciados como imagens. Consulte [Desktops imutáveis](./immutable-desktops/).
+
+## Arch User Repository
+
+A fonte AUR serve para navegar e inspecionar receitas. O Kelowa não transforma um resultado AUR em um pacote binário confiável nem substitui a revisão e o uso do helper escolhido pelo usuário. Confira a receita e use a ferramenta que preferir.
+
+## Escolha pelo identificador, não apenas pelo nome
+
+Dois resultados com o mesmo nome podem ser pacotes diferentes, mantidos por publicadores distintos. Compare a fonte, o ID do pacote, a URL do projeto, a versão e o publicador antes de instalar. Isso é especialmente importante quando o projeto aparece no Flathub e no GitHub Releases.

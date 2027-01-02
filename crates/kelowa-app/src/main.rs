@@ -341,6 +341,7 @@ fn main() {
         events_tx,
         GitHubClient::from_env().with_cache_dir(paths.app_cache_dir().join("github-api")),
     ));
+    services.load_contributors();
 
     let bounds = Bounds::new(
         point(px(64.), px(48.)),
