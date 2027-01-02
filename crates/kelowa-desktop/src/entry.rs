@@ -5,6 +5,33 @@ use std::path::{Path, PathBuf};
 use kelowa_core::util::safe_file_name;
 use kelowa_core::{Error, Result};
 
+/// Do not let package metadata register arbitrary system or browser handlers.
+#[derive(Debug, Clone, Copy)]
+pub enum LoginHandler {
+    Claude,
+    Lumo,
+}
+
+impl LoginHandler {
+    pub fn declared(name: &str, mime: &str) -> Option<Self> {
+        let handler = match name {
+            "Claude" => Self::Claude,
+            "Lumo" => Self::Lumo,
+            _ => return None,
+        };
+        mime.split(';')
+            .any(|s| s.trim() == handler.mime())
+            .then_some(handler)
+    }
+
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Claude => "x-scheme-handler/claude",
+            Self::Lumo => "x-scheme-handler/proton-lumo",
+        }
+    }
+}
+
 /// A desktop entry created for an application installed by Kelowa.
 #[derive(Debug, Clone)]
 pub struct DesktopEntrySpec {
@@ -15,6 +42,7 @@ pub struct DesktopEntrySpec {
     pub icon: Option<PathBuf>,
     pub categories: Vec<String>,
     pub terminal: bool,
+    pub login: Option<LoginHandler>,
     pub version: String,
 }
 
@@ -121,9 +149,13 @@ pub fn write_desktop_entry(spec: &DesktopEntrySpec) -> Result<PathBuf> {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("AppImage"))
     {
         text.push_str(&format!(
-            "Exec=env APPIMAGE_EXTRACT_AND_RUN=1 {}\n",
-            escape_exec(&spec.exec)
+            "Exec=env APPIMAGE_EXTRACT_AND_RUN=1 {}{}\n",
+            escape_exec(&spec.exec),
+            if spec.login.is_some() { " %u" } else { "" }
         ));
+        if let Some(handler) = spec.login {
+            text.push_str(&format!("MimeType={};\n", handler.mime()));
+        }
     } else {
         text.push_str(&format!("Exec={}\n", escape_exec(&spec.exec)));
     }
@@ -239,6 +271,7 @@ mod tests {
             icon: None,
             categories: vec!["Utility".into()],
             terminal: false,
+            login: None,
             version: String::new(),
         };
         assert_eq!(spec.desktop_id(), "org.example.App.desktop");
@@ -277,13 +310,19 @@ mod integration {
             app_id: "org.example.Editor".into(),
             name: "Editor".into(),
             comment: String::new(),
-            exec: PathBuf::from("/tmp/Example app"),
+            exec: PathBuf::from("/tmp/Example app.AppImage"),
             icon: None,
             categories: vec![],
             terminal: false,
+            login: LoginHandler::declared("Claude", "x-scheme-handler/claude;"),
             version: "1.2".into(),
         };
         let path = write_desktop_entry(&spec).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(" %u\nMimeType=x-scheme-handler/claude;\n")
+        );
         assert!(
             std::fs::read_to_string(&path)
                 .unwrap()

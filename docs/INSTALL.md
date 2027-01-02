@@ -1,5 +1,7 @@
 # Instalación y actualizaciones nativas
 
+[Português do Brasil](INSTALL.pt-BR.md)
+
 ## Instalador de usuario
 
 ```sh

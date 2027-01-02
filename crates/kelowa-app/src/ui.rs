@@ -4,12 +4,32 @@
 //! needs: application cards, list rows, switches and section headers.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
-static SPANISH: AtomicBool = AtomicBool::new(false);
+const EN: u8 = 0;
+const ES: u8 = 1;
+const PT_BR: u8 = 2;
+static LANGUAGE: AtomicU8 = AtomicU8::new(EN);
 
 pub fn set_language(language: &str) {
-    SPANISH.store(language == "es", Ordering::Relaxed);
+    let id = match language {
+        "pt-BR" => PT_BR,
+        "es" => ES,
+        _ => EN,
+    };
+    LANGUAGE.store(id, Ordering::Relaxed);
+}
+
+pub fn language() -> &'static str {
+    match LANGUAGE.load(Ordering::Relaxed) {
+        ES => "es",
+        PT_BR => "pt-BR",
+        _ => "en",
+    }
+}
+
+pub fn is_pt_br() -> bool {
+    LANGUAGE.load(Ordering::Relaxed) == PT_BR
 }
 
 pub fn installed_version(version: &str) -> String {
@@ -23,10 +43,30 @@ pub fn installed_version(version: &str) -> String {
 }
 
 pub fn tr(text: &str) -> String {
-    if !SPANISH.load(Ordering::Relaxed) {
-        return text.to_string();
+    match LANGUAGE.load(Ordering::Relaxed) {
+        PT_BR => return crate::pt_br::tr(text),
+        ES => {}
+        _ => return text.to_string(),
     }
     match text {
+        "Translate descriptions automatically" => "Traducir descripciones automáticamente",
+        "When enabled, automatically sends public descriptions to MyMemory. Manual translation remains available on details pages." => "Al activarla, envía automáticamente descripciones públicas a MyMemory. La traducción manual sigue disponible en los detalles.",
+        "Translated with MyMemory" => "Traducido con MyMemory",
+        "Original description" => "Descripción original",
+        "View original" => "Ver original",
+        "View translation" => "Ver traducción",
+        "Translating…" => "Traduciendo…",
+        "Another translation is in progress…" => "Hay otra traducción en curso…",
+        "Translate description" => "Traducir descripción",
+        "Sends the description to MyMemory to translate it into Portuguese." => "Envía la descripción a MyMemory para traducirla al portugués.",
+        "Sends the description to MyMemory to translate it into Spanish." => "Envía la descripción a MyMemory para traducirla al español.",
+        "Could not translate. Try again later." => "No se pudo traducir. Inténtalo de nuevo más tarde.",
+        "MyMemory free limit reached. Try again later." => "Se alcanzó el límite gratuito de MyMemory. Inténtalo de nuevo más tarde.",
+        "(partial translation)" => "(traducción parcial)",
+        "Convert" => "Convertir",
+        "Convert DEB/RPM to AppImage" => "Convertir DEB/RPM a AppImage",
+        "Kelowa may download a SHA-256-verified AppImage runtime." => "Kelowa puede descargar un runtime AppImage verificado mediante SHA-256.",
+        "Only convert trusted packages. No installation scripts will run. Homebrew libraries may be copied. The result is saved in Downloads and may not work on other systems." => "Convierte solo paquetes de confianza. No se ejecutarán scripts de instalación. Se podrán copiar bibliotecas de Homebrew. El archivo se guardará en Descargas y podría no funcionar en otros sistemas.",
         "Discover" => "Descubrir", "Categories" => "Categorías", "Installed" => "Instaladas",
         "Updates" => "Actualizaciones", "Sources" => "Fuentes", "Downloads" => "Descargas",
         "Settings" => "Ajustes", "About" => "Acerca de", "Search results" => "Resultados de búsqueda",
@@ -618,7 +658,7 @@ pub fn app_card(
                     .text_center()
                     .text_size(px(10.5))
                     .text_color(color(TEXT_MUTED))
-                    .child(kelowa_catalog::flathub::category_label(category)),
+                    .child(tr(&kelowa_catalog::flathub::category_label(category))),
             )
         })
         .when_some(action, |card, action| card.child(action))

@@ -7,7 +7,9 @@
 mod app;
 mod featured;
 mod pages;
+mod pt_br;
 mod services;
+mod translation;
 mod ui;
 mod updater;
 
@@ -189,6 +191,25 @@ fn main() {
             println!("Kelowa {}", env!("CARGO_PKG_VERSION"));
             return;
         }
+        Some("--convert-appimage") => {
+            let (Some(source), None) = (args.next(), args.next()) else {
+                eprintln!("Usage: kelowa --convert-appimage PACKAGE.deb|PACKAGE.rpm");
+                std::process::exit(2);
+            };
+            let dir = Paths::resolve().downloads_dir();
+            match runtime().block_on(kelowa_backends::convert::package(
+                Path::new(&source),
+                &dir,
+                &kelowa_backends::CancelToken::new(),
+            )) {
+                Ok(output) => println!("{}", output.display()),
+                Err(error) => {
+                    eprintln!("kelowa: {}", error.user_message());
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         Some("--update") => {
             match updater::update_current() {
                 Ok(message) => println!("{message}"),
@@ -209,6 +230,9 @@ fn main() {
         Some("--help" | "-h") => {
             println!(
                 "Kelowa Store\n\nUsage: kelowa [--version | --update | --uninstall | --install-file FILE...]\n\n--install-file  Review and install local AppImage, Flatpak, DEB, RPM or Pacman files\n--version       Print the installed version\n--update        Download and safely install the latest stable GitHub release\n--uninstall     Remove this user installation (keeps settings and application data)"
+            );
+            println!(
+                "--convert-appimage FILE  Convert a trusted local DEB or RPM to an AppImage in Kelowa downloads"
             );
             return;
         }
@@ -288,6 +312,7 @@ fn main() {
     }
 
     let settings = Settings::load(&paths);
+    ui::set_language(&settings.language);
     let database = match Database::open(&paths.database_file()) {
         Ok(database) => database,
         Err(error) => {
@@ -316,6 +341,7 @@ fn main() {
         events_tx,
         GitHubClient::from_env().with_cache_dir(paths.app_cache_dir().join("github-api")),
     ));
+    services.load_contributors();
 
     let bounds = Bounds::new(
         point(px(64.), px(48.)),

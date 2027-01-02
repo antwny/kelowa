@@ -1,0 +1,29 @@
+---
+title: Actualizaciones
+description: Comprende las actualizaciones de aplicaciones, Kelowa y la propiedad del gestor de paquetes.
+---
+
+## Actualizar aplicaciones
+
+La página **Actualizaciones** agrupa las versiones que Kelowa puede identificar en las fuentes configuradas. Selecciona qué aplicaciones quieres actualizar y revisa la fuente y las versiones antes de iniciar. La disponibilidad depende de que los metadatos de catálogos y lanzamientos estén actualizados; sin conexión, la información puede quedar desfasada.
+
+Flatpak se actualiza mediante Flatpak. Los paquetes nativos se actualizan con el gestor de la distribución. Las actualizaciones de lanzamientos de GitHub dependen de poder relacionar el proyecto instalado con un archivo compatible. No todas las aplicaciones tienen un mecanismo de actualización universal.
+
+## Versiones preliminares
+
+El ajuste **Mostrar versiones preliminares** indica si se consideran las versiones de GitHub marcadas como pre-release. Pueden estar incompletas o ser inestables. Revisa las notas del lanzamiento y el publicador antes de instalarlas.
+
+## Actualizar Kelowa
+
+En **Acerca de** puedes buscar la última versión estable e instalarla sobre una instalación nativa propiedad del usuario. El actualizador comprueba el SHA-256 publicado antes de reemplazar los archivos. Puede ser necesario reiniciar la aplicación.
+
+Si Kelowa se instaló con el gestor de paquetes de la distribución, actualízala mediante ese gestor. El actualizador propio no reemplaza archivos administrados por paquetes.
+
+## Actualizaciones desfasadas o ausentes
+
+1. Revisa el estado de la fuente en **Fuentes**.
+2. Actualiza los metadatos del catálogo si la fuente lo permite.
+3. Comprueba que el paquete instalado corresponda al repositorio o ID que aparece en sus detalles.
+4. Para un paquete nativo, revisa los repositorios configurados y usa el gestor de paquetes del sistema.
+
+Que una actualización aparezca en la lista no garantiza que pueda instalarse. El paquete puede haberse retirado, el archivo de GitHub puede no corresponder a la arquitectura o el sistema puede no tener una herramienta necesaria.

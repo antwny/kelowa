@@ -2,6 +2,15 @@ use super::*;
 
 pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> AnyElement {
     let spanish = app.settings.language == "es";
+    let sort_label = if crate::ui::is_pt_br() {
+        match app.installed_sort {
+            crate::app::ListSort::Recent => "Mais recentes",
+            crate::app::ListSort::Name => "Nome",
+            crate::app::ListSort::Source => "Origem / status",
+        }
+    } else {
+        app.installed_sort.label(spanish)
+    };
     let system = app
         .system_packages
         .iter()
@@ -10,7 +19,11 @@ pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> Any
     let categories = [
         (
             "all",
-            if spanish { "Todas" } else { "All" },
+            if spanish || crate::ui::is_pt_br() {
+                "Todas"
+            } else {
+                "All"
+            },
             app.installed.len(),
             None,
         ),
@@ -34,7 +47,11 @@ pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> Any
         ),
         (
             "native",
-            if spanish { "Sistema" } else { "System" },
+            if spanish || crate::ui::is_pt_br() {
+                "Sistema"
+            } else {
+                "System"
+            },
             system,
             None,
         ),
@@ -119,7 +136,7 @@ pub(super) fn installed(app: &mut KelowaApp, cx: &mut Context<KelowaApp>) -> Any
         .child(
             ui::button(
                 "installed-sort",
-                format!("{}: {}", ui::tr("Sort"), app.installed_sort.label(spanish)),
+                format!("{}: {}", ui::tr("Sort"), sort_label),
                 ButtonTone::Ghost,
             )
             .on_click(cx.listener(|app, _, _, cx| {

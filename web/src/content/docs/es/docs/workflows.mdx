@@ -1,0 +1,38 @@
+---
+title: Flujos de uso
+description: Busca, instala, organiza descargas y abre paquetes locales.
+---
+
+## Buscar con precisión
+
+Usa la búsqueda del encabezado para consultar el catálogo completo o el campo de búsqueda de una página para limitar sus resultados. La búsqueda depende de las fuentes activadas. Para GitHub, prueba el nombre completo del repositorio, por ejemplo `zed-industries/zed`. Para aplicaciones instaladas, el ID o el nombre del paquete puede ser más preciso que el nombre visible.
+
+Si un resultado parece incorrecto, compara su fuente e identificador. No deduzcas quién mantiene un paquete por su icono o nombre.
+
+## Instalar un resultado
+
+Abre los detalles y revisa publicador, fuente, ID del paquete y versión. Elige la acción de instalación y sigue el progreso en el panel de operaciones. Si ya hay otra acción en curso, Kelowa puede poner esta en cola. Una acción en cola todavía no ha modificado el sistema.
+
+Si falla la instalación, lee el estado completo antes de reintentar. La falta de una herramienta, un rechazo de autorización, un error de red y un conflicto de paquetes requieren soluciones distintas.
+
+## Abrir un instalador local
+
+Kelowa puede abrir formatos locales admitidos. También puedes pasarle una ruta:
+
+```sh
+kelowa ~/Descargas/example.AppImage
+```
+
+La asociación del escritorio puede ofrecer Kelowa para paquetes compatibles. Las acciones disponibles dependen del tipo de archivo y de las herramientas instaladas. Abrir un archivo local no significa que se haya analizado o comprobado su seguridad.
+
+## Consultar descargas y actividad
+
+Abre **Descargas** para revisar operaciones y archivos guardados. Busca o filtra la lista si es extensa. El estado indica si una operación terminó, falló, se canceló o sigue en curso. Un archivo descargado no equivale a una aplicación instalada.
+
+## Cancelar o cerrar
+
+Algunas operaciones se pueden cancelar; otras ya entraron en una transacción del gestor de paquetes. Kelowa avisa si cerrar podría interrumpir el trabajo activo. Cuando sea posible, deja que el gestor termine y luego revisa el resultado en Descargas o Instaladas.
+
+## Informar de un problema
+
+Incluye la versión de Kelowa, la distribución, la fuente, el ID del paquete, el formato y el mensaje visible. Elimina de los registros las rutas privadas, los tokens, los nombres de usuario y otros datos personales antes de publicarlos.

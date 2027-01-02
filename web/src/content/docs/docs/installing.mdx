@@ -1,0 +1,55 @@
+---
+title: Installing Kelowa
+description: Install Kelowa for your user, use a distribution package, or build from source.
+---
+
+## User-scoped installer
+
+The project installer places Kelowa under the current user's home directory and does not need root for Kelowa itself. Review the script before running it if you want to inspect exactly what will be downloaded and installed.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
+```
+
+The installer detects the supported architecture, downloads a release artifact and its checksum, verifies the archive, then places the program and desktop integration in user-owned directories. It does not replace a package-manager-owned installation. Use the same installation channel for future updates.
+
+## Distribution packages
+
+Use a package from your distribution or the project's release page when that is how you prefer to manage applications. Native packages are owned by their package manager. Do not use the user installer to overwrite a system package installation.
+
+For immutable systems such as Bluefin, follow [Immutable desktops](./immutable-desktops/) and prefer a user-scoped install. Kelowa avoids selecting a mutable host package manager on Bluefin and GNOME OS.
+
+## Build from source
+
+The repository is a Rust workspace. A release binary can be built with:
+
+```sh
+git clone https://github.com/antwny/kelowa.git
+cd kelowa
+cargo build --release --locked -p kelowa-app
+```
+
+The executable is `target/release/kelowa`. Build prerequisites include the Rust toolchain and the Linux development libraries needed by GPUI, its windowing backends, and its graphics stack. The exact system package names vary by distribution; consult [Dependencies](https://github.com/antwny/kelowa/blob/main/docs/DEPENDENCIES.md) for the project's current list.
+
+To install a locally built binary in a user-owned directory:
+
+```sh
+install -Dm755 target/release/kelowa "$HOME/.local/bin/kelowa"
+```
+
+Make sure `$HOME/.local/bin` is on `PATH`. User installation does not create an OS package record.
+
+## Check the installation
+
+```sh
+command -v kelowa
+kelowa --version
+```
+
+Launch `kelowa` from the application menu or terminal. If the executable starts but the window is not visible, see [Troubleshooting](./troubleshooting/).
+
+## Uninstall a user installation
+
+Use the project's uninstaller when available for the installed release, or remove only the files belonging to the user-scoped installation. Keep the configuration and application data directories if you want to preserve preferences and history. Remove those directories separately only when you intend to erase Kelowa's saved data.
+
+Do not remove distribution-managed files with `rm`; use the owning package manager instead.

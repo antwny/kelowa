@@ -1,0 +1,57 @@
+---
+title: Kelowa documentation
+description: Practical guides to installing, configuring, and using Kelowa.
+template: splash
+hero:
+  tagline: One store. Beyond distributions.
+  actions:
+    - text: Get started
+      link: ./getting-started/
+      icon: right-arrow
+    - text: Install Kelowa
+      link: ./installing/
+      icon: external
+      variant: secondary
+---
+
+Kelowa is a native Linux application store built with Rust and GPUI. It brings software discovery and install workflows together while keeping each source's capabilities and system boundaries visible.
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid stagger>
+  <Card title="Getting started" icon="rocket" href="./getting-started/">
+    Learn the main screens and complete a first install.
+  </Card>
+  <Card title="Sources and catalogs" icon="open-book" href="./sources/">
+    Understand Flatpak, AppImage, GitHub Releases, and native repositories.
+  </Card>
+  <Card title="Immutable desktops" icon="seti:linux" href="./immutable-desktops/">
+    Use Kelowa safely on Bluefin and GNOME OS.
+  </Card>
+  <Card title="Convert local packages" icon="package" href="./converting-packages/">
+    Read the experimental DEB and RPM to AppImage workflow and its limits.
+  </Card>
+  <Card title="Security and privacy" icon="shield-check" href="./security/">
+    Learn what Kelowa downloads, executes, and sends to external services.
+  </Card>
+  <Card title="Troubleshooting" icon="warning" href="./troubleshooting/">
+    Diagnose installation, launch, update, and desktop integration issues.
+  </Card>
+</CardGrid>
+
+## Documentation map
+
+| Guide | What it covers |
+| --- | --- |
+| [Getting started](./getting-started/) | First launch, discovery, app details, install, and removal |
+| [Installing Kelowa](./installing/) | User installation, packages, source builds, and uninstall |
+| [Sources and catalogs](./sources/) | What each source can discover and install |
+| [Daily workflows](./workflows/) | Search, install, history, and local package files |
+| [Updates](./updates/) | App updates, Kelowa self-updates, and package manager boundaries |
+| [Immutable desktops](./immutable-desktops/) | Bluefin, GNOME OS, Flatpak user remotes, and XDG launchers |
+| [Package conversion](./converting-packages/) | Experimental offline DEB/RPM conversion to AppImage |
+| [Settings and translations](./settings/) | Appearance, language, catalog text translation, and caches |
+| [Architecture](./architecture/) | Application layers, events, state, and backend boundaries |
+| [Security and privacy](./security/) | Privileges, network access, source trust, and conversion limits |
+| [Troubleshooting](./troubleshooting/) | Common errors and practical recovery steps |
+| [Contributing](./contributing/) | Development environment, code conventions, and changes |

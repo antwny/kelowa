@@ -1,0 +1,28 @@
+---
+title: Segurança e privacidade
+description: Entenda privilégios, confiança nas fontes, rede e riscos da conversão.
+---
+
+## Privilégios e propriedade dos pacotes
+
+Instalar o Kelowa para o usuário atual não exige root. Algumas transações de pacotes do sistema podem solicitar autorização elevada pelos mecanismos normais da distribuição. Confira esses avisos e confirme que o pacote e a operação são esperados.
+
+O Kelowa respeita o modelo de propriedade do gerenciador de pacotes. Hosts Bluefin e GNOME OS gerenciados por imagem não recebem um fallback de gerenciador nativo mutável. Neles, use remotos Flatpak de usuário ou outros fluxos compatíveis por usuário.
+
+## Confie na fonte
+
+O Kelowa agrega metadados; encontrar um aplicativo não é um endosso de segurança. Confira publicador, URL do projeto, ID do pacote, lançamento e permissões solicitadas. Um repositório GitHub ou AppImage pode estar comprometido mesmo com uma URL válida. Um checksum confirma a integridade do arquivo em relação ao valor publicado, não a intenção de quem o publicou.
+
+## Conversão de pacotes locais
+
+A conversão de DEB/RPM é experimental. O pacote de entrada é extraído sem sandbox e não há um limite rígido para o espaço expandido. Scripts de manutenção não são executados, mas os arquivos do pacote passam a fazer parte do AppDir e podem ser executados quando o AppImage iniciar. Converta apenas pacotes de fontes confiáveis.
+
+## Solicitações de rede
+
+O Kelowa acessa catálogos configurados e APIs de lançamentos para obter metadados e arquivos. Endpoints públicos do GitHub têm limites. Quando o recurso opcional de tradução está ativado, somente o texto público da descrição do catálogo é enviado ao provedor. O provedor pode processar ou armazenar esse texto conforme as próprias políticas; desative a tradução automática se não quiser fazer essas solicitações.
+
+Tokens são configurações do usuário. Não os cole em logs, capturas de tela ou relatos públicos. A tradução automática de descrições GitHub é ignorada quando um token GitHub está configurado.
+
+## Relatar um problema
+
+Compartilhe a versão, a distribuição, o backend e o erro relevante sem dados sensíveis. Remova caminhos pessoais, nomes de usuário, credenciais e repositórios privados. Não anexe pacotes que você não tenha permissão para redistribuir.

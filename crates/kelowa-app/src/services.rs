@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +24,55 @@ use kelowa_backends::runner::CancelToken;
 use kelowa_core::model::{
     AppEntry, Backend, IconRef, InstalledApp, ProgressEvent, Release, Update,
 };
+
+fn conversion_error(error: kelowa_core::Error, language: &str) -> kelowa_core::Error {
+    use kelowa_core::Error;
+    match (language, error) {
+        ("pt-BR", Error::CommandMissing(tool)) => Error::Other(format!(
+            "Ferramenta necessária não encontrada: {tool}. Instale bsdtar, readelf e mksquashfs ou use o Homebrew."
+        )),
+        ("es", Error::CommandMissing(tool)) => Error::Other(format!(
+            "No se encontró la herramienta necesaria: {tool}. Instala bsdtar, readelf y mksquashfs o usa Homebrew."
+        )),
+        ("pt-BR", Error::Verification(detail))
+            if detail.starts_with("Missing shared libraries:") =>
+        {
+            Error::Other(format!(
+                "Bibliotecas compartilhadas ausentes:{}",
+                detail.trim_start_matches("Missing shared libraries:")
+            ))
+        }
+        ("es", Error::Verification(detail))
+            if detail.starts_with("Missing shared libraries:") =>
+        {
+            Error::Other(format!(
+                "Bibliotecas compartidas ausentes:{}",
+                detail.trim_start_matches("Missing shared libraries:")
+            ))
+        }
+        ("pt-BR", Error::Network(_) | Error::Http { .. }) => Error::Other(
+            "Não foi possível baixar o runtime AppImage necessário. Verifique a conexão ou defina KELOWA_APPIMAGE_RUNTIME."
+                .into(),
+        ),
+        ("es", Error::Network(_) | Error::Http { .. }) => Error::Other(
+            "No se pudo descargar el runtime AppImage necesario. Comprueba la conexión o define KELOWA_APPIMAGE_RUNTIME."
+                .into(),
+        ),
+        ("pt-BR", Error::Unsupported(detail)) => {
+            Error::Other(format!("Conversão não suportada: {detail}"))
+        }
+        ("es", Error::Unsupported(detail)) => {
+            Error::Other(format!("Conversión no compatible: {detail}"))
+        }
+        ("pt-BR", Error::Verification(detail)) => {
+            Error::Other(format!("Falha na verificação da conversão: {detail}"))
+        }
+        ("es", Error::Verification(detail)) => {
+            Error::Other(format!("Falló la verificación de la conversión: {detail}"))
+        }
+        (_, error) => error,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalPackageKind {
@@ -249,6 +299,7 @@ const CATALOG_META_KEY: &str = "flathub_refreshed_at";
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
+    Contributors(std::result::Result<Vec<Contributor>, String>),
     OpenLocalFile(PathBuf),
     WindowEffects(kelowa_desktop::effects::Capabilities),
     CatalogProgress(String),
@@ -372,6 +423,22 @@ pub enum AppEvent {
     InstallInterrupted(String),
 }
 
+#[derive(Debug, Clone)]
+pub struct Contributor {
+    pub login: String,
+    pub html_url: String,
+    pub avatar_path: Option<PathBuf>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct GitHubContributorResponse {
+    login: String,
+    avatar_url: String,
+    html_url: String,
+    #[serde(rename = "type")]
+    account_type: String,
+}
+
 pub struct Services {
     pub paths: Paths,
     pub db: Database,
@@ -476,6 +543,29 @@ impl Services {
         self.settings.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
+    /// Fetches the repository contributor list once per application session.
+    /// The request and avatar downloads run on the blocking pool so GitHub
+    /// availability never delays the window or its other services.
+    pub fn load_contributors(self: &Arc<Self>) {
+        let tx = self.tx.clone();
+        let cache = self.paths.app_cache_dir().join("contributors");
+        self.runtime.spawn(async move {
+            let cached_dir = cache.clone();
+            if let Ok(Ok(cached)) =
+                tokio::task::spawn_blocking(move || read_cached_contributors(&cached_dir)).await
+                && !cached.is_empty()
+            {
+                let _ = tx.send(AppEvent::Contributors(Ok(cached))).await;
+            }
+            let result =
+                tokio::task::spawn_blocking(move || fetch_kelowa_contributors_with_retry(&cache))
+                    .await
+                    .map_err(|error| format!("Contributor request failed: {error}"))
+                    .and_then(|result| result);
+            let _ = tx.send(AppEvent::Contributors(result)).await;
+        });
+    }
+
     pub fn update_settings(&self, settings: Settings) {
         if let Ok(mut current) = self.settings.lock() {
             self.save_tx.send_replace(settings.clone());
@@ -550,14 +640,10 @@ impl Services {
         self.load_appimage_catalog();
         if settings.source_enabled(Backend::Flatpak) {
             let tx = self.tx.clone();
-            let cache_file = self.paths.app_cache_dir().join(format!(
-                "flathub-trending-{}.json",
-                if settings.language == "es" {
-                    "es"
-                } else {
-                    "en"
-                }
-            ));
+            let cache_file = self
+                .paths
+                .app_cache_dir()
+                .join(format!("flathub-trending-{}.json", settings.language));
             let locale = settings.language.clone();
             self.runtime.spawn(async move {
                 let result = tokio::task::spawn_blocking(move || {
@@ -573,14 +659,10 @@ impl Services {
                 let _ = tx.send(AppEvent::FlathubTrending(result)).await;
             });
             let tx = self.tx.clone();
-            let cache_file = self.paths.app_cache_dir().join(format!(
-                "flathub-popular-{}.json",
-                if settings.language == "es" {
-                    "es"
-                } else {
-                    "en"
-                }
-            ));
+            let cache_file = self
+                .paths
+                .app_cache_dir()
+                .join(format!("flathub-popular-{}.json", settings.language));
             let locale = settings.language.clone();
             self.runtime.spawn(async move {
                 let result = tokio::task::spawn_blocking(move || {
@@ -1034,7 +1116,7 @@ impl Services {
         let db = self.db.clone();
         let tx = self.tx.clone();
         let paths = self.paths.clone();
-        let spanish = self.settings().language == "es";
+        let language = self.settings().language;
         self.runtime.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 for row in db.download_history(usize::MAX)? {
@@ -1055,7 +1137,9 @@ impl Services {
                     let _ = tx
                         .send(AppEvent::Toast {
                             ok: false,
-                            message: if spanish {
+                            message: if language == "pt-BR" {
+                                "Não foi possível excluir os downloads"
+                            } else if language == "es" {
                                 "No se pudieron borrar las descargas"
                             } else {
                                 "Could not delete downloads"
@@ -1167,7 +1251,7 @@ impl Services {
         let db = self.db.clone();
         let tx = self.tx.clone();
         let root = self.paths.downloads_dir();
-        let spanish = self.settings().language == "es";
+        let language = self.settings().language;
         self.runtime.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 if let Some(row) = db
@@ -1177,7 +1261,9 @@ impl Services {
                 {
                     if matches!(row.status.as_str(), "downloading" | "installing") {
                         return Err(kelowa_core::Error::Other(
-                            if spanish {
+                            if language == "pt-BR" {
+                                "O download ainda está em andamento"
+                            } else if language == "es" {
                                 "La descarga sigue en curso"
                             } else {
                                 "Download is still active"
@@ -1292,14 +1378,14 @@ impl Services {
             });
         }
         if apt_query.trim().chars().count() >= 2 {
+            let allow_native = self.allow_native_tools();
             let settings = self.settings();
             let tx = self.tx.clone();
             self.runtime.spawn(async move {
                 let mut results = Vec::new();
-                for backend in native::ADAPTERS
-                    .into_iter()
-                    .filter(|b| settings.source_enabled(b.source()) && b.available())
-                {
+                for backend in native::ADAPTERS.into_iter().filter(|b| {
+                    allow_native && settings.source_enabled(b.source()) && b.available()
+                }) {
                     match backend.search(&apt_query, 30).await {
                         Ok(packages) => results.extend(packages),
                         Err(error) => {
@@ -1679,7 +1765,7 @@ impl Services {
     }
 
     pub fn update_kelowa(self: &Arc<Self>) -> u64 {
-        let spanish = self.settings().language == "es";
+        let language = self.settings().language;
         self.start_operation("Updating Kelowa", move |cancel, progress| async move {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -1692,7 +1778,7 @@ impl Services {
                         update_progress.emit(ProgressEvent::Fraction(fraction, message));
                     },
                     move || update_cancel.is_cancelled(),
-                    spanish,
+                    &language,
                 )
             })
             .await
@@ -1719,6 +1805,13 @@ impl Services {
         });
     }
 
+    fn allow_native_tools(&self) -> bool {
+        self.system
+            .lock()
+            .ok()
+            .is_some_and(|system| system.as_ref().is_some_and(|host| !host.is_image_managed()))
+    }
+
     /// Installs Flatpak through the detected native package manager (with its
     /// normal authentication prompt) and adds Flathub to the user's scope.
     pub fn setup_flatpak(self: &Arc<Self>) -> u64 {
@@ -1739,8 +1832,10 @@ impl Services {
         } else {
             [Backend::Pacman, Backend::Apt, Backend::Dnf, Backend::Zypper]
         };
+        let allow_native = self.allow_native_tools();
         let manager = manager_order
             .into_iter()
+            .filter(|_| allow_native)
             .find(|source| native::adapter(*source).is_some_and(|adapter| adapter.available()));
         let services = self.clone();
         self.start_operation("Setting up Flathub", move |cancel, progress| async move {
@@ -1792,6 +1887,9 @@ impl Services {
     }
 
     pub fn install_app(self: &Arc<Self>, entry: AppEntry) -> Option<u64> {
+        if native::adapter(entry.backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         if !self.settings().source_enabled(entry.backend) {
             let _ = self.tx.try_send(AppEvent::Toast {
                 ok: false,
@@ -1987,6 +2085,9 @@ impl Services {
         name: String,
         scope: Option<String>,
     ) -> Option<u64> {
+        if native::adapter(backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         let operation_key = format!(
             "remove:{}:{}:{}",
             backend.id(),
@@ -2042,6 +2143,9 @@ impl Services {
     }
 
     pub fn update_item(self: &Arc<Self>, update: Update) -> Option<u64> {
+        if native::adapter(update.backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         if update.backend == Backend::GitHub {
             let release = update.github_release?;
             let asset_name = update.github_asset_name?;
@@ -2130,6 +2234,9 @@ impl Services {
     }
 
     pub fn update_all(self: &Arc<Self>, backend: Backend) -> Option<u64> {
+        if native::adapter(backend).is_some() && !self.allow_native_tools() {
+            return None;
+        }
         let operation_key = format!("update-all:{}", backend.id());
         match backend {
             Backend::Flatpak => {
@@ -2213,6 +2320,39 @@ impl Services {
                 .ok()
                 .and_then(|s| s.as_ref()?.backend(backend).map(|b| b.available))
                 .unwrap_or(false)
+    }
+
+    pub(crate) fn convert_package(self: &Arc<Self>, path: PathBuf) {
+        let dir = self.paths.downloads_dir();
+        let db = self.db.clone();
+        let language = self.settings().language;
+        let label = format!(
+            "{}: {}",
+            crate::ui::tr("Convert"),
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        self.start_operation_key(
+            format!("convert:{}", path.display()),
+            label,
+            move |cancel, _| async move {
+                let file = kelowa_backends::convert::package(&path, &dir, &cancel)
+                    .await
+                    .map_err(|error| conversion_error(error, &language))?;
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                db.record_download(kelowa_database::DownloadRecord {
+                    name: &name,
+                    path: &file.to_string_lossy(),
+                    url: "",
+                    app_id: "",
+                    status: "downloaded",
+                    size: file.metadata().ok().map(|meta| meta.len()),
+                    sha256: None,
+                    error: None,
+                    owner_pid: std::process::id(),
+                })?;
+                Ok(file.display().to_string())
+            },
+        );
     }
 
     pub(crate) fn inspect_local_file(
@@ -2778,6 +2918,155 @@ fn local_package_id(kind: kelowa_core::model::AssetKind, path: &std::path::Path)
     };
     let package = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && kelowa_core::util::is_safe_token(&package)).then_some(package)
+}
+
+fn fetch_kelowa_contributors_with_retry(
+    cache: &std::path::Path,
+) -> Result<Vec<Contributor>, String> {
+    let mut last_error = None;
+    for attempt in 0..3 {
+        match fetch_kelowa_contributors(cache) {
+            Ok(contributors) => return Ok(contributors),
+            Err(error) => {
+                let rate_limited = error.contains("rate limit") || error.contains("HTTP 403");
+                last_error = Some(error);
+                if rate_limited || attempt == 2 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(350 * (attempt + 1) as u64));
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "GitHub contributors are unavailable.".into()))
+}
+
+fn read_cached_contributors(cache: &std::path::Path) -> Result<Vec<Contributor>, String> {
+    let data = std::fs::read(cache.join("contributors.json"))
+        .map_err(|error| format!("Could not read contributor cache: {error}"))?;
+    let accounts: Vec<GitHubContributorResponse> = serde_json::from_slice(&data)
+        .map_err(|error| format!("Could not parse contributor cache: {error}"))?;
+    Ok(accounts
+        .into_iter()
+        .filter(|account| {
+            account.account_type != "Bot" && !account.login.to_ascii_lowercase().ends_with("[bot]")
+        })
+        .enumerate()
+        .map(|(index, account)| Contributor {
+            avatar_path: (index < 11)
+                .then(|| contributor_avatar_path(cache, &account.login))
+                .filter(|path| path.is_file()),
+            login: account.login,
+            html_url: account.html_url,
+        })
+        .collect())
+}
+
+fn contributor_avatar_path(cache: &std::path::Path, login: &str) -> PathBuf {
+    let safe_login: String = login
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    cache.join(format!("{safe_login}.png"))
+}
+
+fn fetch_kelowa_contributors(cache: &std::path::Path) -> Result<Vec<Contributor>, String> {
+    let mut accounts = Vec::new();
+    let mut page = 1usize;
+    loop {
+        let url = format!(
+            "https://api.github.com/repos/antwny/kelowa/contributors?per_page=100&page={page}"
+        );
+        let response = ureq::get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Kelowa")
+            .config()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .timeout_connect(Some(Duration::from_secs(7)))
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .map_err(|error| format!("Could not connect to GitHub: {error}"))?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(if status == 403 || status == 429 {
+                "GitHub API rate limit reached. Try again later.".into()
+            } else {
+                format!("GitHub returned HTTP {status} while loading contributors.")
+            });
+        }
+        let mut reader = response.into_body().into_reader().take(2 * 1024 * 1024 + 1);
+        let mut text = String::new();
+        reader
+            .read_to_string(&mut text)
+            .map_err(|error| format!("Could not read GitHub contributors: {error}"))?;
+        if text.len() > 2 * 1024 * 1024 {
+            return Err("GitHub contributor response exceeded 2 MB.".into());
+        }
+        let batch: Vec<GitHubContributorResponse> = serde_json::from_str(&text)
+            .map_err(|error| format!("GitHub returned invalid contributor data: {error}"))?;
+        let batch_len = batch.len();
+        accounts.extend(batch.into_iter().filter(|account| {
+            account.account_type != "Bot" && !account.login.to_ascii_lowercase().ends_with("[bot]")
+        }));
+        if batch_len < 100 {
+            break;
+        }
+        page = page.saturating_add(1);
+    }
+
+    std::fs::create_dir_all(cache)
+        .map_err(|error| format!("Could not create contributor cache: {error}"))?;
+    std::fs::write(
+        cache.join("contributors.json"),
+        serde_json::to_vec(&accounts)
+            .map_err(|error| format!("Could not encode contributor cache: {error}"))?,
+    )
+    .map_err(|error| format!("Could not save contributor cache: {error}"))?;
+    let mut contributors = Vec::with_capacity(accounts.len());
+    for (index, account) in accounts.into_iter().enumerate() {
+        let avatar_path = if index < 11 {
+            let path = contributor_avatar_path(cache, &account.login);
+            let cached = path.is_file().then(|| path.clone());
+            download_contributor_avatar(&account.avatar_url)
+                .ok()
+                .and_then(|bytes| std::fs::write(&path, bytes).ok().map(|_| path))
+                .or(cached)
+        } else {
+            None
+        };
+        contributors.push(Contributor {
+            login: account.login,
+            html_url: account.html_url,
+            avatar_path,
+        });
+    }
+    Ok(contributors)
+}
+
+fn download_contributor_avatar(url: &str) -> Result<Vec<u8>, String> {
+    let response = ureq::get(url)
+        .header("User-Agent", "Kelowa")
+        .config()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .timeout_connect(Some(Duration::from_secs(7)))
+        .build()
+        .call()
+        .map_err(|error| format!("Could not download contributor avatar: {error}"))?;
+    let mut reader = response.into_body().into_reader().take(8 * 1024 * 1024 + 1);
+    let mut bytes = Vec::new();
+    reader
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Could not read contributor avatar: {error}"))?;
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return Err("Contributor avatar was empty or exceeded 8 MB.".into());
+    }
+    Ok(bytes)
 }
 
 fn parse_flathub_stats(json: &serde_json::Value) -> Option<u64> {

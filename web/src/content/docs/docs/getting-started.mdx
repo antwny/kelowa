@@ -1,0 +1,41 @@
+---
+title: Getting started
+description: Find, inspect, install, update, and remove applications with Kelowa.
+---
+
+## First launch
+
+Kelowa opens on **Discover**. The page can show featured applications, popular choices, recent releases, and catalog sections. The exact items depend on the enabled sources and on network availability. A section that is loading or unavailable is shown as such; an empty network response does not prevent using installed-app and local-file features.
+
+The left sidebar opens **Discover**, **Categories**, **Installed**, **Updates**, **Sources**, **Downloads**, **Settings**, and **About**. The sidebar can be collapsed from Settings. Search is available in the app header and searches the enabled catalog sources.
+
+## Find an application
+
+1. Enter at least two characters in the search box, or browse a category.
+2. Review the source label on each result. Names may be similar across Flatpak, AppImage, GitHub, and native packages.
+3. Open the app details page to inspect its description, source, package identifier, version, and available actions.
+4. Confirm the source and package before installing. Kelowa does not treat a matching display name as proof that two packages are the same application.
+
+Search providers can return different levels of detail. Flathub has a catalog with descriptions and categories. GitHub search is for projects and release assets. Native package backends depend on the tools and repositories configured on the host.
+
+## Install and remove
+
+Choose **Install** from the application details page. Kelowa shows operation progress and queues operations that cannot run at the same time. Wait for the final status before closing the app if the system package transaction is still active.
+
+Open **Installed** to find installed applications. The page distinguishes source information and allows searching and sorting. Use the app's remove action for a Flatpak or another supported backend; native package removal is delegated to that distribution's package manager.
+
+## Read operation history
+
+The **Downloads** page contains activity and saved files. Activity records the result of supported installs, downloads, conversions, and other operations. The files view lets you find locally saved installer files and open them with Kelowa when their format is supported.
+
+## Know which source you are using
+
+Before confirming an install, check the source and identifier. A Flatpak app ID, GitHub repository, AppImage release, and native package name have different update and removal behavior. See [Sources and catalogs](./sources/) for the capabilities of each backend.
+
+## If the result is missing
+
+- Confirm that the corresponding source is enabled under **Sources**.
+- Check whether the source has a working network connection or a configured repository.
+- Try a broader name or an exact package/project identifier.
+- For a downloaded local package, open the file from **Downloads** or pass it to Kelowa as documented in [Daily workflows](./workflows/).
+- Review the source's status and error message before retrying. Retrying a network request does not fix a missing system tool or repository configuration.

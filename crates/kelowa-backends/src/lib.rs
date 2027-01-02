@@ -7,6 +7,7 @@
 pub mod appimage;
 pub mod apt;
 pub mod aur;
+pub mod convert;
 pub mod detect;
 pub mod dnf;
 pub mod download;

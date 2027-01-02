@@ -1,0 +1,37 @@
+---
+title: Immutable desktops
+description: Kelowa behavior on Bluefin and GNOME OS, with Flatpak and XDG launcher guidance.
+---
+
+## Why the host is treated differently
+
+Image-managed desktops are updated as operating system images. Installing a package into the host with a conventional mutable package manager can conflict with that model. Kelowa therefore avoids selecting or running native host package managers on Bluefin and GNOME OS, including Bluefin systems whose metadata also looks Fedora-like.
+
+Kelowa does not attempt privileged operations to work around the image-managed host. A missing native backend is expected on these systems.
+
+## Available workflows
+
+- Use Flatpak user remotes for applications managed by Flatpak.
+- Run user-owned AppImages when the application and its source are trusted.
+- Use the experimental local DEB/RPM to AppImage converter for compatible packages when its limitations are acceptable. Read [Package conversion](./converting-packages/) first.
+- Keep using system image updates for the operating system itself.
+
+## Flatpak user remotes
+
+A user remote belongs to your user account and does not require adding a system remote. Kelowa keeps the user-level Flatpak path available even when native host package operations are disabled. Confirm whether the app is being installed per user or system-wide before proceeding.
+
+## Desktop launcher discovery and XDG directories
+
+Kelowa scans the standard desktop entry locations and absolute paths in `XDG_DATA_DIRS`, in their configured order. Applications exported through a custom prefix, including a Linux Homebrew prefix, can therefore be discovered when that prefix is included in the environment.
+
+For example, inspect the current search order with:
+
+```sh
+printf '%s\n' "$XDG_DATA_DIRS"
+```
+
+Each data directory can contain an `applications/` directory. The desktop entry must be present there and have a valid `.desktop` file. Restart Kelowa after changing the environment so the app can rescan it.
+
+## GNOME OS and unverified environments
+
+GNOME OS detection is covered by project fixtures. A live GNOME OS desktop, native Wayland behavior, account flows, and every exported application combination may not have been validated. Treat the status shown by the app and the limitations in the release notes as the practical boundary of support.

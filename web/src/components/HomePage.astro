@@ -1,0 +1,264 @@
+---
+import SiteLayout from "../layouts/SiteLayout.astro";
+import Navbar from "../components/Navbar.astro";
+import Footer from "../components/Footer.astro";
+import MediaFrame from "../components/MediaFrame.astro";
+import { media } from "../config/media";
+import type { SiteContent } from "../content/site";
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content: t } = Astro.props;
+const install =
+  "curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh";
+---
+
+<SiteLayout content={t}>
+  <Navbar content={t} />
+  <main id="main">
+    <section class="hero section-wrap" id="top">
+      <div class="hero__copy">
+        <h1>
+          <span>{t.hero.line1}</span><br /><span>{t.hero.line2}</span>
+        </h1>
+        <p class="hero__lead">{t.hero.lead}</p>
+        <div class="button-row">
+          <a class="button button--primary" href="#download"
+            >{t.hero.install}</a
+          ><a
+            class="button button--secondary"
+            href="https://github.com/antwny/kelowa">{t.hero.github}</a
+          >
+        </div>
+        <p class="hero__facts">{t.hero.facts}</p>
+      </div>
+      <div class="hero__visual">
+        <MediaFrame {...media.hero} alt={t.media.hero} eager />
+      </div>
+    </section>
+    <section class="sources section-dark" id="sources">
+      <div class="section-wrap">
+        <div class="section-heading">
+          <h2>{t.sources.title}</h2>
+          <p>{t.sources.intro}</p>
+        </div>
+        <div class="source-index">
+          {
+            t.sources.items.map((item) => (
+              <div>
+                <span class="source-symbol">{item.symbol}</span>
+                <strong>{item.title}</strong>
+                <small>{item.detail}</small>
+              </div>
+            ))
+          }
+        </div>
+        <p class="section-footnote">{t.sources.footnote}</p>
+      </div>
+    </section>
+    <section class="discover section-wrap section-pad" id="discover">
+      <div class="section-heading">
+        <h2>{t.discover.title}</h2>
+        <p>{t.discover.intro}</p>
+      </div>
+      <MediaFrame {...media.feed} alt={t.media.feed} class="discover__main" />
+      <div class="discover__lower">
+        <p>{t.discover.body}</p>
+        <MediaFrame {...media.categories} alt={t.media.categories} />
+      </div>
+    </section>
+    <div id="features">
+      <section
+        class="editorial section-wrap section-pad"
+        aria-labelledby="details-title"
+      >
+        <div class="editorial__copy">
+          <h2 id="details-title">{t.details.title}</h2>
+          <p>{t.details.body}</p>
+        </div>
+        <MediaFrame {...media.details} alt={t.media.details} />
+      </section>
+      <section
+        class="releases section-pad surface-section"
+        aria-labelledby="releases-title"
+      >
+        <div class="section-wrap">
+          <div class="section-heading">
+            <h2 id="releases-title">{t.releases.title}</h2>
+            <p>{t.releases.intro}</p>
+          </div>
+          <div class="preview-stack">
+            <div class="preview-item">
+              <p class="preview-item__label">{t.releases.searchLabel}</p>
+              <MediaFrame
+                {...media.releaseSearch}
+                alt={t.media.releaseSearch}
+              />
+            </div>
+            <div class="preview-item">
+              <p class="preview-item__label">{t.releases.detailsLabel}</p>
+              <MediaFrame
+                {...media.releaseDetails}
+                alt={t.media.releaseDetails}
+              />
+            </div>
+          </div>
+          <p class="section-footnote">{t.releases.footnote}</p>
+        </div>
+      </section>
+      <section
+        class="editorial editorial--reverse section-wrap section-pad"
+        aria-labelledby="local-title"
+      >
+        <MediaFrame {...media.installation} alt={t.media.installation} />
+        <div class="editorial__copy">
+          <h2 id="local-title">{t.local.title}</h2>
+          <p>{t.local.body}</p>
+          <p class="fine-print">{t.local.finePrint}</p>
+        </div>
+      </section>
+      <section
+        class="installation surface-section section-pad"
+        aria-labelledby="installation-title"
+      >
+        <div class="section-wrap">
+          <div class="section-heading">
+            <h2 id="installation-title">{t.installation.title}</h2>
+            <p>{t.installation.body}</p>
+          </div>
+          <MediaFrame {...media.installation2} alt={t.media.installation2} />
+          <p class="section-footnote">{t.installation.footnote}</p>
+        </div>
+      </section>
+      <section
+        class="editorial section-wrap section-pad"
+        aria-labelledby="updates-title"
+      >
+        <div class="editorial__copy">
+          <h2 id="updates-title">{t.updates.title}</h2>
+          <p>{t.updates.body}</p>
+          <p class="fine-print">{t.updates.finePrint}</p>
+        </div>
+        <div class="editorial__media-pair">
+          <MediaFrame {...media.updates} alt={t.media.updates} />
+          <MediaFrame {...media.sources} alt={t.media.sources} />
+        </div>
+      </section>
+    </div>
+    <section
+      class="customization surface-section section-pad"
+      id="customization"
+    >
+      <div class="section-wrap">
+        <div class="section-heading">
+          <h2>{t.customization.title}</h2>
+          <p>{t.customization.intro}</p>
+        </div>
+        <div class="preview-stack">
+          <div class="preview-item">
+            <p class="preview-item__label">{t.customization.lightLabel}</p>
+            <MediaFrame {...media.light} alt={t.media.light} />
+          </div>
+          <div class="preview-item">
+            <p class="preview-item__label">{t.customization.darkLabel}</p>
+            <MediaFrame {...media.dark} alt={t.media.dark} />
+          </div>
+        </div>
+        <div class="customization__detail">
+          <p>{t.customization.detail}</p>
+          <MediaFrame {...media.appearance} alt={t.media.appearance} />
+        </div>
+      </div>
+    </section>
+    <section class="compatibility section-wrap section-pad" id="compatibility">
+      <div class="section-heading">
+        <h2>{t.compatibility.title}</h2>
+        <p>{t.compatibility.intro}</p>
+      </div>
+      <div class="compat-table">
+        <div><strong>Arch Linux / CachyOS</strong><span>Pacman</span></div>
+        <div><strong>Ubuntu / Debian</strong><span>APT</span></div>
+        <div><strong>Fedora</strong><span>DNF</span></div>
+        <div><strong>openSUSE</strong><span>Zypper</span></div>
+      </div>
+      <p class="section-footnote">{t.compatibility.footnote}</p>
+    </section>
+    <section class="download surface-section section-pad" id="download">
+      <div class="section-wrap download__layout">
+        <div>
+          <h2>{t.download.title}</h2>
+          <p>{t.download.body}</p>
+          <div class="download__links">
+            <a href="https://github.com/antwny/kelowa/blob/main/docs/INSTALL.md"
+              >{t.download.guide}</a
+            ><a href="https://github.com/antwny/kelowa/blob/main/install.sh"
+              >{t.download.installerSource}</a
+            >
+          </div>
+        </div>
+        <div>
+          <div class="terminal">
+            <span class="terminal__label">{t.download.terminalLabel}</span>
+            <code>{install}</code>
+            <button
+              type="button"
+              data-copy={install}
+              aria-label={t.download.copyAria}>{t.copy.label}</button
+            >
+          </div>
+          <p class="copy-status" aria-live="polite" data-copy-status></p>
+          <p class="fine-print">{t.download.finePrint}</p>
+          <a
+            class="manual-link"
+            href="https://github.com/antwny/kelowa/releases/latest"
+            >{t.download.manual}</a
+          >
+        </div>
+      </div>
+    </section>
+    <section class="commands section-wrap section-pad">
+      <div class="section-heading">
+        <h2>{t.commands.title}</h2>
+        <p>{t.commands.intro}</p>
+      </div>
+      <div class="command-list">
+        {
+          t.commands.items.map((item) => (
+            <div>
+              <code>{item.command}</code>
+              <span>{item.detail}</span>
+              <button
+                type="button"
+                data-copy={item.command}
+                aria-label={`${t.copy.label} ${item.command}`}
+              >
+                {t.copy.label}
+              </button>
+            </div>
+          ))
+        }
+      </div>
+      <p class="copy-status" aria-live="polite" data-copy-status></p>
+    </section>
+    <section class="faq section-wrap section-pad" id="faq">
+      <div class="section-heading">
+        <h2>{t.faq.title}</h2>
+        <p>{t.faq.intro}</p>
+      </div>
+      <div class="faq__list">
+        {
+          t.faq.items.map((item) => (
+            <details>
+              <summary>{item.question}</summary>
+              <p>{item.answer}</p>
+            </details>
+          ))
+        }
+      </div>
+    </section>
+  </main>
+  <Footer content={t} />
+  <script src="../scripts/site.ts"></script>
+</SiteLayout>

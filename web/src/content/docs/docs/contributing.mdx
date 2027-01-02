@@ -1,0 +1,45 @@
+---
+title: Contributing
+description: Set up a development environment and propose a focused Kelowa change.
+---
+
+## Before changing code
+
+Read the repository's [contribution guide](https://github.com/antwny/kelowa/blob/main/docs/CONTRIBUTING.md), architecture notes, and dependency list. Search for an existing issue or discussion before starting a large feature. Keep changes aligned with the crate that owns the behavior.
+
+## Development setup
+
+Clone the repository and use the locked workspace dependencies:
+
+```sh
+git clone https://github.com/antwny/kelowa.git
+cd kelowa
+cargo build --locked -p kelowa-app
+```
+
+For a local web change:
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+The web landing page is Astro and the documentation uses Astro Starlight. Landing copy lives in `web/src/content/site.ts`; documentation is in `web/src/content/docs/docs/`.
+
+## Code boundaries
+
+- Keep GPUI rendering in the app layer and move long-running work to services or backends.
+- Preserve backend-specific install and removal behavior.
+- Run blocking system commands away from the UI render path.
+- Make loading, empty, and failure states visible without preventing unrelated pages from working.
+- Keep network responses bounded and validate external data before use.
+- Avoid adding a dependency when an existing workspace crate or platform API already solves the problem.
+
+## Before opening a pull request
+
+Format Rust changes with `cargo fmt --all`. Build the affected workspace targets and run the relevant checks for the change. For web documentation, run `npm run build` and `npm run check:links` from `web/`. Describe the change, user-facing behavior, limitations, and the checks you actually ran.
+
+## Filing a bug report
+
+Include reproduction steps and environment details. Redact tokens, account data, personal file paths, and private project names. Avoid attaching software packages unless redistribution is permitted.

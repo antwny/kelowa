@@ -1,13 +1,22 @@
+const body = document.body;
 const nav = document.querySelector<HTMLElement>("[data-site-nav]");
 const menu = document.querySelector<HTMLElement>("[data-menu]");
 const menuButton =
   document.querySelector<HTMLButtonElement>("[data-menu-toggle]");
 
+function openNavigationLabel() {
+  return body.dataset.navOpen || "Open navigation";
+}
+
+function closeNavigationLabel() {
+  return body.dataset.navClose || "Close navigation";
+}
+
 function closeMenu() {
   menu?.removeAttribute("data-open");
   menuButton?.setAttribute("aria-expanded", "false");
-  menuButton?.setAttribute("aria-label", "Open navigation");
-  document.body.removeAttribute("data-menu-open");
+  menuButton?.setAttribute("aria-label", openNavigationLabel());
+  body.removeAttribute("data-menu-open");
 }
 
 menuButton?.addEventListener("click", () => {
@@ -16,9 +25,9 @@ menuButton?.addEventListener("click", () => {
   menuButton.setAttribute("aria-expanded", String(open));
   menuButton.setAttribute(
     "aria-label",
-    open ? "Close navigation" : "Open navigation",
+    open ? closeNavigationLabel() : openNavigationLabel(),
   );
-  document.body.toggleAttribute("data-menu-open", open);
+  body.toggleAttribute("data-menu-open", open);
 });
 menu
   ?.querySelectorAll("a")
@@ -42,20 +51,25 @@ window.addEventListener("scroll", updateNav, { passive: true });
 document
   .querySelectorAll<HTMLButtonElement>("[data-copy]")
   .forEach((button) => {
+    const originalLabel = button.textContent || "";
     button.addEventListener("click", async () => {
       const status = button
         .closest(".download__layout,.commands")
         ?.querySelector<HTMLElement>("[data-copy-status]");
       try {
         await navigator.clipboard.writeText(button.dataset.copy || "");
-        if (status) status.textContent = "Copied to clipboard.";
-        button.textContent = "Copied";
+        if (status)
+          status.textContent =
+            body.dataset.copiedMessage || "Copied to clipboard.";
+        button.textContent = body.dataset.copiedLabel || "Copied";
         setTimeout(() => {
-          button.textContent = "Copy";
+          button.textContent = originalLabel;
         }, 1400);
       } catch {
         if (status)
-          status.textContent = "Could not copy. Select the command manually.";
+          status.textContent =
+            body.dataset.copyError ||
+            "Could not copy. Select the command manually.";
       }
     });
   });

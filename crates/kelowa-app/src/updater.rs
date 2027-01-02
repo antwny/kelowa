@@ -37,7 +37,7 @@ struct ReleaseFiles {
 }
 
 pub fn update_current() -> Result<String, String> {
-    update_current_with_progress_and_cancel(|_, _| {}, || false, false)
+    update_current_with_progress_and_cancel(|_, _| {}, || false, "en")
 }
 
 /// Checks for a newer stable version without downloading or changing files.
@@ -64,7 +64,7 @@ pub fn check_current() -> Result<Option<String>, String> {
 pub fn update_current_with_progress_and_cancel(
     mut progress: impl FnMut(f32, String),
     cancelled: impl Fn() -> bool,
-    spanish: bool,
+    language: &str,
 ) -> Result<String, String> {
     check_cancelled(&cancelled)?;
     ensure_user_install()?;
@@ -78,9 +78,10 @@ pub fn update_current_with_progress_and_cancel(
     progress(
         0.0,
         localized(
-            spanish,
+            language,
             "Checking latest stable release",
             "Buscando la última versión estable",
+            "Buscando a versão estável mais recente",
         ),
     );
     let release = latest_release()?;
@@ -88,7 +89,9 @@ pub fn update_current_with_progress_and_cancel(
     let current = env!("CARGO_PKG_VERSION");
     match (version_tuple(&release.version), version_tuple(current)) {
         (Some(latest), Some(installed)) if latest <= installed => {
-            return Ok(if spanish {
+            return Ok(if language == "pt-BR" {
+                format!("O Kelowa já está atualizado (v{current}).")
+            } else if language == "es" {
                 format!("Kelowa ya está actualizado (v{current}).")
             } else {
                 format!("Kelowa is already up to date (v{current}).")
@@ -112,9 +115,10 @@ pub fn update_current_with_progress_and_cancel(
     progress(
         0.0,
         localized(
-            spanish,
+            language,
             "Downloading and checking release checksum",
             "Descargando y comprobando la suma del release",
+            "Baixando e conferindo a soma de verificação da versão",
         ),
     );
     download_bounded(&release.checksum_url, &checksum_path, MAX_TEXT_BYTES)?;
@@ -127,7 +131,7 @@ pub fn update_current_with_progress_and_cancel(
         &release.archive_url,
         &archive_path,
         &cancelled,
-        spanish,
+        language,
         &mut |fraction, message| {
             progress(fraction * 0.85, message);
         },
@@ -143,9 +147,10 @@ pub fn update_current_with_progress_and_cancel(
     progress(
         0.92,
         localized(
-            spanish,
+            language,
             "Verifying binary and runtime libraries",
             "Comprobando el ejecutable y sus bibliotecas",
+            "Verificando o executável e as bibliotecas necessárias",
         ),
     );
     fs::create_dir(&extract_dir).map_err(|e| format!("Cannot create extraction directory: {e}"))?;
@@ -166,22 +171,29 @@ pub fn update_current_with_progress_and_cancel(
     progress(
         0.97,
         localized(
-            spanish,
+            language,
             "Replacing Kelowa safely; previous version is backed up",
             "Sustituyendo Kelowa; se conserva la versión anterior",
+            "Substituindo o Kelowa e mantendo uma cópia da versão anterior",
         ),
     );
     replace_current_binary(&candidate)?;
     progress(
         1.0,
         localized(
-            spanish,
+            language,
             "Update installed; restart Kelowa to use the new version",
             "Actualización instalada; reinicia Kelowa para usarla",
+            "Atualização instalada. Reinicie o Kelowa para usar a nova versão",
         ),
     );
 
-    Ok(if spanish {
+    Ok(if language == "pt-BR" {
+        format!(
+            "Kelowa atualizado para a versão {}. Reinicie o aplicativo para usá-la.",
+            release.version
+        )
+    } else if language == "es" {
         format!(
             "Kelowa se actualizó a v{}. Reinicia la aplicación para usarla.",
             release.version
@@ -194,8 +206,13 @@ pub fn update_current_with_progress_and_cancel(
     })
 }
 
-fn localized(spanish: bool, en: &str, es: &str) -> String {
-    if spanish { es } else { en }.to_owned()
+fn localized(language: &str, en: &str, es: &str, pt_br: &str) -> String {
+    match language {
+        "es" => es,
+        "pt-BR" => pt_br,
+        _ => en,
+    }
+    .to_owned()
 }
 
 fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
@@ -308,7 +325,7 @@ fn download_and_hash(
     url: &str,
     destination: &Path,
     cancelled: &impl Fn() -> bool,
-    spanish: bool,
+    language: &str,
     progress: &mut impl FnMut(f32, String),
 ) -> Result<String, String> {
     check_cancelled(cancelled)?;
@@ -357,7 +374,7 @@ fn download_and_hash(
             if let Some(length) = expected_length.filter(|length| *length > 0) {
                 progress(
                     (total as f32 / length as f32).clamp(0.0, 1.0),
-                    if spanish {
+                    if matches!(language, "es" | "pt-BR") {
                         format!("{total} de {length} bytes")
                     } else {
                         format!("{total} of {length} bytes")
@@ -375,9 +392,10 @@ fn download_and_hash(
     progress(
         1.0,
         localized(
-            spanish,
+            language,
             "Download complete; verifying SHA-256",
             "Descarga completa; comprobando SHA-256",
+            "Download concluído. Verificando SHA-256",
         ),
     );
     Ok(format!("{:x}", hasher.finalize()))

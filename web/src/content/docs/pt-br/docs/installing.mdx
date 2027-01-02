@@ -1,0 +1,55 @@
+---
+title: Instalar o Kelowa
+description: Instale o Kelowa para seu usuário, use um pacote da distribuição ou compile o código-fonte.
+---
+
+## Instalador por usuário
+
+O instalador do projeto coloca o Kelowa na pasta pessoal do usuário atual e não precisa de root para instalar o próprio Kelowa. Se quiser conferir exatamente o que será baixado e instalado, leia o script antes de executá-lo.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
+```
+
+O instalador detecta a arquitetura, baixa um artefato de lançamento e seu checksum, verifica o arquivo e instala o programa e a integração com o desktop em pastas do usuário. Ele não substitui uma instalação gerenciada pelo gerenciador de pacotes. Use o mesmo canal de instalação nas próximas atualizações.
+
+## Pacotes da distribuição
+
+Use um pacote da sua distribuição ou da página de lançamentos do projeto se esse for seu método preferido. O gerenciador de pacotes é responsável pelo pacote nativo, pelas atualizações e pela remoção. Não use o instalador por usuário para sobrescrever uma instalação gerenciada por pacotes.
+
+Em sistemas imutáveis como o Bluefin, consulte [Desktops imutáveis](./immutable-desktops/) e prefira uma instalação por usuário. O Kelowa evita selecionar gerenciadores nativos mutáveis no Bluefin e no GNOME OS.
+
+## Compilar a partir do código-fonte
+
+O repositório é um workspace Rust. Para compilar o binário de lançamento:
+
+```sh
+git clone https://github.com/antwny/kelowa.git
+cd kelowa
+cargo build --release --locked -p kelowa-app
+```
+
+O executável fica em `target/release/kelowa`. Os requisitos incluem o toolchain Rust e as bibliotecas de desenvolvimento Linux usadas pelo GPUI, pelos backends de janela e pela pilha gráfica. Os nomes dos pacotes variam por distribuição; consulte a [lista de dependências](https://github.com/antwny/kelowa/blob/main/docs/DEPENDENCIES.md).
+
+Para instalar um binário compilado em uma pasta do usuário:
+
+```sh
+install -Dm755 target/release/kelowa "$HOME/.local/bin/kelowa"
+```
+
+Confira se `$HOME/.local/bin` está no `PATH`. Essa instalação não cria um registro de pacote do sistema operacional.
+
+## Conferir a instalação
+
+```sh
+command -v kelowa
+kelowa --version
+```
+
+Inicie `kelowa` pelo menu de aplicativos ou pelo terminal. Se o processo iniciar, mas a janela não aparecer, consulte [Solução de problemas](./troubleshooting/).
+
+## Desinstalar uma instalação por usuário
+
+Use o desinstalador do projeto, se estiver disponível na versão instalada, ou remova somente os arquivos dessa instalação por usuário. Mantenha as pastas de configuração e dados para preservar preferências e histórico. Apague-as separadamente apenas se quiser remover os dados salvos pelo Kelowa.
+
+Não remova arquivos de uma instalação gerenciada pela distribuição com `rm`; use o gerenciador de pacotes correspondente.

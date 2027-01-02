@@ -1,0 +1,29 @@
+---
+title: Atualizações
+description: Entenda as atualizações de aplicativos, do Kelowa e a propriedade do gerenciador de pacotes.
+---
+
+## Atualizar aplicativos
+
+A tela **Atualizações** reúne atualizações que o Kelowa identifica nas fontes configuradas. Selecione os aplicativos e confira a fonte e as versões antes de iniciar. A disponibilidade depende de metadados recentes do catálogo e dos lançamentos; sem conexão, as informações podem ficar desatualizadas.
+
+Atualizações Flatpak são executadas pelo Flatpak. Atualizações de pacotes nativos são tratadas pelo gerenciador da distribuição. Atualizações de lançamentos GitHub dependem de relacionar o projeto instalado a um arquivo compatível. Nem todo aplicativo tem um fluxo universal de atualização.
+
+## Versões de pré-lançamento
+
+A opção **Mostrar pré-lançamentos** controla se versões do GitHub marcadas como pré-lançamento entram na busca por atualizações. Elas podem estar incompletas ou instáveis. Confira as notas e o publicador antes de instalar.
+
+## Atualizar o Kelowa
+
+Na tela Sobre, o Kelowa pode verificar o lançamento estável mais recente e instalá-lo em uma instalação nativa pertencente ao usuário. O atualizador verifica o SHA-256 publicado antes de substituir os arquivos. Talvez seja necessário reiniciar o aplicativo para usar a nova versão.
+
+Se o Kelowa foi instalado pelo gerenciador de pacotes da distribuição, atualize-o por esse gerenciador. O atualizador próprio não substitui arquivos gerenciados por pacotes.
+
+## Atualizações desatualizadas ou ausentes
+
+1. Confira o estado da fonte em **Fontes**.
+2. Atualize os metadados do catálogo, se a fonte permitir.
+3. Confirme que o pacote instalado ainda corresponde ao repositório ou ID exibido nos detalhes.
+4. Para um pacote nativo, confira os repositórios configurados e use o gerenciador da distribuição.
+
+Um item na lista de atualizações não garante que a instalação terá sucesso. O pacote pode ter sido removido, o arquivo do lançamento pode não corresponder à arquitetura ou pode faltar uma ferramenta do sistema.

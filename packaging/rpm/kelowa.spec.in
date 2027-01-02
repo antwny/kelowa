@@ -12,6 +12,10 @@ BuildRequires:  pkgconfig(xcb)
 BuildRequires:  pkgconfig(xkbcommon-x11)
 BuildRequires:  pkgconfig(fontconfig)
 Requires:       vulkan-loader
+Recommends:     flatpak
+Recommends:     squashfs-tools
+Recommends:     bsdtar
+Recommends:     binutils
 
 %description
 Kelowa Store browses AppStream catalogs and GitHub Releases in a native Rust

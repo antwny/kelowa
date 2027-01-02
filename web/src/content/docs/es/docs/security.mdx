@@ -1,0 +1,28 @@
+---
+title: Seguridad y privacidad
+description: Conoce los privilegios, la confianza en las fuentes, la red y los riesgos de conversión.
+---
+
+## Privilegios y propiedad de paquetes
+
+La instalación de Kelowa para el usuario actual no necesita root. Algunas transacciones de paquetes del sistema pueden pedir autorización elevada mediante los mecanismos normales de la distribución. Revisa esos avisos y confirma que el paquete y la operación sean los esperados.
+
+Kelowa respeta el modelo de propiedad del gestor de paquetes. Bluefin y GNOME OS no reciben un fallback para operar un gestor nativo mutable. En esos sistemas, usa remotos Flatpak de usuario u otros flujos de usuario admitidos.
+
+## Confía en la fuente
+
+Kelowa agrega metadatos; descubrir software no es una garantía de seguridad. Revisa el publicador, URL del proyecto, ID del paquete, versión y permisos solicitados. Un repositorio GitHub o AppImage puede estar comprometido aunque la URL sea válida. Una suma de verificación confirma la integridad del archivo frente a la suma publicada, no la intención del publicador.
+
+## Conversión de paquetes locales
+
+La conversión DEB/RPM es experimental. El archivo se extrae sin sandbox y no hay un límite estricto para el espacio expandido. No se ejecutan los scripts de mantenimiento, pero los archivos del paquete pasan al AppDir y pueden ejecutarse cuando abras el AppImage. Convierte solo paquetes de fuentes confiables.
+
+## Peticiones de red
+
+Kelowa consulta catálogos y APIs de lanzamientos configurados para obtener metadatos y archivos. Los endpoints públicos de GitHub tienen límites. Si está activada la traducción opcional, se envía a su proveedor únicamente el texto público de la descripción del catálogo. El proveedor puede procesar o conservar el texto según sus propias políticas; desactiva la traducción automática si no quieres esas peticiones.
+
+Los tokens son configuración del usuario. No los incluyas en registros, capturas ni informes públicos. Si hay un token de GitHub configurado, Kelowa omite las peticiones de traducción de GitHub.
+
+## Informar de un problema
+
+Comparte la versión, distribución, backend y error relevante sin datos sensibles. Elimina rutas personales, nombres de usuario, credenciales y repositorios privados. No adjuntes paquetes que no tengas permiso para redistribuir.

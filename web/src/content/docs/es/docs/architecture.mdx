@@ -1,0 +1,36 @@
+---
+title: Arquitectura
+description: Vista general de la interfaz, servicios, backends y datos de Kelowa.
+---
+
+Kelowa es un espacio de trabajo Rust con una interfaz nativa GPUI y crates para sus backends. La interfaz solicita el trabajo a los servicios y recibe eventos; no realiza operaciones largas de paquetes mientras dibuja una página.
+
+## Crates del espacio de trabajo
+
+| Crate | Responsabilidad |
+| --- | --- |
+| `kelowa-app` | Inicio, pantallas GPUI, navegación, interacciones y coordinación de servicios |
+| `kelowa-core` | Modelos compartidos, configuración, errores y utilidades |
+| `kelowa-backends` | Operaciones nativas, Flatpak, AppImage, GitHub, descargas y conversión |
+| `kelowa-catalog` | Catálogos, descubrimiento de Flathub y AppImage, iconos y metadatos |
+| `kelowa-desktop` | Integración de escritorio, inicio de apps, detección del sistema y efectos de ventana |
+| `kelowa-database` | Registros persistentes de operaciones y descargas |
+| `kelowa-ui` | Estilos y widgets GPUI compartidos |
+
+## Límite entre interfaz y servicios
+
+La aplicación raíz conserva el estado de las vistas y renderiza la página actual. Un runtime Tokio dedicado procesa trabajo asíncrono y bloqueante. Los servicios envían valores tipados `AppEvent` por un canal. El consumidor actualiza el estado en el lado de GPUI y notifica a la vista.
+
+La red y las operaciones de paquetes no deben bloquear el renderizado. Los comandos del sistema y clientes HTTP síncronos se ejecutan en workers bloqueantes. Las operaciones largas informan del progreso y se ponen en cola o se cancelan cuando el backend lo permite.
+
+## Límites de los backends
+
+Cada backend mantiene sus capacidades y semántica de instalación. La interfaz identifica la fuente y el backend decide qué comando o API corresponde. La detección de Bluefin y GNOME OS bloquea deliberadamente las operaciones nativas del host, para no tratar un sistema administrado como imagen como una instalación mutable de Fedora.
+
+## Estado persistente
+
+La configuración y las cachés pertenecen al usuario. La base de datos registra operaciones y descargas. Las cachés se pueden renovar o reconstruir; no son la fuente autoritativa de propiedad. La base de paquetes del sistema, la instalación Flatpak o el lanzamiento upstream determinan qué fuente es dueña de una aplicación.
+
+## Documentación web
+
+La web y su documentación se construyen desde el proyecto Astro en `web/`. La portada sigue en `/kelowa/` y Starlight publica documentación estática en `/kelowa/docs/`, con búsqueda local. Los originales y las traducciones están en `web/src/content/docs/`.

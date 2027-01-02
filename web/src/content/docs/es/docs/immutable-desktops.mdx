@@ -1,0 +1,37 @@
+---
+title: Escritorios inmutables
+description: Uso de Kelowa en Bluefin y GNOME OS, con remotos Flatpak y lanzadores XDG.
+---
+
+## Por qué Kelowa trata el host de otra manera
+
+Los escritorios administrados como imágenes se actualizan mediante imágenes del sistema operativo. Instalar paquetes en el host con un gestor mutable convencional puede entrar en conflicto con ese modelo. Por eso Kelowa evita seleccionar o ejecutar gestores nativos en Bluefin y GNOME OS, incluso si los metadatos de Bluefin también indican que deriva de Fedora.
+
+Kelowa no intenta eludir el modelo inmutable mediante operaciones privilegiadas. Que no haya backend nativo es lo esperado en estos sistemas.
+
+## Flujos disponibles
+
+- Usa remotos Flatpak de usuario para aplicaciones Flatpak.
+- Ejecuta AppImages del usuario cuando confíes en la aplicación y su fuente.
+- Usa la conversión experimental de DEB/RPM local a AppImage para paquetes compatibles, teniendo en cuenta sus límites. Lee antes [Conversión de paquetes](./converting-packages/).
+- Sigue usando las actualizaciones por imagen del sistema para el propio sistema operativo.
+
+## Remotos Flatpak de usuario
+
+Un remoto de usuario pertenece a tu cuenta y no requiere añadir un remoto al sistema. Kelowa mantiene disponible la ruta de Flatpak de usuario aunque desactive las operaciones nativas del host. Antes de confirmar, revisa si la aplicación se instalará para tu usuario o para todo el sistema.
+
+## Detección de lanzadores y rutas XDG
+
+Kelowa inspecciona los directorios estándar de archivos de escritorio y las rutas absolutas de `XDG_DATA_DIRS`, respetando el orden configurado. Así puede descubrir aplicaciones exportadas mediante prefijos personalizados, como Homebrew para Linux, si el prefijo está incluido en el entorno.
+
+Consulta el orden actual con:
+
+```sh
+printf '%s\n' "$XDG_DATA_DIRS"
+```
+
+Cada directorio de datos puede tener una subcarpeta `applications/`. El lanzador debe estar ahí y ser un archivo `.desktop` válido. Reinicia Kelowa después de cambiar el entorno para que vuelva a escanear.
+
+## GNOME OS y entornos no verificados
+
+La detección de GNOME OS tiene cobertura mediante fixtures del proyecto. Puede que no se hayan validado una sesión real de GNOME OS, Wayland nativo, los flujos de cuenta ni todas las combinaciones de aplicaciones exportadas. Considera el estado de la aplicación y los límites de las notas de versión como alcance práctico de soporte.

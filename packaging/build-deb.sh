@@ -20,7 +20,7 @@ Priority: optional
 Architecture: $arch
 Maintainer: Kelowa Store contributors
 Depends: ${deps#shlibs:Depends=}, libvulkan1
-Recommends: flatpak, squashfs-tools, libgtk-3-bin, pkexec
+Recommends: flatpak, squashfs-tools, libarchive-tools, binutils, libgtk-3-bin, pkexec
 Description: Native desktop software catalog and package manager
  Browse applications from Flathub and GitHub Releases.
 CONTROL

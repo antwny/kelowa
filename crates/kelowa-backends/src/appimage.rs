@@ -300,6 +300,7 @@ async fn integrate(
         icon: icon_path.clone(),
         categories,
         terminal: false,
+        login: metadata.login.filter(|_| request.url.is_empty()),
         version: request.version.clone(),
     };
     if let Err(error) = publish_binary_and_entry(&download_path, &binary_path, || {
@@ -466,6 +467,7 @@ pub fn uninstall(app_id: &str, paths: &kelowa_core::paths::Paths) -> Result<bool
 #[derive(Debug, Default)]
 struct ExtractedMetadata {
     name: String,
+    login: Option<kelowa_desktop::entry::LoginHandler>,
     categories: Vec<String>,
     icon: Option<PathBuf>,
 }
@@ -539,7 +541,7 @@ fn extract_metadata_rust(
         && let Ok(bytes) = read(desktop, 256 * 1024)
     {
         let text = String::from_utf8_lossy(&bytes);
-        metadata.name = desktop_value(&text, "Name").unwrap_or_default();
+        metadata.read_identity(&text);
         declared_icon = desktop_value(&text, "Icon");
         metadata.categories = desktop_value(&text, "Categories")
             .unwrap_or_default()
@@ -624,7 +626,7 @@ fn extract_metadata_dwarfs(
     }) && let Ok(bytes) = read(desktop, 256 * 1024)
     {
         let text = String::from_utf8_lossy(&bytes);
-        metadata.name = desktop_value(&text, "Name").unwrap_or_default();
+        metadata.read_identity(&text);
         declared_icon = desktop_value(&text, "Icon");
         metadata.categories = desktop_value(&text, "Categories")
             .unwrap_or_default()
@@ -708,7 +710,7 @@ fn extract_metadata(
     {
         let bytes = read("-cat", Some(file), 256 * 1024)?;
         let text = String::from_utf8_lossy(&bytes);
-        metadata.name = desktop_value(&text, "Name").unwrap_or_default();
+        metadata.read_identity(&text);
         declared_icon = desktop_value(&text, "Icon");
         metadata.categories = desktop_value(&text, "Categories")
             .unwrap_or_default()
@@ -837,6 +839,17 @@ fn inspect_payload(path: &Path) -> Result<AppImagePayload> {
         ));
     };
     Ok(AppImagePayload { offset, filesystem })
+}
+
+impl ExtractedMetadata {
+    fn read_identity(&mut self, text: &str) {
+        self.name = desktop_value(text, "Name").unwrap_or_default();
+        self.login = match desktop_value(text, "Exec").as_deref() {
+            Some("AppRun %u" | "AppRun %U") => desktop_value(text, "MimeType")
+                .and_then(|mime| kelowa_desktop::entry::LoginHandler::declared(&self.name, &mime)),
+            _ => None,
+        };
+    }
 }
 
 fn desktop_value(text: &str, key: &str) -> Option<String> {
@@ -996,6 +1009,18 @@ mod tests {
 
     #[test]
     fn reads_desktop_values() {
+        let mut metadata = ExtractedMetadata::default();
+        metadata.read_identity(
+            "[Desktop Entry]\nName=Lumo\nExec=AppRun %u\nMimeType=x-scheme-handler/proton-lumo;",
+        );
+        assert_eq!(
+            metadata.login.unwrap().mime(),
+            "x-scheme-handler/proton-lumo"
+        );
+        metadata.read_identity(
+            "[Desktop Entry]\nName=Lumo\nExec=AppRun %F\nMimeType=x-scheme-handler/proton-lumo;",
+        );
+        assert!(metadata.login.is_none());
         let text = "[Desktop Entry]\nName=Example\nCategories=Utility;Network;\n";
         assert_eq!(desktop_value(text, "Name").as_deref(), Some("Example"));
         assert_eq!(

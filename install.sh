@@ -9,10 +9,12 @@ INSTALL_LOCALE=${LC_ALL:-${LC_MESSAGES:-${LANGUAGE:-${LANG:-en}}}}
 INSTALL_LOCALE=${INSTALL_LOCALE%%:*}
 case "$INSTALL_LOCALE" in
     es|es_*|es-*|es.*|es@*|ES|ES_*|ES-*|ES.*|ES@*) INSTALL_LANG=es ;;
+    pt|pt_*|pt-*|pt.*|pt@*|PT|PT_*|PT-*|PT.*|PT@*) INSTALL_LANG=pt-BR ;;
     *) INSTALL_LANG=en ;;
 esac
 
-if [ "$INSTALL_LANG" = es ]; then
+case "$INSTALL_LANG" in
+es)
     MSG_ERROR="error"
     MSG_LINUX="El instalador nativo de Kelowa solo admite Linux."
     MSG_ARCH="esta versión requiere x86_64; el sistema informa $(uname -m)."
@@ -51,7 +53,48 @@ if [ "$INSTALL_LANG" = es ]; then
     MSG_PATH="añade la carpeta de ejecutables a PATH para ejecutar Kelowa desde la terminal:"
     MSG_UNKNOWN="argumento de instalación desconocido:"
     MSG_WRITE="no se puede escribir en:"
-else
+    ;;
+pt-BR)
+    MSG_ERROR="erro"
+    MSG_LINUX="O instalador nativo do Kelowa só é compatível com Linux."
+    MSG_ARCH="esta versão requer x86_64; o sistema informa $(uname -m)."
+    MSG_USER="execute o instalador como usuário comum, sem sudo."
+    MSG_HOME="a variável HOME não está definida."
+    MSG_CURL="curl é necessário."
+    MSG_TAR="tar é necessário."
+    MSG_SHA="sha256sum é necessário."
+    MSG_LDD="ldd é necessário para verificar as bibliotecas gráficas."
+    MSG_GREP="grep é necessário."
+    MSG_AWK="awk é necessário."
+    MSG_BIN="XDG_BIN_HOME deve ser um caminho absoluto."
+    MSG_DATA="XDG_DATA_HOME deve ser um caminho absoluto."
+    MSG_HOME_PATH="o diretório de executáveis deve estar dentro de HOME."
+    MSG_STAGE="não foi possível criar um diretório temporário."
+    MSG_DOWNLOAD="Baixando a versão estável mais recente do GitHub…"
+    MSG_RELEASE="não há versão estável disponível ou o download falhou."
+    MSG_CHECKSUM_DOWNLOAD="não foi possível baixar o arquivo de verificação SHA-256."
+    MSG_CHECKSUM_NAME="o arquivo SHA-256 não identifica o arquivo esperado."
+    MSG_CHECKSUM_FORMAT="o resumo SHA-256 tem formato inválido."
+    MSG_CHECKSUM_LENGTH="o resumo SHA-256 deve conter 64 caracteres."
+    MSG_CHECKSUM_FAILED="a verificação SHA-256 falhou; o arquivo foi descartado."
+    MSG_ARCHIVE="não foi possível ler o arquivo verificado."
+    MSG_MEMBER="o arquivo contém um caminho inesperado:"
+    MSG_SPECIAL="o arquivo contém um link ou arquivo especial."
+    MSG_EXTRACT="o arquivo contém um caminho não permitido."
+    MSG_BINARY="a versão não inclui um executável do Kelowa."
+    MSG_VERSION="o arquivo VERSION é inválido."
+    MSG_COMPAT="o executável não é compatível com este sistema Linux."
+    MSG_LIBS="faltam bibliotecas gráficas necessárias. Consulte docs/INSTALL.md."
+    MSG_VERSION_CHECK="o Kelowa não conseguiu validar sua versão instalada."
+    MSG_INSTALL="Instalando a versão"
+    MSG_SYMLINK="é um link simbólico; o destino não foi modificado."
+    MSG_INSTALLED="instalado em"
+    MSG_NO_ROOT="Nenhum privilégio de administrador foi usado."
+    MSG_PATH="adicione a pasta de executáveis ao PATH para executar o Kelowa pelo terminal:"
+    MSG_UNKNOWN="argumento de instalação desconhecido:"
+    MSG_WRITE="não é possível gravar em:"
+    ;;
+*)
     MSG_ERROR="error"
     MSG_LINUX="Kelowa's native installer supports Linux only."
     MSG_ARCH="this release requires x86_64; this system reports $(uname -m)."
@@ -90,13 +133,15 @@ else
     MSG_PATH="add the binary directory to PATH to run Kelowa from a terminal:"
     MSG_UNKNOWN="unknown installer argument:"
     MSG_WRITE="cannot write to:"
-fi
+    ;;
+esac
 
 say() { printf '%s\n' "Kelowa: $*"; }
 fail() { say "$MSG_ERROR: $*" >&2; exit 1; }
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-    if [ "$INSTALL_LANG" = es ]; then
+    case "$INSTALL_LANG" in
+    es)
     cat <<'HELP'
 Instalador de Kelowa para Linux (x86_64)
 Uso: curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
@@ -104,7 +149,17 @@ Uso: curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh 
 Instala Kelowa en ~/.local sin permisos de administrador. Comprueba el archivo
 SHA-256 antes de extraerlo y conserva la versión anterior como kelowa.previous.
 HELP
-    else
+    ;;
+    pt-BR)
+    cat <<'HELP'
+Instalador do Kelowa para Linux (x86_64)
+Uso: curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
+
+Instala o Kelowa em ~/.local sem privilégios de administrador. Verifica o arquivo
+SHA-256 antes de extrair e mantém a versão anterior como kelowa.previous.
+HELP
+    ;;
+    *)
     cat <<'HELP'
 Kelowa user installer (Linux x86_64)
 Usage: curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.sh | sh
@@ -112,7 +167,8 @@ Usage: curl -fsSL https://raw.githubusercontent.com/antwny/kelowa/main/install.s
 Installs into ~/.local without root. The release archive is checked against its
 SHA-256 file before extraction. Existing binaries are preserved as kelowa.previous.
 HELP
-    fi
+    ;;
+    esac
     exit 0
 fi
 [ "$#" -eq 0 ] || fail "$MSG_UNKNOWN $1"

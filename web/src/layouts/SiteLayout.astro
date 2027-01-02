@@ -1,9 +1,17 @@
 ---
 import "../styles/global.css";
-const title = "Kelowa Store — One Store. Beyond Distributions.";
-const description =
-  "Discover, install and manage Linux applications from Flathub, GitHub Releases, AppImage and native repositories with Kelowa, an open-source app store built with Rust and GPUI.";
+import type { SiteContent } from "../content/site";
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content: t } = Astro.props;
 const base = import.meta.env.BASE_URL;
+const origin = "https://antwny.github.io";
+const canonical = `${origin}${base}`;
+const englishUrl = `${origin}${base}`;
+const media = `${origin}${base}media/screenshots/discover-hero.en.png`;
 ---
 
 <!doctype html>
@@ -12,25 +20,31 @@ const base = import.meta.env.BASE_URL;
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#ffffff" />
-    <meta name="description" content={description} />
+    <meta name="description" content={t.description} />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:url" content="https://antwny.github.io/kelowa/" />
-    <meta
-      property="og:image"
-      content="https://antwny.github.io/kelowa/media/screenshots/discover-hero.en.png"
-    />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content={t.title} />
+    <meta property="og:description" content={t.description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={media} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={title} />
-    <meta name="twitter:description" content={description} />
-    <meta
-      name="twitter:image"
-      content="https://antwny.github.io/kelowa/media/screenshots/discover-hero.en.png"
-    />
+    <meta name="twitter:title" content={t.title} />
+    <meta name="twitter:description" content={t.description} />
+    <meta name="twitter:image" content={media} />
     <link rel="icon" type="image/svg+xml" href={`${base}kelowa.svg`} />
-    <link rel="canonical" href="https://antwny.github.io/kelowa/" />
-    <title>{title}</title>
+    <link rel="canonical" href={canonical} />
+    <link rel="alternate" hreflang="en" href={englishUrl} />
+    <link rel="alternate" hreflang="x-default" href={englishUrl} />
+    <title>{t.title}</title>
   </head>
-  <body><a class="skip-link" href="#main">Skip to content</a><slot /></body>
+  <body
+    data-nav-open={t.nav.open}
+    data-nav-close={t.nav.close}
+    data-copied-label={t.copy.copiedLabel}
+    data-copied-message={t.copy.copiedStatus}
+    data-copy-error={t.copy.error}
+  >
+    <a class="skip-link" href="#main">{t.skipLink}</a>
+    <slot />
+  </body>
 </html>
